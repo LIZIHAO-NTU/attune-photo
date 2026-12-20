@@ -93,6 +93,57 @@ class App:
             self.projects.save(rec)
             return rec["selected"]
 
+    # ---------- 构图小测 ----------
+    def quiz_questions(self, pid: str, n: int) -> list[dict]:
+        """每题：同一张照片的 3 种差异明显的裁切。题库默认应来自标准开放图集；
+        开发阶段先用当前项目里的照片（这一点在待办里请人工确认）。"""
+        import random
+        from .compose import candidates, crop_features, horizon, saliency
+        rec = self.projects.get(pid)
+        ids = [p["id"] for p in rec["picks"] if p["status"] in ("pick", "near")] or rec["shots"]
+        rng = random.Random(len(ids))
+        rng.shuffle(ids)
+        qs = []
+        for sid in ids[:n]:
+            im = load_preview(self.path_of(sid), 900)
+            sal, hz = saliency(im), horizon(im)
+            cs = candidates(im)
+            feats = [crop_features(sal, c, hz) for c in cs]
+            ok = [i for i, f in enumerate(feats) if f["kept"] > 0.6]
+            if len(ok) < 3:
+                continue
+            # 选彼此差别最大的 3 个（贪心最远点）
+            F = np.array([[feats[i][d] for d in ("tight", "center", "thirds", "low_hz")] for i in ok])
+            pick = [int(np.argmax(F[:, 0]))]
+            while len(pick) < 3:
+                dmin = np.min([np.linalg.norm(F - F[j], axis=1) for j in pick], axis=0)
+                pick.append(int(np.argmax(dmin)))
+            opts = [dict(key=f"{sid}:{cs[ok[j]].label}", crop=cs[ok[j]].__dict__, feats=feats[ok[j]]) for j in pick]
+            qs.append(dict(shot=sid, options=opts))
+        # 一致性检查：最后重复一道前面的题，选项顺序打乱
+        if len(qs) >= 4:
+            r = dict(qs[1])
+            r["options"] = list(reversed(r["options"]))
+            r["repeat_of"] = 1
+            qs.append(r)
+        return qs
+
+    def quiz_crop(self, sid: int, x: float, y: float, w: float, h: float) -> bytes:
+        im = load_preview(self.path_of(sid), 900)
+        W, H = im.size
+        c = im.crop((round(x * W), round(y * H), round((x + w) * W), round((y + h) * H)))
+        c.thumbnail((520, 520))
+        buf = io.BytesIO()
+        c.save(buf, "JPEG", quality=88)
+        return buf.getvalue()
+
+    def quiz_submit(self, answers: list[dict]) -> dict:
+        from .compose import fit_pref
+        pref = fit_pref(answers)
+        (self.profile.dir / "compose.json").write_text(pref.to_json(), "utf-8")
+        self.profile.log("compose_quiz", n=pref.n, consistency=pref.consistency)
+        return dict(describe=pref.describe(), n=pref.n, consistency=pref.consistency)
+
     # ---------- 图片 ----------
     def path_of(self, sid: int) -> str:
         with self.cat.lock:
@@ -162,6 +213,9 @@ header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:#262626;color:v
 .box{background:#1e1e1e;max-width:min(92vw,1600px);padding:20px 24px;border-radius:12px;max-height:88vh;overflow:auto}
 .box h2{margin-top:0;font-size:18px}.box p{max-width:640px}.cmp{display:flex;gap:10px;flex-wrap:wrap}.cmp div{text-align:center;font-size:12px;border-radius:6px;padding:3px}
 .cmp img{width:280px;height:280px;object-fit:cover;border-radius:6px;display:block}
+.cmp img.qimg{width:min(27vw,420px);height:min(27vw,420px);object-fit:contain;background:#111}
+.cmp div:hover img.qimg{outline:2px solid var(--sel)}
+header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .home{padding:20px}.proj{background:var(--card);padding:12px 16px;border-radius:10px;margin:8px 0;display:flex;gap:16px;align-items:center;cursor:pointer}
 </style></head><body>
 <div id="app"></div>
@@ -203,7 +257,7 @@ function render(){
  <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
- <button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
+ <button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
@@ -222,6 +276,16 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
  localStorage.setItem('seen_compare',1);
  modal(`<h2>主体放大对比</h2>${tip}<div class="cmp">`+its.map(i=>`<div onclick="tog(${i.id}).then(()=>cmp(${g}))" style="cursor:pointer;outline:${P.selected.includes(i.id)?'2px solid var(--sel)':'none'}"><img src="/crop/${i.id}?ref=${ref}"><span>${i.name} ${{pick:'· 推荐',near:'· 差一点',reject:'· 技术问题'}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
+let Q=null;
+function quizStart(){modal(`<h2>构图小测</h2><p>每题是同一张照片的三种裁法，选你最喜欢的一张。拿不准就点「差不多」，都不喜欢就点「都不好」——没有对错，我们只是想知道你的习惯。</p>
+ <p><button onclick="quizGo(5)">快速 · 约 1 分钟</button> <button onclick="quizGo(12)">标准 · 约 3 分钟</button> <button onclick="quizGo(30)">深入 · 8–10 分钟</button></p>`)}
+async function quizGo(n){$('#mb').innerHTML='<p>正在准备题目…</p>';const qs=await api(`/api/quiz?project=${P.id}&n=${n}`);Q={qs,i:0,ans:[]};quizShow()}
+function quizShow(){const q=Q.qs[Q.i];if(!q)return quizEnd();
+ $('#mb').innerHTML=`<h2>第 ${Q.i+1} / ${Q.qs.length} 题</h2><div class="cmp">`+q.options.map((o,k)=>`<div onclick="quizAns(${k})" style="cursor:pointer"><img class="qimg" src="/qcrop/${q.shot}?x=${o.crop.x}&y=${o.crop.y}&w=${o.crop.w}&h=${o.crop.h}"><span>${'ABC'[k]}</span></div>`).join('')+
+ `</div><p><button onclick="quizAns(null)">差不多</button> <button onclick="quizAns(-1)">都不好</button> <span class="mut">都不好的题不会用来学习，但会提醒我们换一种出题方式</span></p>`}
+function quizAns(k){const q=Q.qs[Q.i];Q.ans.push({options:q.options.map(o=>o.feats),chosen:(k===null||k<0)?null:k,chosen_key:(k===null||k<0)?null:q.options[k].key,repeat_of:q.repeat_of??null});Q.i++;quizShow()}
+async function quizEnd(){const r=await api('/api/quiz',{answers:Q.ans});
+ modal(`<h2>你的构图习惯</h2><ul>${r.describe.map(s=>`<li>${s}</li>`).join('')}</ul><p class="mut">有效回答 ${r.n} 题${r.consistency!=null?`，重复题一致率 ${Math.round(r.consistency*100)}%`:''}。这只描述你的习惯，不代表好坏；以后裁切建议会参考它，你可以随时重测。</p>`)}
 function mark(){document.querySelectorAll('.card').forEach(c=>c.classList.toggle('focus',+c.dataset.k===focusIdx))}
 document.addEventListener('keydown',e=>{if(!P||$('#m').classList.contains('on')){if(e.key==='Escape')closeM();return}
  const cs=[...document.querySelectorAll('.card')];if(e.key==='ArrowRight'){focusIdx=Math.min(cs.length-1,focusIdx+1)}else if(e.key==='ArrowLeft'){focusIdx=Math.max(0,focusIdx-1)}
@@ -263,6 +327,12 @@ def make_handler(app: App):
                         return self._json(app.project_view(q["id"][0]))
                 if u.path.startswith("/thumb/"):
                     return self._send(200, app.thumb(int(u.path.split("/")[2]), int(q.get("s", ["440"])[0])), "image/jpeg")
+                if u.path == "/api/quiz":
+                    return self._json(app.quiz_questions(q["project"][0], int(q.get("n", ["8"])[0])))
+                if u.path.startswith("/qcrop/"):
+                    sid = int(u.path.split("/")[2])
+                    x, y, w, h = (float(q[k][0]) for k in "xywh")
+                    return self._send(200, app.quiz_crop(sid, x, y, w, h), "image/jpeg")
                 if u.path.startswith("/crop/"):
                     ref = int(q["ref"][0]) if "ref" in q else None
                     return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg")
@@ -277,6 +347,8 @@ def make_handler(app: App):
             try:
                 if u.path == "/api/toggle":
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
+                if u.path == "/api/quiz":
+                    return self._json(app.quiz_submit(b["answers"]))
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
