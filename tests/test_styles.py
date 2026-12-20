@@ -49,6 +49,44 @@ def test_builtins_change_image_and_stay_in_range():
         assert np.abs(half - (x + 0.5 * (y - x))).max() < 1e-5
 
 
+def test_style_suggestion_by_scene():
+    from photoassist.style_pref import choices, suggest
+    rng = np.random.default_rng(0)
+    sea, forest = rng.normal(size=16), rng.normal(size=16)
+    E, ev = [], []
+    for i in range(10):
+        base, st = (sea, "青橙电影") if i % 2 else (forest, "灰绿")
+        v = base + 0.1 * rng.normal(size=16)
+        E.append(v / np.linalg.norm(v))
+        ev.append(dict(kind="style_choice", shot=i, style=st, strength=0.6 if st == "灰绿" else 1.0))
+    ev.append(dict(kind="style_choice", shot=0, style="灰绿", strength=0.5))   # 同一张以最后一次为准
+    past = choices(ev)
+    assert len(past) == 10
+    Ep = np.array([E[p["shot"]] for p in past])
+    q = forest / np.linalg.norm(forest)
+    s = suggest(q, Ep, past)
+    assert s[0]["style"] == "灰绿" and s[0]["share"] > 0.8 and 0.5 <= s[0]["strength"] <= 0.6
+    assert suggest(q, Ep[:2], past[:2]) == []                                 # 太少不建议
+
+
+def test_reference_style():
+    from PIL import Image
+    from photoassist.reference import style_from_reference
+    g = np.linspace(0, 1, 256, dtype=np.float32)
+    L = np.tile(g, (128, 1))
+    # 阴影偏蓝、高光偏橙、黑位抬起的参考图
+    rgb = np.stack([L, L, L], -1) * 0.85 + 0.1
+    rgb[L < 0.4] += np.array([-0.04, 0.0, 0.08])
+    rgb[L > 0.65] += np.array([0.08, 0.03, -0.06])
+    s = style_from_reference(Image.fromarray(np.uint8(np.clip(rgb, 0, 1) * 255)))
+    sp = s.ops["split"]
+    assert 190 <= sp["shadow"][0] <= 250, sp
+    assert sp["highlight"][0] < 50 or sp["highlight"][0] > 340, sp
+    assert s.ops["fade"] > 0.03 and "阴影偏蓝" in s.note
+    gray = Image.fromarray(np.uint8(np.stack([L] * 3, -1) * 255))
+    assert style_from_reference(gray).ops.get("bw")
+
+
 LR = """<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
  crs:Exposure2012="+1.00" crs:Saturation="-100" crs:Temperature="5000" crs:Clarity2012="+20">

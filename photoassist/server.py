@@ -169,6 +169,16 @@ class App:
         self._base_cache[key] = x
         return x
 
+    def style_hint(self, sid: int) -> list[dict]:
+        from .style_pref import choices, suggest
+        past = choices(self.profile.read_events())
+        if not past:
+            return []
+        with self.cat.lock:
+            Ep, _, _ = self.cat.features([p["shot"] for p in past])
+            e, _, _ = self.cat.features([sid])
+        return suggest(e[0], Ep, past)
+
     def look(self, sid: int, style: str, strength: float, size: int = 1400) -> bytes:
         from .styles import apply, builtin
         x = self.base_render(sid, size)
@@ -318,7 +328,8 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
 let L=null;
 async function lookOpen(id){if(!window.STY)window.STY=await api('/api/styles');
- const s=P.settings||{};L={id,style:'本色',s:1,tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);lookShow()}
+ const s=P.settings||{};L={id,style:'本色',s:1,tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);
+ L.hint=await api('/api/style_hint?id='+id);lookShow()}
 function lookShow(){const it=P.items.find(i=>i.id===L.id);
  $('#mb').innerHTML=`<h2>调色 · ${esc(it.name)} <span class="q" onclick="L.tip=!L.tip;lookShow()">?</span></h2>
  ${L.tip?`<div class="mut" style="max-width:820px">${HELP.look.replace(/<h2>.*?<\/h2>/,'')}</div>`:''}
@@ -326,6 +337,7 @@ function lookShow(){const it=P.items.find(i=>i.id===L.id);
  <p style="max-width:none">${STY.map(s=>`<span class="tab ${s.name===L.style?'on':''}" title="${esc(s.note)}" onclick="L.style='${s.name}';lookShow()">${s.name}</span>`).join(' ')}</p>
  ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
  <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
+ ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style='${esc(h.style)}';L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
  <p><button onclick="lookChoose()">就用这个</button> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
 async function lookChoose(){await api('/api/look/choose',{shot:L.id,style:L.style,strength:L.s});closeM()}
 let Q=null;
@@ -394,6 +406,8 @@ def make_handler(app: App):
                     from .styles import BUILTIN
                     return self._json([dict(name="本色", note="还原你拍摄时看到的样子")] +
                                       [dict(name=s.name, note=s.note) for s in BUILTIN])
+                if u.path == "/api/style_hint":
+                    return self._json(app.style_hint(int(q["id"][0])))
                 if u.path.startswith("/look/"):
                     sid = int(u.path.split("/")[2])
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
