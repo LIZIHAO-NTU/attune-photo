@@ -153,6 +153,17 @@ class Head:
     def score(self, parts: dict) -> np.ndarray:
         return self._x(parts) @ self.w + self.b
 
+    def weight(self, part: str, j: int) -> float:
+        """某个输入维度（按标准化后的尺度）的权重；这个头没用到该部分时返回 0。"""
+        if self.w is None or part not in self.use:
+            return 0.0
+        off = 0
+        for k in self.use:
+            if k == part:
+                return float(self.w[off + j])
+            off += len(self.mean[k])
+        return 0.0
+
     def save(self, path: Path):
         np.savez_compressed(path, w=self.w, b=self.b, use=np.array(self.use),
                             **{f"mean_{k}": v for k, v in self.mean.items()},

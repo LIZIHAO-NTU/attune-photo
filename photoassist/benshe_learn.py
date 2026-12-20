@@ -166,6 +166,55 @@ def render_test(samples, bias: dict, cfg, size=700, sheet_n=6, log=print):
     return summ
 
 
+def _predict_stats(st, b: Bias):
+    q = dict(st)
+    q["L50"] = st["L50"] + b.ev * 14
+    q["b"] = st["b"] + b.temp * 40 + (b.tint * 60) / 3
+    q["a"] = st["a"] + b.tint * 60
+    q["Lstd"] = (st["Lstd"] + 1) * b.contrast - 1
+    q["C"] = (st["C"] + 1) * b.sat - 1
+    return q
+
+
+def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40, log=print):
+    """大样本版：按画面预测「本色」偏好。K 折交叉验证 + 一小批真实渲染检验，最后用全部数据训练并存进档案。"""
+    from .benshe import develop
+    from .prefs import Profile
+    samples = collect(cat, n, size=500, log=log)
+    have = {r[0] for r in cat.db.execute("SELECT id FROM features WHERE length(emb) > 2")}
+    samples = [s for s in samples if s["card_id"] in have]
+    E, _, _ = cat.features([s["card_id"] for s in samples])
+    B = [implied_bias(s["benshe"], s["final"]) for s in samples]
+    rng = np.random.default_rng(0)
+    fold = rng.integers(0, folds, len(samples))
+    dist = {"本色": [], "全局偏好": [], "按画面": []}
+    real = {"本色": [], "按画面": []}
+    for k in range(folds):
+        tr, te = np.flatnonzero(fold != k), np.flatnonzero(fold == k)
+        m = SceneBias().fit(E[tr], [B[i] for i in tr])
+        g = median_bias([B[i] for i in tr])
+        for i in te:
+            s = samples[i]
+            for name, b in (("本色", Bias()), ("全局偏好", g), ("按画面", m.predict(E[i]))):
+                dist[name].append(sum(_dist(_predict_stats(s["benshe"], b.clamp(True)), s["final"]).values()))
+        for i in te[: render_n // folds]:          # 真实渲染
+            s = samples[i]
+            im, _, _ = develop(s["raw_path"], m.predict(E[i]), 500)
+            real["按画面"].append(sum(_dist(lab_stats(im), s["final"]).values()))
+            real["本色"].append(sum(_dist(s["benshe"], s["final"]).values()))
+    summ = dict(n=len(samples), folds=folds,
+                **{f"近似·{k}": float(np.median(v)) for k, v in dist.items()},
+                **{f"真实渲染·{k}": float(np.median(v)) for k, v in real.items()},
+                真实渲染更接近比例=float(np.mean(np.array(real["按画面"]) < np.array(real["本色"]))))
+    log(json.dumps(summ, ensure_ascii=False, indent=1))
+    final = SceneBias().fit(E, B)
+    prof = Profile(cfg.profiles, profile)
+    final.save(prof.dir / "benshe_scene.npz")
+    with open(cfg.reports / "benshe_scene.json", "w", encoding="utf-8") as f:
+        json.dump(summ, f, ensure_ascii=False, indent=2)
+    return summ
+
+
 def run(cat: Catalog, cfg, n=200, log=print):
     samples = collect(cat, n, log=log)
     res = learn_and_test(samples, log=log)

@@ -38,12 +38,14 @@ def tech_problems(t: dict, ref: dict) -> list[str]:
     return out
 
 
-def _why(i, m, tech, scores, personal=True):
+def _why(i, m, tech, scores, personal=True, last_habit=False):
     """推荐理由：和同组其他照片比，这张好在哪里。"""
     r = []
     others = [j for j in m if j != i]
     if not others:
         return ["这一组只有这一张"]
+    if last_habit and i == m[-1] and len(m) >= 3:
+        r.append("这组最后一张——你通常拍到满意才停手")
     sp = np.array([tech[j].get("sharp_peak", 0) for j in m])
     if tech[i].get("sharp_peak", 0) >= sp.max() - 1e-9:
         r.append("这组里对焦最清晰")
@@ -82,6 +84,8 @@ def cull(rows: list[dict], E: np.ndarray, prior: np.ndarray, tech: list[dict], h
     # 没有个人偏好时的冷启动：通用参考分 + 组内清晰度 + 「组里最后一张」（多数人拍到满意才停手）
     scores = head.score(parts) if head is not None else \
         parts["P"][:, 0] + 0.5 * parts["R"][:, 3] + 0.5 * parts["B"][:, 1]
+    # 这位用户学到了「偏爱最后一张」：是否最后一张 + 组内位置 + 之后停顿越久，三者合计明显为正
+    last_habit = head is not None and head.weight("B", 1) + head.weight("B", 2) + head.weight("B", 4) > 0.2
     sp = np.array([t.get("sharp_peak", np.nan) for t in tech], float)
     ref = dict(sharp_p10=float(np.nanpercentile(sp, 10)), sharp_p50=float(np.nanpercentile(sp, 50)))
     problems = [tech_problems(t, ref) for t in tech]
@@ -101,7 +105,7 @@ def cull(rows: list[dict], E: np.ndarray, prior: np.ndarray, tech: list[dict], h
     ranked = sorted(best.values(), key=lambda j: -scores[j])
     for j in ranked[:target]:
         m = np.flatnonzero(gid == gid[j])
-        out[j].status, out[j].reasons = "pick", _why(j, m, tech, scores, head is not None)
+        out[j].status, out[j].reasons = "pick", _why(j, m, tech, scores, head is not None, last_habit)
     # 差一点入选：未入选组里的最佳 + 已入选组里的第二名，按分数取前 near_n
     cand = [j for j in range(n) if out[j].status == "rest"]
     cand.sort(key=lambda j: -scores[j])

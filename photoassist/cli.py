@@ -51,6 +51,8 @@ def main(argv=None):
     sub.add_parser("curve", help="模拟新用户：回答 N 道组内选择题后的学习曲线")
     bl = sub.add_parser("benshe-learn", help="从原片→成片配对学习「本色」偏好偏移")
     bl.add_argument("-n", type=int, default=200)
+    bl.add_argument("--scene", action="store_true", help="按画面预测偏好（大样本 + 交叉验证），结果存进档案")
+    bl.add_argument("--profile", default="default")
     sv = sub.add_parser("serve", help="打开本地选片界面")
     sv.add_argument("--profile", default="default")
     sv.add_argument("--port", type=int, default=8765)
@@ -62,6 +64,7 @@ def main(argv=None):
     np_.add_argument("--by-shoot-date", action="store_true", help="按拍摄日期命名")
     th = sub.add_parser("train", help="用历史选片数据训练当前档案的偏好头")
     th.add_argument("--profile", default="default")
+    th.add_argument("--exclude-tag", help="训练时排除这张卡（用来做诚实的演示 / 测试）")
     dv = sub.add_parser("develop", help="用「本色」处理一张照片（只写到 --out，原图不动）")
     dv.add_argument("input")
     dv.add_argument("--out", required=True)
@@ -97,8 +100,12 @@ def main(argv=None):
             from .evaluate import learning_curve
             learning_curve(cat, cfg)
         elif a.cmd == "benshe-learn":
-            from .benshe_learn import run as bl_run
-            bl_run(cat, cfg, a.n)
+            if a.scene:
+                from .benshe_learn import scene_run
+                scene_run(cat, cfg, a.n, a.profile)
+            else:
+                from .benshe_learn import run as bl_run
+                bl_run(cat, cfg, a.n)
         elif a.cmd == "serve":
             cat.close()
             from .server import serve
@@ -122,12 +129,16 @@ def main(argv=None):
             print(f"项目「{rec['name']}」：{len(rec['shots'])} 张，推荐 {len(rec['selected'])} 张")
         elif a.cmd == "train":
             from .evaluate import load_dataset
+            import numpy as np
             from .prefs import Head, Profile
             rows, parts, y, gid = load_dataset(cat)
             prof = Profile(cfg.profiles, a.profile)
-            h = Head().fit(parts, y, gid)
+            keep = np.array([r["tag"] != a.exclude_tag for r in rows])
+            h = Head().fit(parts, y, gid, sample=np.flatnonzero(keep))
+            h.meta["excluded_tag"] = a.exclude_tag
             prof.save_head(h, None, activate=True)
-            print(f"已用 {len(y)} 张历史照片（留下 {int(y.sum())} 张）训练档案「{a.profile}」的偏好头")
+            print(f"已用 {int(keep.sum())} 张历史照片（留下 {int(y[keep].sum())} 张）训练档案「{a.profile}」的偏好头"
+                  + (f"，排除了「{a.exclude_tag}」" if a.exclude_tag else ""))
         elif a.cmd == "develop":
             from .benshe import develop
             out = Path(a.out)
