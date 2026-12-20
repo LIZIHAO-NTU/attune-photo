@@ -144,6 +144,40 @@ class App:
         self.profile.log("compose_quiz", n=pref.n, consistency=pref.consistency)
         return dict(describe=pref.describe(), n=pref.n, consistency=pref.consistency)
 
+    # ---------- 调色：本色 + 固定风格 ----------
+    _base_cache: dict = {}
+
+    def base_render(self, sid: int, size: int = 1400) -> np.ndarray:
+        """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张。"""
+        key = (sid, size)
+        if key in self._base_cache:
+            return self._base_cache[key]
+        from .benshe import develop
+        bias = None
+        sb = self.profile.dir / "benshe_scene.npz"
+        if sb.exists() and self.profile.settings.get("learning", True):
+            from .benshe_learn import SceneBias
+            with self.cat.lock:
+                E, _, _ = self.cat.features([sid])
+            bias = SceneBias.load(sb).predict(E[0])
+        with self.cat.lock:
+            r = self.cat.db.execute("SELECT raw, jpg FROM shots WHERE id=?", (sid,)).fetchone()
+        im, _, _ = develop(r["raw"] or r["jpg"], bias, size)
+        x = np.asarray(im, np.float32) / 255
+        if len(self._base_cache) > 12:
+            self._base_cache.pop(next(iter(self._base_cache)))
+        self._base_cache[key] = x
+        return x
+
+    def look(self, sid: int, style: str, strength: float, size: int = 1400) -> bytes:
+        from .styles import apply, builtin
+        x = self.base_render(sid, size)
+        if style and style != "本色":
+            x = apply(x, builtin(style), strength)
+        buf = io.BytesIO()
+        Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
+        return buf.getvalue()
+
     # ---------- 图片 ----------
     def path_of(self, sid: int) -> str:
         with self.cat.lock:
@@ -207,6 +241,8 @@ header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:#262626;color:v
 .b-pick{background:var(--pick)}.b-near{background:var(--near)}.b-reject{background:var(--rej);color:#fff}
 .chk{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:#0008;border:2px solid #fff;display:grid;place-items:center;font-size:13px}
 .card.sel .chk{background:var(--sel)}
+.lk{position:absolute;top:118px;right:6px;font-size:11px;padding:1px 7px;border-radius:6px;background:#000a;border:1px solid #fff6;opacity:0;transition:opacity .15s}
+.card:hover .lk{opacity:1}
 .info{padding:5px 8px;font-size:11px;color:var(--mut)}.why{color:#cfcfcf}
 .q{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#333;cursor:pointer;font-size:12px}
 .modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:20}.modal.on{display:grid}
@@ -231,7 +267,10 @@ const HELP={
  <p>点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（设置里可以关闭学习。）</p>
  <p class="mut">我们不评判照片美不美，只学习你喜欢什么。</p>`,
  compare:`<h2>主体放大对比</h2><p>把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。</p>`,
- keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · ? 帮助</p>`
+ keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 调色 · ? 帮助</p>`,
+ look:`<h2>「本色」和「风格」</h2>
+ <p><b>本色</b>：还原你拍摄时看到的颜色和明暗，只修正过曝、欠曝和偏色，不额外加风格。它会根据你的习惯慢慢微调，越用越像你想要的样子。</p>
+ <p><b>风格</b>：调好的电影感、胶片、梦核等风格，效果固定，每次都一样稳定。用强度滑块控制浓淡。我们会记住你在什么画面下喜欢用哪个风格，但不会改变风格本身。</p>`
 };
 function modal(html){$('#mb').innerHTML=html+'<p style="text-align:right"><button onclick="closeM()">知道了</button></p>';$('#m').classList.add('on')}
 function closeM(){$('#m').classList.remove('on')}
@@ -265,7 +304,7 @@ function render(){
   ${g.length>1?`<button onclick="cmp(${g[0].group})">放大对比</button><span class="q" onclick="modal(HELP.compare)">?</span>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:'推荐',near:'差一点入选',reject:'技术问题'}[it.status];
    h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" onclick="tog(${it.id})" title="${it.name}">
-   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span>
+   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk" title="调色（G）" onclick="event.stopPropagation();lookOpen(${it.id})">调色</span>
    <div class="info">${it.name} · ${it.exif}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).join('；')}</div></div></div>`}
   h+='</div></div>'}
  $('#app').innerHTML=h; mark()}
@@ -277,6 +316,18 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
  localStorage.setItem('seen_compare',1);
  modal(`<h2>主体放大对比</h2>${tip}<div class="cmp">`+its.map(i=>`<div onclick="tog(${i.id}).then(()=>cmp(${g}))" style="cursor:pointer;outline:${P.selected.includes(i.id)?'2px solid var(--sel)':'none'}"><img src="/crop/${i.id}?ref=${ref}"><span>${i.name} ${{pick:'· 推荐',near:'· 差一点',reject:'· 技术问题'}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
+let L=null;
+async function lookOpen(id){if(!window.STY)window.STY=await api('/api/styles');
+ const s=P.settings||{};L={id,style:'本色',s:1,tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);lookShow()}
+function lookShow(){const it=P.items.find(i=>i.id===L.id);
+ $('#mb').innerHTML=`<h2>调色 · ${esc(it.name)} <span class="q" onclick="L.tip=!L.tip;lookShow()">?</span></h2>
+ ${L.tip?`<div class="mut" style="max-width:820px">${HELP.look.replace(/<h2>.*?<\/h2>/,'')}</div>`:''}
+ <img id="limg" style="max-width:min(86vw,1200px);max-height:${L.tip?46:60}vh;display:block;margin:auto;border-radius:6px" src="/look/${L.id}?style=${encodeURIComponent(L.style)}&s=${L.s}">
+ <p style="max-width:none">${STY.map(s=>`<span class="tab ${s.name===L.style?'on':''}" title="${esc(s.note)}" onclick="L.style='${s.name}';lookShow()">${s.name}</span>`).join(' ')}</p>
+ ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
+ <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
+ <p><button onclick="lookChoose()">就用这个</button> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
+async function lookChoose(){await api('/api/look/choose',{shot:L.id,style:L.style,strength:L.s});closeM()}
 let Q=null;
 function quizStart(){modal(`<h2>构图小测</h2><p>每题是同一张照片的三种裁法，选你最喜欢的一张。拿不准就点「差不多」，都不喜欢就点「都不好」——没有对错，我们只是想知道你的习惯。</p>
  <p><button onclick="quizGo(5)">快速 · 约 1 分钟</button> <button onclick="quizGo(12)">标准 · 约 3 分钟</button> <button onclick="quizGo(30)">深入 · 8–10 分钟</button></p>`)}
@@ -291,6 +342,7 @@ function mark(){document.querySelectorAll('.card').forEach(c=>c.classList.toggle
 document.addEventListener('keydown',e=>{if(!P||$('#m').classList.contains('on')){if(e.key==='Escape')closeM();return}
  const cs=[...document.querySelectorAll('.card')];if(e.key==='ArrowRight'){focusIdx=Math.min(cs.length-1,focusIdx+1)}else if(e.key==='ArrowLeft'){focusIdx=Math.max(0,focusIdx-1)}
  else if(e.key===' '){e.preventDefault();const c=cs[focusIdx];if(c)tog(+c.dataset.id);return}else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
+ else if(e.key==='g'||e.key==='G'){const c=cs[focusIdx];if(c)lookOpen(+c.dataset.id);return}
  else if(e.key==='?'){modal(HELP.status);return}else return; mark();cs[focusIdx]&&cs[focusIdx].scrollIntoView({block:'nearest'})});
 home();
 </script></body></html>"""
@@ -338,6 +390,14 @@ def make_handler(app: App):
                         return self._json(app.project_view(q["id"][0]))
                 if u.path.startswith("/thumb/"):
                     return self._send(200, app.thumb(int(u.path.split("/")[2]), int(q.get("s", ["440"])[0])), "image/jpeg")
+                if u.path == "/api/styles":
+                    from .styles import BUILTIN
+                    return self._json([dict(name="本色", note="还原你拍摄时看到的样子")] +
+                                      [dict(name=s.name, note=s.note) for s in BUILTIN])
+                if u.path.startswith("/look/"):
+                    sid = int(u.path.split("/")[2])
+                    return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
+                                                    int(q.get("w", ["1400"])[0])), "image/jpeg")
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_questions(q["project"][0], int(q.get("n", ["8"])[0])))
                 if u.path.startswith("/qcrop/"):
@@ -365,6 +425,11 @@ def make_handler(app: App):
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_submit(b["answers"]))
+                if u.path == "/api/look/choose":
+                    # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
+                    app.profile.log("style_choice", shot=int(b["shot"]), style=str(b["style"]),
+                                    strength=float(b.get("strength", 1.0)))
+                    return self._json({"ok": True})
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
