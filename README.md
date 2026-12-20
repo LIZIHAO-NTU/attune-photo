@@ -18,6 +18,8 @@
 | 评测 | ✅ | 按存储卡留一法：用其他卡学到的偏好，给新的一次拍摄排序 |
 | 「本色」调色 | 🧪 原型 | RAW / JPEG 统一的线性管线：以相机测光为锚，救高光，夜景保暗，JPEG 只叠加调整量；按画面学习你的微调，可「重新开始」新建偏好档位 |
 | 风格 | 🧪 可试用 | 6 个固定风格 + 强度滑块；导入 `.cube` LUT、Lightroom `.xmp` 预设，或用一张参考照片生成风格；记住你在什么画面下用哪个风格 |
+| 九图 / 组图 | 🧪 可试用 | 从已选里挑 3–9 张既多样又统一的（避开近似画面），可统一色调、整组套风格；离线模板配文（不读位置）；导出 01–09 |
+| 一句话微调 | 🧪 可试用 | 「再暖一点」「天空更蓝」「别那么灰」：本地规则解析，听不懂的如实告诉你；微调随导出生效 |
 | 导入 / 导出 | 🧪 可试用 | 导入一个文件夹 → 后台分析并按日期自动建项目；导出已选照片（本色或所选风格）+ XMP 星级，导出的照片不带位置信息 |
 | 本地选片界面 | 🧪 可试用 | `photoassist serve`：项目、推荐理由、差一点入选、技术问题、主体放大对比、调色、快捷键、首次说明弹窗 |
 | 使用中学习 | 🧪 可试用 | 界面里的增删记录进档案，一键更新偏好；新版本不如旧版本时不启用 |
@@ -79,6 +81,8 @@ Apache-2.0（暂定）。
 - **Composition**: a short crop quiz (1 / 3 / 10 min) and — for existing users — automatic recovery of how you cropped and straightened past photos, by aligning originals to your finished exports.
 - **"Faithful" (本色) grading**: a scene-linear RAW/JPEG pipeline that restores what you saw (exposure, white balance, highlight recovery, night scenes kept dark), with small per-scene adjustments learned from your past edits. Fixed creative presets sit on top as a separate layer with a strength slider; `.cube` LUTs, Lightroom presets and reference photos can be imported as new presets.
 - **Import / export**: import one folder at a time (a dated project is created automatically); export your picks as JPEGs with XMP ratings, with location data stripped.
+- **Nine-grid sets**: pick a diverse yet coherent 3–9 photo set from your selects, optionally unify exposure and white balance, apply one preset to all, get offline template captions, and export as 01–09.
+- **Plain-language tweaks**: "a bit warmer", "bluer sky", "less flat" are parsed locally into adjustments; anything not understood is reported, never guessed.
 - **Profiles & sharing**: one profile per person on a shared computer; share a single style as a short code, or a whole profile as a file that imports read-only.
 - **Privacy**: never scans your whole library in the background; analyses only what you import; nothing leaves your machine; GPS is never read.
 
