@@ -53,7 +53,7 @@ def update_from_events(app) -> str:
             extra.sort(key=lambda s: shots[s]["shot_time"] or "")
             E, prior, tj = cat.features(extra)
             g = scene_groups([shots[s]["shot_time"] or "" for s in extra], E) + (gid.max() + 1 if len(gid) else 0)
-            p2 = assemble(E, prior, [json.loads(t) for t in tj], g)
+            p2 = assemble(E, prior, [json.loads(t) for t in tj], g, [shots[s]["shot_time"] or "" for s in extra])
             parts = p2 if parts is None else {k: np.concatenate([parts[k], p2[k]]) for k in parts}
             y = np.concatenate([y, np.zeros(len(extra), int)])
             gid = np.concatenate([gid, g])

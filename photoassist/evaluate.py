@@ -32,7 +32,7 @@ def load_dataset(cat: Catalog):
         g = scene_groups([rows[i]["time"] for i in idx], E[idx])
         gid[idx] = g + off
         off = gid[idx].max() + 1
-    parts = assemble(E, prior, tech, gid)
+    parts = assemble(E, prior, tech, gid, [r["time"] for r in rows])
     y = np.array([r["kept"] for r in rows])
     return rows, parts, y, gid
 
@@ -86,9 +86,12 @@ def per_day(score, y, days, fn):
 MODELS = {
     "随机": None,
     "通用先验分": "prior",
+    "冷启动（无个人数据）": "cold",
     "只用技术指标": dict(use=("T", "R")),
     "个人偏好（图像特征）": dict(use=("E",)),
     "个人偏好（完整）": dict(use=("E", "T", "P", "R")),
+    "只用拍摄行为": dict(use=("B",)),
+    "个人偏好（完整+拍摄行为）": dict(use=("E", "T", "P", "R", "B")),
 }
 
 
@@ -97,6 +100,8 @@ def _score(name, spec, parts, y, gid, train, test, rng):
         return rng.random(test.sum())
     if spec == "prior":
         return parts["P"][test, 0] + 0.5 * parts["R"][test, 3]
+    if spec == "cold":   # 和 cull.py 里没有个人偏好时的排序一致
+        return parts["P"][test, 0] + 0.5 * parts["R"][test, 3] + 0.5 * parts["B"][test, 1]
     h = Head(use=spec["use"]).fit(parts, y, gid, sample=np.flatnonzero(train))
     sub = {k: v[test] for k, v in parts.items()}
     return h.score(sub)
@@ -164,12 +169,12 @@ def learning_curve(cat: Catalog, cfg, sizes=(5, 10, 20, 40, 80, 160, 320), reps=
         for _ in range(reps):
             pick = rng.choice(cand, size=min(n, len(cand)), replace=False)
             sample = np.flatnonzero(np.isin(gid, pick))
-            h = Head(use=("E", "T", "P", "R")).fit(parts, y, gid, sample=sample, pointwise=0.2)
+            h = Head().fit(parts, y, gid, sample=sample, pointwise=0.2)
             s = h.score(sub)
             vals.append(group_top1(s, y[test], gid[test])[0])
         out[n] = float(np.mean(vals))
         log(f"  {n:4d} 道题 -> 组内第一命中 {out[n]:.3f}")
-    full = Head(use=("E", "T", "P", "R")).fit(parts, y, gid, sample=train_idx)
+    full = Head().fit(parts, y, gid, sample=train_idx)
     top1, base, _ = group_top1(full.score(sub), y[test], gid[test])
     out["全部历史"] = float(top1)
     out["随机基线"] = float(base)

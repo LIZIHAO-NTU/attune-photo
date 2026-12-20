@@ -78,8 +78,10 @@ def cull(rows: list[dict], E: np.ndarray, prior: np.ndarray, tech: list[dict], h
         g = scene_groups([rows[i]["time"] for i in idx], E[idx])
         gid[idx] = g + off
         off = gid[idx].max() + 1
-    parts = assemble(E, prior, tech, gid)
-    scores = head.score(parts) if head is not None else parts["P"][:, 0] + 0.5 * parts["R"][:, 3]
+    parts = assemble(E, prior, tech, gid, [r["time"] for r in rows])
+    # 没有个人偏好时的冷启动：通用参考分 + 组内清晰度 + 「组里最后一张」（多数人拍到满意才停手）
+    scores = head.score(parts) if head is not None else \
+        parts["P"][:, 0] + 0.5 * parts["R"][:, 3] + 0.5 * parts["B"][:, 1]
     sp = np.array([t.get("sharp_peak", np.nan) for t in tech], float)
     ref = dict(sharp_p10=float(np.nanpercentile(sp, 10)), sharp_p50=float(np.nanpercentile(sp, 50)))
     problems = [tech_problems(t, ref) for t in tech]

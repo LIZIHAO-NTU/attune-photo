@@ -27,6 +27,8 @@ def collect(root: Path, skip=lambda p: False) -> dict[str, dict]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for fn in filenames:
+            if fn.startswith("._") or fn.startswith("."):   # macOS 资源分叉文件、隐藏文件，不是照片
+                continue
             p = Path(dirpath) / fn
             if skip(p):
                 continue
