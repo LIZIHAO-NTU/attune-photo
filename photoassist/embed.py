@@ -53,7 +53,8 @@ def _prep(row):
         return row["id"], None, {"error": str(e)[:200]}
 
 
-def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6, log=print, limit=None) -> int:
+def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6, log=print, limit=None,
+            progress=None) -> int:
     rows = cat.missing_features(FEATURE_VERSION, where, args)
     if limit:
         rows = rows[:limit]
@@ -74,6 +75,8 @@ def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6,
                 cat.put_features(sid, FEATURE_VERSION, float("nan"), np.zeros(1, "float16"), json.dumps(tech))
         done += len(buf)
         buf.clear()
+        if progress:
+            progress(done, len(rows))
 
     from collections import deque
     with ThreadPoolExecutor(workers) as ex:

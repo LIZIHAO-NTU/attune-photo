@@ -37,6 +37,16 @@ class App:
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
 
+    # ---------- 导入 ----------
+    jobs: dict = {}
+
+    def start_import(self, folder: str, by_shoot_date: bool) -> str:
+        from .importer import ImportJob
+        job = ImportJob(self, folder, by_shoot_date).start()
+        jid = str(int(time.time() * 1000))
+        self.jobs[jid] = job
+        return jid
+
     # ---------- 项目 ----------
     def create_project(self, where: str, args=(), name=None, source="") -> dict:
         rows = self.cat.db.execute(
@@ -288,8 +298,20 @@ async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
 async function home(){
  const d=await api('/api/projects'); if(!d.experience){askExp();}
- $('#app').innerHTML=`<header><h1>项目</h1><span class="grow"></span><span class="mut">档案：${esc(d.profile)}</span></header><div class="home">`+
+ $('#app').innerHTML=`<header><h1>项目</h1><button onclick="impOpen()">＋ 导入照片</button><span class="grow"></span><span class="mut">档案：${esc(d.profile)}</span></header><div class="home">`+
  (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${esc(p.id)}')"><b>${esc(p.name)}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
+function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
+ <p>把照片文件夹的路径粘贴到这里（在资源管理器里选中文件夹，按 Ctrl+Shift+C 复制路径）。</p>
+ <p><input id="impP" style="width:min(70vw,640px);padding:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="例如 D:\\照片\\2026-12-21"></p>
+ <p><label><input type="checkbox" id="impD"> 用拍摄日期命名项目（默认用今天的导入日期）</label></p>
+ <p class="mut">只分析你选的这个文件夹，不会扫描其他地方，也不会改动、移动原图。</p>
+ <p id="impMsg" class="mut"></p><p><button onclick="impGo()">开始导入</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on');$('#impP').focus()}
+async function impGo(){const r=await api('/api/import',{folder:$('#impP').value,by_shoot_date:$('#impD').checked});
+ if(r.error){$('#impMsg').textContent=r.error;return}
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
+  if(s.stage==='完成'){closeM();openP(s.project);return}
+  if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导入没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
+  $('#mb').innerHTML=`<h2>正在导入…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">第一次分析每张照片要一点时间，之后会很快。</p>`;setTimeout(poll,800)};poll()}
 function askExp(){$('#mb').innerHTML=`<h2>你以前修过图吗？</h2><p class="mut">我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。</p>
  <p><button onclick="setExp('beginner')">完全新手</button> <button onclick="setExp('app')">用过手机修图 App</button> <button onclick="setExp('expert')">有经验（Lightroom 等）</button></p>`;$('#m').classList.add('on')}
 async function setExp(v){await api('/api/settings',{experience:v});closeM()}
@@ -402,6 +424,9 @@ def make_handler(app: App):
                         return self._json(app.project_view(q["id"][0]))
                 if u.path.startswith("/thumb/"):
                     return self._send(200, app.thumb(int(u.path.split("/")[2]), int(q.get("s", ["440"])[0])), "image/jpeg")
+                if u.path == "/api/import/status":
+                    job = app.jobs.get(q["job"][0])
+                    return self._json(job.state if job else {"stage": "出错", "error": "找不到任务"})
                 if u.path == "/api/styles":
                     from .styles import BUILTIN
                     return self._json([dict(name="本色", note="还原你拍摄时看到的样子")] +
@@ -439,6 +464,11 @@ def make_handler(app: App):
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_submit(b["answers"]))
+                if u.path == "/api/import":
+                    try:
+                        return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")))})
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
                     app.profile.log("style_choice", shot=int(b["shot"]), style=str(b["style"]),
