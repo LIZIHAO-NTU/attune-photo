@@ -57,6 +57,22 @@ def test_event_labels_last_action_wins():
     assert lab[1][0] == 0 and lab[2][0] == 1 and len(lab) == 2
 
 
+def test_scene_bias_learns_scene_dependent_warmth(tmp):
+    from photoassist.benshe import Bias
+    from photoassist.benshe_learn import SceneBias
+    rng = np.random.default_rng(0)
+    E = rng.normal(size=(200, 8))
+    E /= np.linalg.norm(E, axis=1, keepdims=True)
+    # 第 0 维代表「海边」：海边越冷，其他越暖
+    bs = [Bias(temp=float(-0.2 * e[0] + 0.05), sat=1.2) for e in E]
+    m = SceneBias(lam=0.1).fit(E[:150], bs[:150])
+    pred = np.array([m.predict(e).temp for e in E[150:]])
+    true = np.array([b.temp for b in bs[150:]])
+    assert np.corrcoef(pred, true)[0, 1] > 0.9
+    m.save(tmp / "sb.npz")
+    assert abs(SceneBias.load(tmp / "sb.npz").predict(E[0]).sat - 1.2) < 0.05
+
+
 def test_benshe_night_not_brightened_and_jpeg_identity():
     rng = np.random.default_rng(0)
     night = (rng.random((64, 64, 3)) ** 4 * 0.05).astype(np.float32)

@@ -16,7 +16,10 @@
 | 多人偏好档案 | ✅（底层） | 每人一份档案，反馈日志只追加，偏好头有版本、可回滚，学习可关闭 |
 | 评测 | ✅ | 按存储卡留一法：用其他卡学到的偏好，给新的一次拍摄排序 |
 | 「本色」调色 | 🧪 原型 | RAW / JPEG 统一的线性管线：以相机测光为锚，救高光，夜景保暗，JPEG 只叠加调整量 |
-| 桌面界面、安装包 | ⏳ | 计划中 |
+| 本地选片界面 | 🧪 可试用 | `photoassist serve`：项目、推荐理由、差一点入选、技术问题、主体放大对比、快捷键、首次说明弹窗 |
+| 使用中学习 | 🧪 可试用 | 界面里的增删记录进档案，一键更新偏好；新版本不如旧版本时不启用 |
+| 构图 | 🧪 原型 | 构图小测（1 / 3 / 10 分钟），从「原片 → 成片」自动反推你的裁切和水平校正习惯 |
+| 桌面安装包 | ⏳ | 计划中（Tauri + Python） |
 
 ## 设计原则
 
@@ -38,6 +41,10 @@ photoassist --data <数据目录> --model <model.onnx> features
 photoassist --data <数据目录> pair
 photoassist --data <数据目录> evaluate
 photoassist --data <数据目录> report
+# 4. 用历史数据训练偏好、建项目、打开选片界面
+photoassist --data <数据目录> train
+photoassist --data <数据目录> new-project --tag <名字> --day 2026-12-13
+photoassist --data <数据目录> serve        # 浏览器打开 http://127.0.0.1:8765
 ```
 
 测试：`python tests/run.py`
@@ -53,3 +60,17 @@ photoassist --data <数据目录> report
 ## 许可证
 
 Apache-2.0（暂定）。
+
+---
+
+## English
+
+**photoassist** (working name) is an open-source, fully local photo culling and color-grading assistant that **learns your own taste**. It never scores photos for "beauty" on a universal scale — it only learns what *you* keep, cut, crop and grade.
+
+- **Culling**: groups bursts and similar scenes, flags objective technical problems (missed focus, shake, blown highlights), and ranks each group with a tiny per-user preference model. Every recommendation comes with a plain-language reason, and a "almost made it" lane shows the shots the model is least sure about.
+- **Learning in use**: every keep / remove you make is logged locally and can retrain your profile in seconds. A new model is only activated if it does no worse on your most recent choices.
+- **Composition**: a short crop quiz (1 / 3 / 10 min) and — for existing users — automatic recovery of how you cropped and straightened past photos, by aligning originals to your finished exports.
+- **"Faithful" (本色) grading**: a scene-linear RAW/JPEG pipeline that restores what you saw (exposure, white balance, highlight recovery, night scenes kept dark). Fixed creative presets sit on top as a separate layer.
+- **Privacy**: never scans your whole library in the background; analyses only what you import; nothing leaves your machine; GPS is never read.
+
+Status: early developer preview. Not yet packaged for end users.
