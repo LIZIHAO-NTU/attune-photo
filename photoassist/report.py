@@ -32,6 +32,33 @@ def _fmt(rows, base):
     return "\n".join(out)
 
 
+def cjk_font(size=20):
+    """找一个系统自带的中文字体（Windows / macOS / Linux），找不到就用默认字体。"""
+    from PIL import ImageFont
+    for f in (r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf",
+              "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"):
+        try:
+            return ImageFont.truetype(f, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def one_per_group(idx, gid, limit):
+    """每个场景组最多取一张，避免样张被同一组连拍占满。"""
+    seen, out = set(), []
+    for i in idx:
+        if gid[i] in seen:
+            continue
+        seen.add(gid[i])
+        out.append(i)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _sheet(paths, out, title, cols=6, w=300):
     ims = []
     for p in paths:
@@ -45,7 +72,7 @@ def _sheet(paths, out, title, cols=6, w=300):
     rows = (len(ims) + cols - 1) // cols
     canvas = Image.new("RGB", (cols * w, rows * h + 36), "#151515")
     d = ImageDraw.Draw(canvas)
-    d.text((10, 8), title, fill="white", font_size=20)
+    d.text((10, 6), title, fill="white", font=cjk_font(20))
     for i, im in enumerate(ims):
         im.thumbnail((w - 6, h - 6))
         x, y = i % cols * w, 36 + i // cols * h
@@ -77,7 +104,26 @@ def taste_report(cat: Catalog, cfg, log=print):
     md += ["## 2. 你怎么从一组相似照片里选", "",
            f"- 3 张以上的场景组共 {len(multi)} 组，其中 {len(kept_groups)} 组（{len(kept_groups) / max(len(multi), 1):.0%}）至少留了一张。",
            f"- 有留片的组里，平均每组留 {np.mean([v[1] for v in kept_groups]):.2f} 张，"
-           f"只留 1 张的组占 {np.mean([v[1] == 1 for v in kept_groups]):.0%}。", ""]
+           f"只留 1 张的组占 {np.mean([v[1] == 1 for v in kept_groups]):.0%}。"]
+    # 拍摄行为：组内第一张 / 最后一张
+    first = last = n3 = 0.0
+    for g in np.unique(gid):
+        m = np.flatnonzero(gid == g)
+        if len(m) >= 3 and y[m].sum() > 0:
+            k = y[m].sum()
+            first += y[m[0]] / k
+            last += y[m[-1]] / k
+            n3 += 1
+    if n3:
+        md.append(f"- **你常常拍到满意就停手**：有留片的连拍组里，最后一张被留下的占 {last / n3:.0%}，"
+                  f"第一张只占 {first / n3:.0%}。")
+    sizes = np.bincount(gid)
+    gs = sizes[np.unique(gid)]
+    hk = np.array([y[gid == g].sum() > 0 for g in np.unique(gid)])
+    if (gs == 1).any() and (gs >= 8).any():
+        md.append(f"- **拍得越多的场景越可能出片**：只拍了一张的场景有 {hk[gs == 1].mean():.0%} 留了片，"
+                  f"连拍 8 张以上的场景是 {hk[gs >= 8].mean():.0%}。")
+    md.append("")
 
     # 拍摄参数
     focal = np.array([r["focal"] or np.nan for r in rows], float)
@@ -104,14 +150,18 @@ def taste_report(cat: Catalog, cfg, log=print):
     md.append("")
     sp = col("sharp_peak")
     # 组内相对：留下的是不是组里最清晰的
-    rank_sharp = []
+    rank_sharp, chance = [], []
     for g in np.unique(gid):
         m = np.flatnonzero(gid == g)
         if len(m) >= 2 and 0 < y[m].sum() < len(m):
             order = m[np.argsort(-sp[m])]
             rank_sharp.append(float(y[order[0]]))
-    md += [f"- 在有取舍的组里，**组内最清晰的那张被你留下的比例是 {np.mean(rank_sharp):.0%}**"
-           f"（共 {len(rank_sharp)} 组）。清晰度很重要，但不是全部：剩下的取舍主要看构图和瞬间。", ""]
+            chance.append(float(y[m].mean()))
+    rs, ch = np.mean(rank_sharp), np.mean(chance)
+    verdict = ("和随手挑一张差不多——在一组差不多清晰的照片里，你挑的主要是构图和瞬间，而不是最锐的那张"
+               if rs < ch + 0.05 else "明显高于随手挑一张，清晰度是你取舍的重要依据")
+    md += [f"- 在有取舍的组里，**组内最清晰的那张被你留下的比例是 {rs:.0%}**（随手挑一张是 {ch:.0%}，"
+           f"共 {len(rank_sharp)} 组）：{verdict}。", ""]
 
     # 评测结果
     ev = out_dir / "evaluate.json"
@@ -136,9 +186,9 @@ def taste_report(cat: Catalog, cfg, log=print):
     # 样张：被你留下、但通用先验分很低的照片（说明你的口味和「大众审美」不同的地方）
     prior = parts["P"][:, 0]
     idx_kept = np.flatnonzero(y == 1)
-    low = idx_kept[np.argsort(prior[idx_kept])[:12]]
+    low = one_per_group(idx_kept[np.argsort(prior[idx_kept])], gid, 12)
     idx_rej = np.flatnonzero(y == 0)
-    high = idx_rej[np.argsort(-prior[idx_rej])[:12]]
+    high = one_per_group(idx_rej[np.argsort(-prior[idx_rej])], gid, 12)
     a = _sheet([rows[i]["path"] for i in low], out_dir / "taste_kept_low_prior.jpg", "你留下了，但通用模型打分很低")
     b = _sheet([rows[i]["path"] for i in high], out_dir / "taste_rejected_high_prior.jpg", "你没留，但通用模型打分很高")
     md += ["## 7. 你的口味和「通用审美模型」不一样的地方", "",
@@ -147,6 +197,30 @@ def taste_report(cat: Catalog, cfg, log=print):
         md.append(f"![]({a})")
     if b:
         md.append(f"![]({b})")
+    md.append("")
+
+    # 后期习惯：裁切和「本色」偏好（有对应实验结果时才写）
+    ch_path, bb_path = out_dir / "crop_habits.json", out_dir / "benshe_bias.json"
+    if ch_path.exists() or bb_path.exists():
+        md += ["## 8. 你的后期习惯", ""]
+    if ch_path.exists():
+        s = json.loads(ch_path.read_text("utf-8"))["summary"]
+        if s.get("aligned"):
+            md.append(f"- **裁切**：抽查 {s['aligned']} 对原片 / 成片，{s['cropped'] / s['aligned']:.0%} 后期裁切过，"
+                      f"裁切时平均保留 {s['median_area_when_cropped']:.0%} 的画面；"
+                      f"{s['straightened'] / s['aligned']:.0%} 校正过水平。"
+                      f"裁切的照片里有 {s.get('Δtight_pos_share', 0):.0%} 是让主体更突出。")
+    if bb_path.exists():
+        r = json.loads(bb_path.read_text("utf-8"))["result"]
+        day = r["bias"].get("白天", {})
+        if day:
+            warm = "偏暖" if day["temp"] > 0.02 else "偏冷" if day["temp"] < -0.02 else "冷暖基本不动"
+            md.append(f"- **调色**：和「本色」相比，你白天的成片平均饱和度高 {day['sat'] - 1:.0%}、"
+                      f"亮度{'低' if day['ev'] < 0 else '高'} {abs(day['ev']):.1f} 档、{warm}。")
+        rd = r.get("rendered", {})
+        if rd.get("本色+偏好 更接近成片的比例") is not None:
+            md.append(f"- 把这份偏好叠加到「本色」上，{rd['本色+偏好 更接近成片的比例']:.0%} 的留出照片更接近你的成片。"
+                      "同一组偏好不适合所有画面（比如海边你会调冷、其他场景调暖），所以下一步会按画面类型分别学。")
     p = out_dir / "品味报告.md"
     p.write_text("\n".join(md), "utf-8")
     log(f"saved {p}")
