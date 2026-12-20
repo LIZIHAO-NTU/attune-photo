@@ -1,0 +1,109 @@
+"""单次拍摄复盘：一次选片完成后，给一页客观的小结。不评判照片美丑，只说事实和可以试试的地方。
+
+内容：拍了多少、留了多少（和你以往比）、技术问题分布、手持安全快门、常用焦段和光圈、拍摄时间段、连拍习惯。
+"""
+from __future__ import annotations
+
+import datetime as dt
+from collections import Counter
+
+import numpy as np
+
+_PROBLEM_KEYS = ("跑焦", "抖动", "过曝", "死黑", "读取失败")
+
+
+def _problem_kind(reason: str) -> str | None:
+    for k in _PROBLEM_KEYS:
+        if k in reason:
+            return k
+    return None
+
+
+def shoot_review(shots: list[dict], picks: list[dict], selected: list[int], tech: dict,
+                 history_rate: float | None = None, crop_factor: float = 1.5) -> dict:
+    """shots: 每张的 id / shot_time / focal / fnum / exposure；picks: 选片结果；tech: id → 技术指标。"""
+    by_id = {s["id"]: s for s in shots}
+    sel = [i for i in selected if i in by_id]
+    n, k = len(shots), len(sel)
+    sec = []
+
+    # 1. 数量
+    lines = [f"这次拍了 {n} 张，分成 {len({p['group'] for p in picks})} 个场景，你留下了 {k} 张（{k / max(n, 1):.0%}）。"]
+    if history_rate:
+        r = k / max(n, 1)
+        cmp = "差不多" if abs(r - history_rate) < 0.03 else ("更多" if r > history_rate else "更少")
+        lines.append(f"你以往大约留下 {history_rate:.0%}，这次留得{cmp}。")
+    sec.append(dict(title="数量", lines=lines))
+
+    # 2. 技术问题
+    kinds = Counter()
+    for p in picks:
+        if p["status"] == "reject":
+            for r in p.get("reasons", []):
+                kk = _problem_kind(r)
+                if kk:
+                    kinds[kk] += 1
+    if kinds:
+        lines = ["、".join(f"{kk} {v} 张" for kk, v in kinds.most_common()) + "。"]
+        lines.append("这些只是客观的技术提示；有意为之的虚化、剪影不算问题。")
+    else:
+        lines = ["没有发现明显的技术问题。"]
+
+    # 手持安全快门：慢于 1/(等效焦距) 的照片里，抖动的比例是否明显更高
+    slow, fast = [], []
+    for s in shots:
+        t = tech.get(s["id"], {})
+        if not s.get("exposure") or not s.get("focal") or "motion" not in t:
+            continue
+        shaky = t["motion"] > 0.6
+        (slow if s["exposure"] > 1 / (s["focal"] * crop_factor) else fast).append(shaky)
+    if len(slow) >= 8 and len(fast) >= 8:
+        a, b = float(np.mean(slow)), float(np.mean(fast))
+        if a - b > 0.1:
+            lines.append(f"快门慢于「1/等效焦距」的 {len(slow)} 张里有 {a:.0%} 可能抖动，快于的只有 {b:.0%}。"
+                         "下次光线不够时可以试试提高 ISO 或者靠稳再拍。")
+    sec.append(dict(title="技术问题", lines=lines))
+
+    # 3. 器材习惯（留下的照片）
+    lines = []
+    foc = Counter(round(by_id[i]["focal"]) for i in sel if by_id[i].get("focal"))
+    if foc:
+        top = foc.most_common(3)
+        if len(foc) == 1:
+            lines.append(f"留下的照片全部是 {top[0][0]}mm（等效 {round(top[0][0] * crop_factor)}mm）。")
+        else:
+            lines.append("留下的照片最常用的焦段：" + "、".join(f"{f}mm（{c} 张）" for f, c in top) + "。")
+    fn = [by_id[i]["fnum"] for i in sel if by_id[i].get("fnum")]
+    if fn:
+        lo, hi = np.percentile(fn, [10, 90], method="nearest")       # 用真实存在的光圈值
+        lines.append(f"光圈多在 f/{lo:.1f}–f/{hi:.1f}。" if hi - lo > 0.3 else f"光圈基本都是 f/{np.median(fn):.1f}。")
+    if lines:
+        sec.append(dict(title="器材习惯", lines=lines))
+
+    # 4. 时间
+    ts = sorted(dt.datetime.strptime(by_id[i]["shot_time"][:19], "%Y-%m-%d %H:%M:%S")
+                for i in sel if by_id[i].get("shot_time"))
+    all_ts = sorted(dt.datetime.strptime(s["shot_time"][:19], "%Y-%m-%d %H:%M:%S") for s in shots if s.get("shot_time"))
+    if all_ts:
+        span = all_ts[-1] - all_ts[0]
+        lines = [f"从 {all_ts[0]:%H:%M} 拍到 {all_ts[-1]:%H:%M}" +
+                 (f"（跨 {span.days + 1} 天）。" if span.days else f"，共 {span.seconds // 3600} 小时 {span.seconds % 3600 // 60} 分钟。")]
+        if len(ts) >= 4:
+            h = Counter(t.hour for t in ts).most_common(1)[0]
+            lines.append(f"留下的照片最多来自 {h[0]}:00–{h[0] + 1}:00（{h[1]} 张）。")
+        sec.append(dict(title="时间", lines=lines))
+
+    # 5. 连拍习惯
+    groups: dict[int, list] = {}
+    for p in picks:
+        groups.setdefault(p["group"], []).append(p["id"])
+    multi = [g for g in groups.values() if len(g) > 1]
+    if multi:
+        order = {i: by_id[i].get("shot_time") or "" for i in by_id}
+        last = sum(1 for g in multi if max(g, key=lambda i: (order[i], i)) in sel)
+        first = sum(1 for g in multi if min(g, key=lambda i: (order[i], i)) in sel)
+        lines = [f"{len(multi)} 个场景拍了不止一张，平均每个场景 {np.mean([len(g) for g in multi]):.1f} 张。"]
+        if last + first >= 4:
+            lines.append(f"这些场景里，你留下了最后一张的有 {last} 个，留下第一张的有 {first} 个。")
+        sec.append(dict(title="连拍习惯", lines=lines))
+    return dict(sections=sec, n=n, kept=k)

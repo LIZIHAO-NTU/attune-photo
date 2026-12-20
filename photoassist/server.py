@@ -160,6 +160,21 @@ class App:
                     selected=rec.get("selected", []), settings=self.profile.settings,
                     profile=self.profile.name)
 
+    def review(self, pid: str) -> dict:
+        from .review import shoot_review
+        rec = self.projects.get(pid)
+        ids = rec["shots"]
+        with self.cat.lock:
+            shots = [dict(id=r["id"], shot_time=r["shot_time"], focal=r["focal"], fnum=r["fnum"], exposure=r["exposure"])
+                     for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")]
+            _, _, tj = self.cat.features(ids)
+        tech = {i: json.loads(t) for i, t in zip(ids, tj)}
+        # 你以往的留片率：同一个人的其他项目（至少 20 张）
+        rates = [len(p.get("selected", [])) / len(p["shots"]) for p in self.projects.all()
+                 if p["id"] != pid and len(p["shots"]) >= 20 and p.get("profile") in (None, self.profile.name)]
+        return shoot_review(shots, rec.get("picks", []), rec.get("selected", []), tech,
+                            float(np.mean(rates)) if rates else None)
+
     def toggle(self, pid: str, sid: int, on: bool):
         with _LOCK:
             rec = self.projects.get(pid)
@@ -407,6 +422,9 @@ async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#
   if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导出没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导出…</h2><p>${s.done} / ${s.total}</p>`;setTimeout(poll,800)};poll()}
+async function reviewOpen(){const r=await api('/api/review?project='+encodeURIComponent(P.id));
+ modal(`<h2>拍摄复盘 · ${esc(P.name)}</h2>${r.sections.map(s=>`<p><b>${esc(s.title)}</b></p>${s.lines.map(l=>`<p class="mut" style="margin:.2em 0 .2em 1em">${esc(l)}</p>`).join('')}`).join('')}
+ <p class="mut" style="margin-top:1em">只说事实，不评判照片好不好看。</p>`)}
 let NJ=null;
 async function nineOpen(){if(!window.STY)window.STY=await api('/api/styles');
  $('#mb').innerHTML=`<h2>九图 <span class="q" onclick="modal(HELP.nine)">?</span></h2>
@@ -467,7 +485,7 @@ function render(){
  <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
- <button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
+ <button onclick="reviewOpen()" title="这次拍摄的客观小结，想看再点">拍摄复盘</button><button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
@@ -590,6 +608,8 @@ def make_handler(app: App):
                     self.end_headers()
                     self.wfile.write(data)
                     return
+                if u.path == "/api/review":
+                    return self._json(app.review(q["project"][0]))
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
                 if u.path.startswith("/nine/"):
