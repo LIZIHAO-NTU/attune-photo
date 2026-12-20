@@ -180,13 +180,16 @@ class Profile:
         return [json.loads(l) for l in self.events.read_text("utf-8").splitlines() if l.strip()]
 
     # 偏好头版本：新版本只在不比旧版本差时才启用
-    def save_head(self, head: Head, score: float | None = None) -> Path:
+    def save_head(self, head: Head, score: float | None = None, activate: bool | None = None) -> Path:
+        """保存一个新版本。activate=None 时：分数不比当前版本差才启用。"""
         stamp = time.strftime("%Y%m%d-%H%M%S")
         p = self.dir / "heads" / f"head-{stamp}.npz"
         head.meta["holdout"] = score
         head.save(p)
-        cur = self.current_head_meta()
-        if cur is None or score is None or cur.get("holdout") is None or score >= cur["holdout"] - 1e-9:
+        if activate is None:
+            cur = self.current_head_meta()
+            activate = cur is None or score is None or cur.get("holdout") is None or score >= cur["holdout"] - 1e-9
+        if activate:
             (self.dir / "heads" / "current.json").write_text(json.dumps(dict(file=p.name, holdout=score)), "utf-8")
         return p
 

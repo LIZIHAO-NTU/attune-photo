@@ -1,0 +1,69 @@
+"""选片、项目命名、反馈事件、本色的单元测试（只用合成数据）。"""
+import tempfile
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+
+from photoassist.benshe import analyze, render
+from photoassist.cull import cull
+from photoassist.learn import event_labels
+from photoassist.projects import Projects, default_name, shoot_date_name
+
+
+def _tech(sharp, motion=0.2, clip=0.0):
+    return dict(sharp_peak=sharp, sharp_mid=sharp, sharp_global=sharp, motion=motion, clip_hi=clip,
+                clip_lo=0.0, luma=0.5, contrast=0.2, noise=0.01, sat=0.3)
+
+
+def test_project_names():
+    d = date(2026, 12, 21)
+    assert default_name(set(), d) == "2026年12月21日"
+    assert default_name({"2026年12月21日"}, d) == "2026年12月21日（1）"
+    assert default_name({"2026年12月21日", "2026年12月21日（1）"}, d) == "2026年12月21日（2）"
+    assert shoot_date_name(["2026-12-19 10:00:00", "2026-12-21 09:00:00"]) == "2026年12月19日–21日"
+    assert shoot_date_name(["2026-11-30 10:00:00", "2026-12-01 09:00:00"]) == "2026年11月30日–12月1日"
+    with tempfile.TemporaryDirectory() as t:
+        ps = Projects(Path(t))
+        a = ps.create([1, 2])
+        b = ps.create([3])
+        assert a["name"] != b["name"] or a["id"] != b["id"]
+
+
+def test_cull_one_pick_per_group_and_flags_blur():
+    rng = np.random.default_rng(1)
+    # 两个场景，每组 5 张；第二组有一张明显糊片
+    base = [rng.normal(size=16), rng.normal(size=16)]
+    E, rows, tech = [], [], []
+    for g in range(2):
+        for k in range(5):
+            v = base[g] + 0.05 * rng.normal(size=16)
+            E.append(v / np.linalg.norm(v))
+            rows.append(dict(id=g * 10 + k, time=f"2026-12-21 10:{g * 30:02d}:{k:02d}", day="2026-12-21"))
+            tech.append(_tech(0.05 if (g == 1 and k == 0) else 1.0 + 0.1 * k))
+    E = np.array(E, np.float32)
+    picks = cull(rows, E, np.zeros(10, np.float32), tech, None, keep_rate=0.2)
+    chosen = [p for p in picks if p.status == "pick"]
+    assert len({p.group for p in chosen}) == len(chosen) == 2
+    assert next(p for p in picks if p.id == 10).status == "reject"
+    # 没有个人偏好时，不能说「最符合你以往的偏好」
+    assert all("以往" not in r for p in chosen for r in p.reasons)
+
+
+def test_event_labels_last_action_wins():
+    ev = [dict(kind="add", shot=1), dict(kind="remove", shot=1), dict(kind="remove", shot=2),
+          dict(kind="add", shot=2), dict(kind="setting")]
+    lab = event_labels(ev)
+    assert lab[1][0] == 0 and lab[2][0] == 1 and len(lab) == 2
+
+
+def test_benshe_night_not_brightened_and_jpeg_identity():
+    rng = np.random.default_rng(0)
+    night = (rng.random((64, 64, 3)) ** 4 * 0.05).astype(np.float32)
+    p = analyze(night, raw=True)
+    assert p.ev <= 0.0 + 1e-6
+    mid = np.full((32, 32, 3), 0.18, np.float32)
+    q = analyze(mid, raw=False)
+    out = render(mid, q, raw=False)
+    srgb_mid = 0.18 ** (1 / 2.4) * 1.055 - 0.055
+    assert abs(float(out.mean()) - srgb_mid) < 0.08

@@ -1,0 +1,113 @@
+"""对一次拍摄做选片：分组 → 技术排除 → 个人偏好排序 → 推荐 + 理由 + 「差一点入选」。
+
+输出只是建议，不删除、不移动任何文件。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .group import scene_groups
+from .prefs import Head, assemble
+
+
+@dataclass
+class Pick:
+    id: int
+    group: int
+    score: float
+    status: str                  # "pick" 推荐 / "near" 差一点入选 / "reject" 技术问题 / "rest" 其余
+    reasons: list = field(default_factory=list)
+
+
+def tech_problems(t: dict, ref: dict) -> list[str]:
+    """客观的技术问题。ref 是这次拍摄的整体分布（用相对阈值，避免把整组夜景都判成糊片）。"""
+    out = []
+    if "error" in t:
+        return ["文件读取失败"]
+    if t["sharp_peak"] < min(ref["sharp_p10"] * 0.8, 0.35):
+        out.append("整张都不清晰（可能跑焦）")
+    if t["motion"] > 0.6 and t["sharp_peak"] < ref["sharp_p50"]:
+        out.append("可能有抖动或运动模糊")
+    if t["clip_hi"] > 0.25:
+        out.append(f"大面积过曝（{t['clip_hi']:.0%}）")
+    if t["clip_lo"] > 0.6:
+        out.append("大面积死黑")
+    return out
+
+
+def _why(i, m, tech, scores, personal=True):
+    """推荐理由：和同组其他照片比，这张好在哪里。"""
+    r = []
+    others = [j for j in m if j != i]
+    if not others:
+        return ["这一组只有这一张"]
+    sp = np.array([tech[j].get("sharp_peak", 0) for j in m])
+    if tech[i].get("sharp_peak", 0) >= sp.max() - 1e-9:
+        r.append("这组里对焦最清晰")
+    mo = np.array([tech[j].get("motion", 1) for j in m])
+    if tech[i].get("motion", 1) <= mo.min() + 1e-9 and len(m) > 2:
+        r.append("这组里最稳，没有抖动")
+    ch = np.array([tech[j].get("clip_hi", 1) for j in m])
+    if tech[i].get("clip_hi", 1) <= ch.min() + 1e-9 and ch.max() > 0.02:
+        r.append("高光保留得最好")
+    gap = scores[i] - max(scores[j] for j in others)
+    if not personal:
+        # 还没学到这位用户的偏好：如实说明只是通用参考
+        if not r:
+            r.append("还没学到你的偏好，暂按清晰度和通用参考排第一，建议你看一眼")
+        return r
+    if gap > 0.5:
+        r.append("最符合你以往的选片偏好")
+    elif not r:
+        r.append("综合你的偏好排在这组第一，但和第二名差距不大，建议你看一眼")
+    return r
+
+
+def cull(rows: list[dict], E: np.ndarray, prior: np.ndarray, tech: list[dict], head: Head | None,
+         keep_rate: float = 0.11, near_rate: float = 0.06) -> list[Pick]:
+    """rows 需按拍摄时间排序，每行至少包含 id / time / day。"""
+    n = len(rows)
+    gid = np.zeros(n, np.int64)
+    off = 0
+    days = np.array([r["day"] for r in rows])
+    for d in np.unique(days):
+        idx = np.flatnonzero(days == d)
+        g = scene_groups([rows[i]["time"] for i in idx], E[idx])
+        gid[idx] = g + off
+        off = gid[idx].max() + 1
+    parts = assemble(E, prior, tech, gid)
+    scores = head.score(parts) if head is not None else parts["P"][:, 0] + 0.5 * parts["R"][:, 3]
+    sp = np.array([t.get("sharp_peak", np.nan) for t in tech], float)
+    ref = dict(sharp_p10=float(np.nanpercentile(sp, 10)), sharp_p50=float(np.nanpercentile(sp, 50)))
+    problems = [tech_problems(t, ref) for t in tech]
+    out = [Pick(rows[i]["id"], int(gid[i]), float(scores[i]), "rest") for i in range(n)]
+    for i, pr in enumerate(problems):
+        if pr:
+            out[i].status, out[i].reasons = "reject", pr
+            scores[i] -= 3
+    # 每组最好的一张；再按组的最高分决定推荐多少组（目标数量 ≈ 你的历史留片率）
+    best = {}
+    for g in np.unique(gid):
+        m = np.flatnonzero(gid == g)
+        ok = [j for j in m if out[j].status != "reject"] or list(m)
+        best[g] = max(ok, key=lambda j: scores[j])
+    target = max(1, round(keep_rate * n))
+    near_n = max(1, round(near_rate * n))
+    ranked = sorted(best.values(), key=lambda j: -scores[j])
+    for j in ranked[:target]:
+        m = np.flatnonzero(gid == gid[j])
+        out[j].status, out[j].reasons = "pick", _why(j, m, tech, scores, head is not None)
+    # 差一点入选：未入选组里的最佳 + 已入选组里的第二名，按分数取前 near_n
+    cand = [j for j in range(n) if out[j].status == "rest"]
+    cand.sort(key=lambda j: -scores[j])
+    for j in cand[:near_n]:
+        out[j].status = "near"
+        out[j].reasons = ["排名紧挨着入选线，看看要不要加回来"]
+    return out
+
+
+def to_json(picks: list[Pick]) -> str:
+    return json.dumps([p.__dict__ for p in picks], ensure_ascii=False)

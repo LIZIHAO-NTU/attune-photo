@@ -51,6 +51,17 @@ def main(argv=None):
     sub.add_parser("curve", help="模拟新用户：回答 N 道组内选择题后的学习曲线")
     bl = sub.add_parser("benshe-learn", help="从原片→成片配对学习「本色」偏好偏移")
     bl.add_argument("-n", type=int, default=200)
+    sv = sub.add_parser("serve", help="打开本地选片界面")
+    sv.add_argument("--profile", default="default")
+    sv.add_argument("--port", type=int, default=8765)
+    np_ = sub.add_parser("new-project", help="把已扫描的一批照片建成一个项目（默认按导入日期命名）")
+    np_.add_argument("--profile", default="default")
+    np_.add_argument("--tag")
+    np_.add_argument("--day", help="只取某一天，例如 2026-12-13")
+    np_.add_argument("--name")
+    np_.add_argument("--by-shoot-date", action="store_true", help="按拍摄日期命名")
+    th = sub.add_parser("train", help="用历史选片数据训练当前档案的偏好头")
+    th.add_argument("--profile", default="default")
     dv = sub.add_parser("develop", help="用「本色」处理一张照片（只写到 --out，原图不动）")
     dv.add_argument("input")
     dv.add_argument("--out", required=True)
@@ -88,6 +99,35 @@ def main(argv=None):
         elif a.cmd == "benshe-learn":
             from .benshe_learn import run as bl_run
             bl_run(cat, cfg, a.n)
+        elif a.cmd == "serve":
+            cat.close()
+            from .server import serve
+            serve(cfg, a.profile, a.port)
+            return
+        elif a.cmd == "new-project":
+            from .server import App
+            from .projects import shoot_date_name
+            app = App(cfg, a.profile)
+            conds, args = ["1"], []
+            if a.tag:
+                conds.append("s.tag=?"); args.append(a.tag)
+            if a.day:
+                conds.append("substr(s.shot_time,1,10)=?"); args.append(a.day)
+            name = a.name
+            if a.by_shoot_date and not name:
+                ts = [r[0] for r in cat.db.execute(
+                    f"SELECT shot_time FROM shots s WHERE {' AND '.join(conds)}", args)]
+                name = shoot_date_name(ts)
+            rec = app.create_project(" AND ".join(conds), tuple(args), name, a.tag or "")
+            print(f"项目「{rec['name']}」：{len(rec['shots'])} 张，推荐 {len(rec['selected'])} 张")
+        elif a.cmd == "train":
+            from .evaluate import load_dataset
+            from .prefs import Head, Profile
+            rows, parts, y, gid = load_dataset(cat)
+            prof = Profile(cfg.profiles, a.profile)
+            h = Head().fit(parts, y, gid)
+            prof.save_head(h, None, activate=True)
+            print(f"已用 {len(y)} 张历史照片（留下 {int(y.sum())} 张）训练档案「{a.profile}」的偏好头")
         elif a.cmd == "develop":
             from .benshe import develop
             out = Path(a.out)

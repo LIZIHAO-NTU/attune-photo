@@ -1,0 +1,301 @@
+"""本地选片界面（只监听 127.0.0.1）。
+
+  photoassist serve [--profile 名字] [--port 8765]
+  photoassist new-project --tag <来源标签> [--day 2026-12-13]
+
+界面里的每一次增删都会写进当前用户的偏好档案（可在设置里关闭学习）。
+"""
+from __future__ import annotations
+
+import io
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+from PIL import Image
+
+from .catalog import Catalog
+from .cull import cull
+from .imageio import load_preview
+from .prefs import Profile
+from .projects import Projects
+
+_LOCK = threading.Lock()
+
+
+class App:
+    def __init__(self, cfg, profile: str):
+        self.cfg = cfg
+        self.cat = Catalog(cfg.catalog)
+        self.cat.db.execute("PRAGMA query_only=0")
+        self.profile = Profile(cfg.profiles, profile)
+        self.projects = Projects(cfg.data)
+        self.thumbs = cfg.data / "thumbs"
+        self.thumbs.mkdir(exist_ok=True)
+
+    # ---------- 项目 ----------
+    def create_project(self, where: str, args=(), name=None, source="") -> dict:
+        rows = self.cat.db.execute(
+            f"SELECT s.id FROM shots s JOIN features f ON f.id=s.id WHERE length(f.emb)>2 AND ({where}) "
+            f"ORDER BY s.shot_time, s.subsec, s.stem", args).fetchall()
+        rec = self.projects.create([r[0] for r in rows], name, source)
+        self.compute(rec)
+        return rec
+
+    def compute(self, rec: dict):
+        ids = rec["shots"]
+        if not ids:
+            rec["picks"] = []
+            self.projects.save(rec)
+            return rec
+        shots = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids))})")}
+        rows = [dict(id=i, time=shots[i]["shot_time"] or "", day=(shots[i]["shot_time"] or "")[:10]) for i in ids]
+        E, prior, tj = self.cat.features(ids)
+        tech = [json.loads(t) for t in tj]
+        picks = cull(rows, E, prior, tech, self.profile.current_head())
+        rec["picks"] = [p.__dict__ for p in picks]
+        rec["selected"] = [p.id for p in picks if p.status == "pick"]
+        rec["computed"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.projects.save(rec)
+        return rec
+
+    def project_view(self, pid: str) -> dict:
+        rec = self.projects.get(pid)
+        ids = rec["shots"]
+        meta = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")}
+        items = []
+        for p in rec.get("picks", []):
+            s = meta.get(p["id"])
+            if not s:
+                continue
+            items.append(dict(p, name=s["stem"], time=s["shot_time"], raw=bool(s["raw"]),
+                              exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} 1/{round(1 / s['exposure']) if s['exposure'] else '?'}s ISO{s['iso'] or '?'}"))
+        return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items,
+                    selected=rec.get("selected", []), settings=self.profile.settings,
+                    profile=self.profile.name)
+
+    def toggle(self, pid: str, sid: int, on: bool):
+        with _LOCK:
+            rec = self.projects.get(pid)
+            sel = set(rec.get("selected", []))
+            status = next((p["status"] for p in rec["picks"] if p["id"] == sid), "rest")
+            if on and sid not in sel:
+                sel.add(sid)
+                self.profile.log("add" if status != "pick" else "keep", shot=sid, project=pid, was=status)
+            elif not on and sid in sel:
+                sel.discard(sid)
+                self.profile.log("remove" if status == "pick" else "unselect", shot=sid, project=pid, was=status)
+            rec["selected"] = sorted(sel)
+            self.projects.save(rec)
+            return rec["selected"]
+
+    # ---------- 图片 ----------
+    def path_of(self, sid: int) -> str:
+        with self.cat.lock:
+            r = self.cat.db.execute("SELECT jpg, raw FROM shots WHERE id=?", (sid,)).fetchone()
+        return r["jpg"] or r["raw"]
+
+    def thumb(self, sid: int, size: int) -> bytes:
+        p = self.thumbs / f"{sid}_{size}.jpg"
+        if not p.exists():
+            im = load_preview(self.path_of(sid), size)
+            im.save(p, quality=85)
+        return p.read_bytes()
+
+    def _region(self, sid: int) -> tuple[float, float, float]:
+        """在参考照片上找「主体」区域：中等尺度的清晰结构 × 偏向画面中心，避开树叶这类细碎纹理。
+        返回相对坐标 (cx, cy, 半边长)。"""
+        import cv2
+        im = load_preview(self.path_of(sid), 1000)
+        y = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2GRAY).astype(np.float32)
+        dog = np.abs(cv2.GaussianBlur(y, (0, 0), 2) - cv2.GaussianBlur(y, (0, 0), 6))
+        fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1))
+        h, w = y.shape
+        k = max(24, min(h, w) // 4)
+        score = cv2.boxFilter(dog, -1, (k, k)) / (cv2.boxFilter(fine, -1, (k, k)) + 2)  # 结构清晰、纹理不过碎
+        yy, xx = np.mgrid[0:h, 0:w]
+        score *= np.exp(-(((xx - w / 2) / (0.4 * w)) ** 2 + ((yy - h / 2) / (0.4 * h)) ** 2))
+        cy, cx = np.unravel_index(np.argmax(score), score.shape)
+        return cx / w, cy / h, k / max(h, w)
+
+    def crop(self, sid: int, ref: int | None = None) -> bytes:
+        """主体放大：整组用同一块区域（在参考照片上选），放大后并排比较对焦和细节。"""
+        ref = ref or sid
+        p = self.thumbs / f"{sid}_crop_{ref}.jpg"
+        if not p.exists():
+            cx, cy, r = self._region(ref)
+            im = load_preview(self.path_of(sid), 2400)
+            s = r * max(im.size)
+            box = (int(max(0, cx * im.width - s)), int(max(0, cy * im.height - s)),
+                   int(min(im.width, cx * im.width + s)), int(min(im.height, cy * im.height + s)))
+            c = im.crop(box)
+            c.thumbnail((360, 360), Image.Resampling.LANCZOS)
+            c.save(p, quality=90)
+        return p.read_bytes()
+
+
+HTML = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>选片</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#121212;--card:#1d1d1d;--fg:#eee;--mut:#999;--pick:#3fb36b;--near:#e0a43a;--rej:#d65151;--sel:#5aa7ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:5;background:#181818ee;backdrop-filter:blur(6px);padding:10px 16px;display:flex;gap:12px;align-items:center;border-bottom:1px solid #2a2a2a}
+header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:#262626;color:var(--fg);border:1px solid #333;border-radius:8px;padding:5px 10px;cursor:pointer}
+.tab.on{background:#335;border-color:#557}.grow{flex:1}.mut{color:var(--mut)}
+.group{margin:14px 16px;padding:10px;background:#171717;border-radius:10px}
+.ghead{display:flex;gap:10px;align-items:center;margin-bottom:8px;color:var(--mut);font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.card{width:220px;background:var(--card);border-radius:8px;overflow:hidden;position:relative;border:2px solid transparent;cursor:pointer}
+.card.sel{border-color:var(--sel)}.card.focus{outline:2px solid #fff}
+.card img{width:100%;height:150px;object-fit:contain;background:#000;display:block}
+.badge{position:absolute;top:6px;left:6px;font-size:11px;padding:1px 6px;border-radius:6px;color:#000}
+.b-pick{background:var(--pick)}.b-near{background:var(--near)}.b-reject{background:var(--rej);color:#fff}
+.chk{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:#0008;border:2px solid #fff;display:grid;place-items:center;font-size:13px}
+.card.sel .chk{background:var(--sel)}
+.info{padding:5px 8px;font-size:11px;color:var(--mut)}.why{color:#cfcfcf}
+.q{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#333;cursor:pointer;font-size:12px}
+.modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:20}.modal.on{display:grid}
+.box{background:#1e1e1e;max-width:min(92vw,1600px);padding:20px 24px;border-radius:12px;max-height:88vh;overflow:auto}
+.box h2{margin-top:0;font-size:18px}.box p{max-width:640px}.cmp{display:flex;gap:10px;flex-wrap:wrap}.cmp div{text-align:center;font-size:12px;border-radius:6px;padding:3px}
+.cmp img{width:280px;height:280px;object-fit:cover;border-radius:6px;display:block}
+.home{padding:20px}.proj{background:var(--card);padding:12px 16px;border-radius:10px;margin:8px 0;display:flex;gap:16px;align-items:center;cursor:pointer}
+</style></head><body>
+<div id="app"></div>
+<div class="modal" id="m"><div class="box" id="mb"></div></div>
+<script>
+const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
+const HELP={
+ status:`<h2>推荐、差一点入选、技术问题是什么意思？</h2>
+ <p><b style="color:var(--pick)">推荐</b>：同一组相似照片里，最符合你以往选片习惯的那一张。卡片下面会写出理由。</p>
+ <p><b style="color:var(--near)">差一点入选</b>：排名紧挨着入选线的照片。系统最拿不准的就是它们，你加回来或者不加，都能帮它更懂你。</p>
+ <p><b style="color:var(--rej)">技术问题</b>：整张不清晰、明显抖动、大面积过曝等客观问题。这只是提醒，不代表照片不好——有时候你就是喜欢那种模糊。</p>
+ <p>点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（设置里可以关闭学习。）</p>
+ <p class="mut">我们不评判照片美不美，只学习你喜欢什么。</p>`,
+ compare:`<h2>主体放大对比</h2><p>把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。</p>`,
+ keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · ? 帮助</p>`
+};
+function modal(html){$('#mb').innerHTML=html+'<p style="text-align:right"><button onclick="closeM()">知道了</button></p>';$('#m').classList.add('on')}
+function closeM(){$('#m').classList.remove('on')}
+async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
+function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
+async function home(){
+ const d=await api('/api/projects'); if(!d.experience){askExp();}
+ $('#app').innerHTML=`<header><h1>项目</h1><span class="grow"></span><span class="mut">档案：${d.profile}</span></header><div class="home">`+
+ (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${p.id}')"><b>${p.name}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren('${p.id}','${p.name}')">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
+function askExp(){$('#mb').innerHTML=`<h2>你以前修过图吗？</h2><p class="mut">我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。</p>
+ <p><button onclick="setExp('beginner')">完全新手</button> <button onclick="setExp('app')">用过手机修图 App</button> <button onclick="setExp('expert')">有经验（Lightroom 等）</button></p>`;$('#m').classList.add('on')}
+async function setExp(v){await api('/api/settings',{experience:v});closeM()}
+async function ren(id,old){const n=prompt('项目名称',old);if(n){await api('/api/rename',{id,name:n});home()}}
+async function openP(id){P=await api('/api/project?id='+id);render();firstTime('status')}
+function groups(){const g=new Map();for(const it of P.items){if(!g.has(it.group))g.set(it.group,[]);g.get(it.group).push(it)}return [...g.values()]}
+function visible(it){return filter==='all'||it.status===filter||(filter==='sel'&&P.selected.includes(it.id))}
+function render(){
+ const sel=new Set(P.selected),G=groups();
+ const cnt=k=>P.items.filter(i=>i.status===k).length;
+ let h=`<header><button onclick="home()">← 项目</button><h1>${P.name}</h1>
+ <span class="tab ${filter==='all'?'on':''}" onclick="setF('all')">全部 ${P.items.length}</span>
+ <span class="tab ${filter==='pick'?'on':''}" onclick="setF('pick')">推荐 ${cnt('pick')}</span>
+ <span class="tab ${filter==='near'?'on':''}" onclick="setF('near')">差一点入选 ${cnt('near')}</span>
+ <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
+ <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
+ <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
+ <button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
+ let k=0;
+ for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
+  h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
+  ${g.length>1?`<button onclick="cmp(${g[0].group})">放大对比</button><span class="q" onclick="modal(HELP.compare)">?</span>`:''}</div><div class="row">`;
+  for(const it of vis){const b={pick:'推荐',near:'差一点入选',reject:'技术问题'}[it.status];
+   h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" onclick="tog(${it.id})" title="${it.name}">
+   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span>
+   <div class="info">${it.name} · ${it.exif}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).join('；')}</div></div></div>`}
+  h+='</div></div>'}
+ $('#app').innerHTML=h; mark()}
+function setF(f){filter=f;render()}
+async function tog(id){const on=!P.selected.includes(id);const r=await api('/api/toggle',{project:P.id,id,on});P.selected=r.selected;render()}
+function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
+ const ref=(its.find(i=>i.status==='pick')||its[0]).id;
+ const tip=(s.experience!=='expert'&&!localStorage.getItem('seen_compare'))?'<p class="mut">把每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准。点一张可以选中或取消。</p>':'';
+ localStorage.setItem('seen_compare',1);
+ modal(`<h2>主体放大对比</h2>${tip}<div class="cmp">`+its.map(i=>`<div onclick="tog(${i.id}).then(()=>cmp(${g}))" style="cursor:pointer;outline:${P.selected.includes(i.id)?'2px solid var(--sel)':'none'}"><img src="/crop/${i.id}?ref=${ref}"><span>${i.name} ${{pick:'· 推荐',near:'· 差一点',reject:'· 技术问题'}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
+async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
+function mark(){document.querySelectorAll('.card').forEach(c=>c.classList.toggle('focus',+c.dataset.k===focusIdx))}
+document.addEventListener('keydown',e=>{if(!P||$('#m').classList.contains('on')){if(e.key==='Escape')closeM();return}
+ const cs=[...document.querySelectorAll('.card')];if(e.key==='ArrowRight'){focusIdx=Math.min(cs.length-1,focusIdx+1)}else if(e.key==='ArrowLeft'){focusIdx=Math.max(0,focusIdx-1)}
+ else if(e.key===' '){e.preventDefault();const c=cs[focusIdx];if(c)tog(+c.dataset.id);return}else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
+ else if(e.key==='?'){modal(HELP.status);return}else return; mark();cs[focusIdx]&&cs[focusIdx].scrollIntoView({block:'nearest'})});
+home();
+</script></body></html>"""
+
+
+def make_handler(app: App):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code=200):
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            try:
+                if u.path == "/":
+                    return self._send(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
+                if u.path == "/api/projects":
+                    ps = [dict(id=p["id"], name=p["name"], created=p["created"], n=len(p["shots"]),
+                               picks=sum(x["status"] == "pick" for x in p.get("picks", [])),
+                               selected=len(p.get("selected", []))) for p in app.projects.all()]
+                    return self._json(dict(projects=ps, profile=app.profile.name,
+                                           experience=app.profile.settings.get("experience")))
+                if u.path == "/api/project":
+                    with app.cat.lock:
+                        return self._json(app.project_view(q["id"][0]))
+                if u.path.startswith("/thumb/"):
+                    return self._send(200, app.thumb(int(u.path.split("/")[2]), int(q.get("s", ["440"])[0])), "image/jpeg")
+                if u.path.startswith("/crop/"):
+                    ref = int(q["ref"][0]) if "ref" in q else None
+                    return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg")
+                self._json({"error": "not found"}, 404)
+            except Exception as e:
+                self._json({"error": str(e)}, 500)
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            n = int(self.headers.get("Content-Length", 0))
+            b = json.loads(self.rfile.read(n) or b"{}")
+            try:
+                if u.path == "/api/toggle":
+                    return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
+                if u.path == "/api/rename":
+                    app.projects.rename(b["id"], b["name"])
+                    return self._json({"ok": True})
+                if u.path == "/api/settings":
+                    s = app.profile.settings
+                    s.update({k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets")})
+                    app.profile.save_settings(s)
+                    return self._json(s)
+                if u.path == "/api/learn":
+                    from .learn import update_from_events
+                    return self._json(dict(message=update_from_events(app)))
+                self._json({"error": "not found"}, 404)
+            except Exception as e:
+                self._json({"error": str(e)}, 500)
+    return H
+
+
+def serve(cfg, profile="default", port=8765, log=print):
+    app = App(cfg, profile)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    log(f"选片界面：http://127.0.0.1:{port}  （档案：{profile}，按 Ctrl+C 退出）")
+    srv.serve_forever()
