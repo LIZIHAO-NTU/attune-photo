@@ -13,10 +13,13 @@
 | 历史选片标签 | ✅ | 把「原片文件夹」和「成片文件夹」自动配对，得到「你留下了哪张」 |
 | 场景分组 | ✅ | 按时间和画面相似度把连拍、同一场景分组 |
 | 个人偏好头 | ✅ | 很小的线性模型，几秒训练完；组内 softmax 学「一组里你选哪张」 |
-| 多人偏好档案 | ✅（底层） | 每人一份档案，反馈日志只追加，偏好头有版本、可回滚，学习可关闭 |
+| 多人偏好档案 | ✅ | 每人一份档案、各看各的项目；偏好头有版本、可回滚；学习可关闭 |
+| 分享 | 🧪 可试用 | 单个风格 = 一串分享码（PA1-…）；整份档案 = 一个 `.paprofile` 文件，导入后是只读的参考档案，不含照片和操作记录 |
 | 评测 | ✅ | 按存储卡留一法：用其他卡学到的偏好，给新的一次拍摄排序 |
-| 「本色」调色 | 🧪 原型 | RAW / JPEG 统一的线性管线：以相机测光为锚，救高光，夜景保暗，JPEG 只叠加调整量 |
-| 本地选片界面 | 🧪 可试用 | `photoassist serve`：项目、推荐理由、差一点入选、技术问题、主体放大对比、快捷键、首次说明弹窗 |
+| 「本色」调色 | 🧪 原型 | RAW / JPEG 统一的线性管线：以相机测光为锚，救高光，夜景保暗，JPEG 只叠加调整量；按画面学习你的微调，可「重新开始」新建偏好档位 |
+| 风格 | 🧪 可试用 | 6 个固定风格 + 强度滑块；导入 `.cube` LUT、Lightroom `.xmp` 预设，或用一张参考照片生成风格；记住你在什么画面下用哪个风格 |
+| 导入 / 导出 | 🧪 可试用 | 导入一个文件夹 → 后台分析并按日期自动建项目；导出已选照片（本色或所选风格）+ XMP 星级，导出的照片不带位置信息 |
+| 本地选片界面 | 🧪 可试用 | `photoassist serve`：项目、推荐理由、差一点入选、技术问题、主体放大对比、调色、快捷键、首次说明弹窗 |
 | 使用中学习 | 🧪 可试用 | 界面里的增删记录进档案，一键更新偏好；新版本不如旧版本时不启用 |
 | 构图 | 🧪 原型 | 构图小测（1 / 3 / 10 分钟），从「原片 → 成片」自动反推你的裁切和水平校正习惯 |
 | 桌面安装包 | ⏳ | 计划中（Tauri + Python） |
@@ -45,7 +48,11 @@ photoassist --data <数据目录> report
 photoassist --data <数据目录> train
 photoassist --data <数据目录> new-project --tag <名字> --day 2026-12-13
 photoassist --data <数据目录> serve        # 浏览器打开 http://127.0.0.1:8765
+# 5.（可选）按画面学习「本色」的个人微调
+photoassist --data <数据目录> benshe-learn --scene --profile <名字>
 ```
+
+在界面里也可以直接「＋ 导入照片」：粘贴一个文件夹路径，只分析这个文件夹，完成后自动建好项目。
 
 测试：`python tests/run.py`
 
@@ -70,7 +77,9 @@ Apache-2.0（暂定）。
 - **Culling**: groups bursts and similar scenes, flags objective technical problems (missed focus, shake, blown highlights), and ranks each group with a tiny per-user preference model. Every recommendation comes with a plain-language reason, and a "almost made it" lane shows the shots the model is least sure about.
 - **Learning in use**: every keep / remove you make is logged locally and can retrain your profile in seconds. A new model is only activated if it does no worse on your most recent choices.
 - **Composition**: a short crop quiz (1 / 3 / 10 min) and — for existing users — automatic recovery of how you cropped and straightened past photos, by aligning originals to your finished exports.
-- **"Faithful" (本色) grading**: a scene-linear RAW/JPEG pipeline that restores what you saw (exposure, white balance, highlight recovery, night scenes kept dark). Fixed creative presets sit on top as a separate layer.
+- **"Faithful" (本色) grading**: a scene-linear RAW/JPEG pipeline that restores what you saw (exposure, white balance, highlight recovery, night scenes kept dark), with small per-scene adjustments learned from your past edits. Fixed creative presets sit on top as a separate layer with a strength slider; `.cube` LUTs, Lightroom presets and reference photos can be imported as new presets.
+- **Import / export**: import one folder at a time (a dated project is created automatically); export your picks as JPEGs with XMP ratings, with location data stripped.
+- **Profiles & sharing**: one profile per person on a shared computer; share a single style as a short code, or a whole profile as a file that imports read-only.
 - **Privacy**: never scans your whole library in the background; analyses only what you import; nothing leaves your machine; GPS is never read.
 
 Status: early developer preview. Not yet packaged for end users.
