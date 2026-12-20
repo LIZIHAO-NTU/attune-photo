@@ -47,6 +47,13 @@ class App:
         self.jobs[jid] = job
         return jid
 
+    def start_export(self, pid: str, folder: str, xmp: bool) -> str:
+        from .exporter import ExportJob
+        job = ExportJob(self, pid, folder, xmp=xmp).start()
+        jid = "e" + str(int(time.time() * 1000))
+        self.jobs[jid] = job
+        return jid
+
     # ---------- 项目 ----------
     def create_project(self, where: str, args=(), name=None, source="") -> dict:
         rows = self.cat.db.execute(
@@ -312,6 +319,18 @@ async function impGo(){const r=await api('/api/import',{folder:$('#impP').value,
   if(s.stage==='完成'){closeM();openP(s.project);return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导入没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导入…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">第一次分析每张照片要一点时间，之后会很快。</p>`;setTimeout(poll,800)};poll()}
+function expOpen(){$('#mb').innerHTML=`<h2>导出已选的 ${P.selected.length} 张</h2>
+ <p>导出到这个文件夹（没有会自动新建）：</p>
+ <p><input id="expP" style="width:min(70vw,640px);padding:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="例如 D:\\导出\\${esc(P.name)}"></p>
+ <p><label><input type="checkbox" id="expX" checked> 同时写 .xmp 星级文件（Lightroom 可以直接读）</label></p>
+ <p class="mut">每张按「本色」导出；你给哪张选过风格，就按那个风格和强度。导出的照片不带位置信息，原图不会被改动。</p>
+ <p id="expMsg" class="mut"></p><p><button onclick="expGo()">开始导出</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on')}
+async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#expP').value,xmp:$('#expX').checked});
+ if(r.error){$('#expMsg').textContent=r.error;return}
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
+  if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
+  if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导出没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
+  $('#mb').innerHTML=`<h2>正在导出…</h2><p>${s.done} / ${s.total}</p>`;setTimeout(poll,800)};poll()}
 function askExp(){$('#mb').innerHTML=`<h2>你以前修过图吗？</h2><p class="mut">我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。</p>
  <p><button onclick="setExp('beginner')">完全新手</button> <button onclick="setExp('app')">用过手机修图 App</button> <button onclick="setExp('expert')">有经验（Lightroom 等）</button></p>`;$('#m').classList.add('on')}
 async function setExp(v){await api('/api/settings',{experience:v});closeM()}
@@ -329,7 +348,7 @@ function render(){
  <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
- <button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
+ <button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
@@ -464,6 +483,11 @@ def make_handler(app: App):
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_submit(b["answers"]))
+                if u.path == "/api/export":
+                    try:
+                        return self._json({"job": app.start_export(b["project"], b["folder"], bool(b.get("xmp", True)))})
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
                 if u.path == "/api/import":
                     try:
                         return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")))})
