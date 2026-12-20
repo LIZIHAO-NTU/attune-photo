@@ -219,8 +219,14 @@ def taste_report(cat: Catalog, cfg, log=print):
                       f"亮度{'低' if day['ev'] < 0 else '高'} {abs(day['ev']):.1f} 档、{warm}。")
         rd = r.get("rendered", {})
         if rd.get("本色+偏好 更接近成片的比例") is not None:
-            md.append(f"- 把这份偏好叠加到「本色」上，{rd['本色+偏好 更接近成片的比例']:.0%} 的留出照片更接近你的成片。"
-                      "同一组偏好不适合所有画面（比如海边你会调冷、其他场景调暖），所以下一步会按画面类型分别学。")
+            md.append(f"- 把同一组偏好叠加到所有照片的「本色」上，{rd['本色+偏好 更接近成片的比例']:.0%} 的留出照片更接近你的成片。"
+                      "但同一组偏好不适合所有画面（比如海边你会调冷、其他场景调暖）。")
+    sc_path = out_dir / "benshe_scene.json"
+    if sc_path.exists():
+        s = json.loads(sc_path.read_text("utf-8"))
+        md.append(f"- **按画面分别学**（{s['n']} 对原片 / 成片，{s['folds']} 折交叉验证）：真实渲染后，"
+                  f"{s['真实渲染更接近比例']:.0%} 的留出照片比纯「本色」更接近你的成片；"
+                  f"颜色统计距离中位数 {s['真实渲染·本色']:.1f} → {s['真实渲染·按画面']:.1f}。")
     p = out_dir / "品味报告.md"
     p.write_text("\n".join(md), "utf-8")
     log(f"saved {p}")
