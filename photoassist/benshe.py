@@ -1,0 +1,224 @@
+"""「本色」模式原型：还原拍摄时看到的明暗和颜色，只修正过曝、欠曝和偏色，不额外加风格。
+
+处理都在场景线性的浮点空间里进行，RAW 和 JPEG 走同一套算子：
+  解码 → 线性 RGB → 白平衡微调 → 曝光 → 局部影调压缩（救高光、提阴影）→ 胶片式影调曲线 → 饱和度 → sRGB
+
+自动分析给出一组「中性」参数；用户偏好只作为在中性参数上的小幅偏移（bias）叠加，
+所以不会把用户锁死在某种风格里。RAW 的可调范围比 JPEG 大。
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from .imageio import RAW_EXT, load_preview
+
+MID = 0.18
+
+
+# ---------------------------------------------------------------- 色彩空间
+
+def srgb_to_linear(x):
+    x = np.clip(x, 0, 1)
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def linear_to_srgb(x):
+    x = np.clip(x, 0, 1)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055).astype(np.float32)
+
+
+def luminance(rgb):
+    return (rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)).astype(np.float32)
+
+
+def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]:
+    """返回 (线性 sRGB 浮点图, 是否 RAW)。
+
+    RAW 的线性数据本身没有「曝光意图」，这里用相机内嵌预览（相机自己的测光与渲染）
+    的中间调亮度做锚点，把 RAW 调到和相机看到的一样亮，再交给自动分析做小幅修正。
+    """
+    p = Path(path)
+    if p.suffix.lower() in RAW_EXT:
+        import rawpy
+        with rawpy.imread(str(p)) as r:
+            rgb = r.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1),
+                                half_size=True, highlight_mode=rawpy.HighlightMode.Blend,
+                                output_color=rawpy.ColorSpace.sRGB)
+        x = rgb.astype(np.float32) / 65535
+        h, w = x.shape[:2]
+        s = size / max(h, w)
+        if s < 1:
+            x = cv2.resize(x, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+        try:
+            ref = srgb_to_linear(np.asarray(load_preview(p, 512), np.float32) / 255)
+            yr, yx = luminance(ref), luminance(cv2.resize(x, ref.shape[1::-1], interpolation=cv2.INTER_AREA))
+            m = (yr > 0.02) & (yr < 0.6) & (yx > 1e-4)
+            if m.sum() > 500:
+                # 相机 JPEG 有影调曲线，只在中间调比较，取中位数比值
+                x = x * np.float32(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
+        except Exception:
+            pass
+        return x, True
+    im = load_preview(p, size)
+    return srgb_to_linear(np.asarray(im, np.float32) / 255), False
+
+
+# ---------------------------------------------------------------- 参数
+
+@dataclass
+class Params:
+    ev: float = 0.0          # 曝光（档）
+    temp: float = 0.0        # 冷暖：>0 更暖（约等于 R/B 增益的 log2 差）
+    tint: float = 0.0        # 绿-品：>0 更品红
+    compress: float = 0.0    # 局部影调压缩 0..1（救高光、提阴影）
+    contrast: float = 1.0    # 影调曲线斜率，1 = 中性
+    sat: float = 1.0         # 饱和度倍数
+
+    def __add__(self, b: "Bias") -> "Params":
+        return Params(self.ev + b.ev, self.temp + b.temp, self.tint + b.tint,
+                      float(np.clip(self.compress + b.compress, 0, 1)), self.contrast * b.contrast, self.sat * b.sat)
+
+
+@dataclass
+class Bias:
+    """用户偏好：叠加在自动参数上的小偏移。全零 = 纯「本色」。"""
+    ev: float = 0.0
+    temp: float = 0.0
+    tint: float = 0.0
+    compress: float = 0.0
+    contrast: float = 1.0
+    sat: float = 1.0
+
+    def clamp(self, raw: bool) -> "Bias":
+        k = 1.0 if raw else 0.6          # JPEG 模式收窄范围
+        return Bias(float(np.clip(self.ev, -1.0 * k, 1.0 * k)), float(np.clip(self.temp, -.3 * k, .3 * k)),
+                    float(np.clip(self.tint, -.15 * k, .15 * k)), float(np.clip(self.compress, -.3, .3)),
+                    float(np.clip(self.contrast, 1 - .25 * k, 1 + .25 * k)), float(np.clip(self.sat, 1 - .3 * k, 1 + .3 * k)))
+
+
+# ---------------------------------------------------------------- 自动分析
+
+def analyze(x: np.ndarray, raw: bool) -> Params:
+    """为一张照片算出「中性还原」所需的参数。"""
+    Y = luminance(x)
+    valid = Y < 0.98
+    ly = np.log2(np.maximum(Y[valid] if valid.any() else Y, 1e-5))
+    # 曝光：输入已经对齐到相机的测光结果，这里只做小幅修正。
+    # 夜景、暗调（大面积很暗）不提亮，保留「夜」的感觉；明显欠曝 / 过曝才往中灰靠。
+    key = float(np.mean(np.clip(ly, -12, 2)))
+    dark_frac = float((Y < 0.01).mean())
+    night = dark_frac > 0.35 or key < np.log2(MID) - 3.5
+    ev = 0.0 if night else 0.35 * (np.log2(MID) - key)
+    lim = 1.0 if raw else 0.6
+    ev = float(np.clip(ev, -lim, lim))
+    # 白平衡：只校正明显的偏色（灰边算法），并且只校正一半，日落的暖色不会被洗掉
+    g = cv2.GaussianBlur(x, (0, 0), 1.0)
+    gx = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))
+    m = (Y > 0.01) & (Y < 0.9)
+    e = gx[m].mean(0) if m.any() else np.ones(3)
+    e = e / max(e[1], 1e-6)
+    strength = 0.0 if night else 0.35     # 夜景的灯光颜色就是现场的颜色，不校正
+    temp = -strength * float(np.log2(max(e[0], 1e-3) / max(e[2], 1e-3)))
+    tint = strength * float(np.log2(max(e[1], 1e-3) / max(np.sqrt(e[0] * e[2]), 1e-3)))
+    temp = float(np.clip(temp, -0.15, 0.15))
+    tint = float(np.clip(tint, -0.06, 0.06))
+    # 局部压缩：只在亮度跨度超过屏幕能显示的范围时才压；夜景只救高光，不提阴影
+    lo, hi = np.percentile(np.log2(np.maximum(Y * 2 ** ev, 1e-5)), [1, 99.5])
+    span = hi - lo
+    compress = float(np.clip((span - 8.0) / 6.0, 0, 0.6))
+    if night:
+        compress = -compress              # 负值 = 只压高光
+    contrast = float(np.clip(1.0 + (6.0 - span) * 0.02, 0.97, 1.08))
+    return Params(ev=ev, temp=temp, tint=tint, compress=compress, contrast=contrast, sat=1.0)
+
+
+# ---------------------------------------------------------------- 渲染
+
+def _tone(l, k):
+    """胶片式特性曲线（对数域 logistic）：中灰保持中灰，高光柔和地滚降到白。"""
+    l0 = np.log(1 / MID - 1) / k
+    return 1 / (1 + np.exp(-k * (l - l0) * np.log(2) * 1.4427))
+
+
+def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
+    """线性 RGB -> sRGB [0,1]。
+
+    RAW：完整套用影调曲线。JPEG：相机已经套过一次曲线，这里只叠加「调整量」，
+    参数全为中性时输出和原 JPEG 一致。
+    """
+    Y0 = np.maximum(luminance(x), 1e-6)
+    L0 = np.log2(Y0 / MID)
+    y = x * np.float32(2 ** p.ev)
+    wb = np.array([2 ** (p.temp / 2 - p.tint / 3), 2 ** (p.tint * 2 / 3), 2 ** (-p.temp / 2 - p.tint / 3)], np.float32)
+    y = y * wb
+    Y = np.maximum(luminance(y), 1e-6)
+    L = np.log2(Y / MID)
+    if p.compress != 0:
+        # 低分辨率上做保边平滑得到「底层亮度」，只压缩底层，细节保留。
+        # 高光压缩用全力，阴影提亮只用一半（阴影提多了画面会发灰）；compress<0 时只压高光。
+        h, w = L.shape
+        s = 512 / max(h, w)
+        small = cv2.resize(L, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+        base = cv2.bilateralFilter(small.astype(np.float32), 9, 1.5, 8)
+        base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
+        c = abs(p.compress)
+        lift = 0.0 if p.compress < 0 else 0.5 * c
+        L = L - np.where(base > 1.0, (base - 1.0) * c, 0) - np.where(base < -2.0, (base + 2.0) * lift, 0)
+    if raw:
+        Yd = _tone(L, 1.0 * p.contrast)
+        # 黑点：最暗的 0.2% 像素压到接近纯黑，去掉曲线带来的发灰
+        b = float(np.percentile(Yd, 0.2)) * 0.9
+        Yd = np.clip((Yd - b) / (1 - b), 0, 1)
+    else:
+        Yd = np.clip(Y0 * _tone(L, p.contrast) / _tone(L0, 1.0), 0, 1)
+    ratio = (Yd / Y)[..., None]
+    out = y * ratio
+    # 高光接近白时向白色收拢，避免高光溢色
+    t = np.clip((Yd - 0.8) / 0.2, 0, 1)[..., None]
+    out = out * (1 - t) + Yd[..., None] * t
+    if p.sat != 1:
+        g = luminance(out)[..., None]
+        out = g + (out - g) * p.sat
+    return linear_to_srgb(out)
+
+
+def develop(path, bias: Bias | None = None, size: int = 1600) -> tuple[Image.Image, Params, bool]:
+    x, raw = decode_linear(path, size)
+    p = analyze(x, raw)
+    if bias is not None:
+        p = p + bias.clamp(raw)
+    out = render(x, p, raw)
+    return Image.fromarray(np.rint(out * 255).astype(np.uint8)), p, raw
+
+
+# ---------------------------------------------------------------- 从成片学习「本色」偏好
+
+def lab_stats(im: Image.Image) -> dict:
+    a = np.asarray(im.convert("RGB").resize((256, 256 * im.height // max(im.width, 1) or 1)), np.uint8)
+    lab = cv2.cvtColor(a, cv2.COLOR_RGB2LAB).astype(np.float32)
+    L, A, B = lab[..., 0] * 100 / 255, lab[..., 1] - 128, lab[..., 2] - 128
+    C = np.hypot(A, B)
+    return dict(L50=float(np.median(L)), L5=float(np.percentile(L, 5)), L95=float(np.percentile(L, 95)),
+                a=float(A.mean()), b=float(B.mean()), C=float(C.mean()), Lstd=float(L.std()))
+
+
+def implied_bias(benshe: dict, final: dict) -> Bias:
+    """把「本色结果」和「用户成片」之间的统计差，换算成一组近似的偏好偏移。"""
+    ev = (final["L50"] - benshe["L50"]) / 14.0          # 中间调 L* 约 14 = 1 档
+    temp = (final["b"] - benshe["b"]) / 40.0 - (final["a"] - benshe["a"]) / 120.0
+    tint = (final["a"] - benshe["a"]) / 60.0
+    contrast = (final["Lstd"] + 1) / (benshe["Lstd"] + 1)
+    sat = (final["C"] + 1) / (benshe["C"] + 1)
+    return Bias(ev=ev, temp=temp, tint=tint, contrast=contrast, sat=sat)
+
+
+def median_bias(bs: list[Bias]) -> Bias:
+    if not bs:
+        return Bias()
+    d = {k: float(np.median([getattr(b, k) for b in bs])) for k in asdict(Bias())}
+    return Bias(**d)
