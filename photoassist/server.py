@@ -222,6 +222,7 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 <div class="modal" id="m"><div class="box" id="mb"></div></div>
 <script>
 const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HELP={
  status:`<h2>推荐、差一点入选、技术问题是什么意思？</h2>
  <p><b style="color:var(--pick)">推荐</b>：同一组相似照片里，最符合你以往选片习惯的那一张。卡片下面会写出理由。</p>
@@ -238,8 +239,8 @@ async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
 async function home(){
  const d=await api('/api/projects'); if(!d.experience){askExp();}
- $('#app').innerHTML=`<header><h1>项目</h1><span class="grow"></span><span class="mut">档案：${d.profile}</span></header><div class="home">`+
- (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${p.id}')"><b>${p.name}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren('${p.id}','${p.name}')">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
+ $('#app').innerHTML=`<header><h1>项目</h1><span class="grow"></span><span class="mut">档案：${esc(d.profile)}</span></header><div class="home">`+
+ (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${esc(p.id)}')"><b>${esc(p.name)}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
 function askExp(){$('#mb').innerHTML=`<h2>你以前修过图吗？</h2><p class="mut">我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。</p>
  <p><button onclick="setExp('beginner')">完全新手</button> <button onclick="setExp('app')">用过手机修图 App</button> <button onclick="setExp('expert')">有经验（Lightroom 等）</button></p>`;$('#m').classList.add('on')}
 async function setExp(v){await api('/api/settings',{experience:v});closeM()}
@@ -250,7 +251,7 @@ function visible(it){return filter==='all'||it.status===filter||(filter==='sel'&
 function render(){
  const sel=new Set(P.selected),G=groups();
  const cnt=k=>P.items.filter(i=>i.status===k).length;
- let h=`<header><button onclick="home()">← 项目</button><h1>${P.name}</h1>
+ let h=`<header><button onclick="home()">← 项目</button><h1>${esc(P.name)}</h1>
  <span class="tab ${filter==='all'?'on':''}" onclick="setF('all')">全部 ${P.items.length}</span>
  <span class="tab ${filter==='pick'?'on':''}" onclick="setF('pick')">推荐 ${cnt('pick')}</span>
  <span class="tab ${filter==='near'?'on':''}" onclick="setF('near')">差一点入选 ${cnt('near')}</span>
@@ -310,7 +311,17 @@ def make_handler(app: App):
         def _json(self, obj, code=200):
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+        def _local_only(self) -> bool:
+            """防 DNS 重绑定：只接受 Host 是本机的请求。"""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                self._json({"error": "forbidden"}, 403)
+                return False
+            return True
+
         def do_GET(self):
+            if not self._local_only():
+                return
             u = urlparse(self.path)
             q = parse_qs(u.query)
             try:
@@ -341,6 +352,11 @@ def make_handler(app: App):
                 self._json({"error": str(e)}, 500)
 
         def do_POST(self):
+            if not self._local_only():
+                return
+            # 只接受 JSON：其他网站的普通表单无法不经预检就发这种请求（防 CSRF）
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json({"error": "json only"}, 415)
             u = urlparse(self.path)
             n = int(self.headers.get("Content-Length", 0))
             b = json.loads(self.rfile.read(n) or b"{}")
