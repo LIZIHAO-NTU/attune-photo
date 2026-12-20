@@ -1,0 +1,33 @@
+# 用户照片和由照片生成的任何数据都不进仓库
+# (缩略图、特征缓存、标签、报告样图、偏好档案)
+*.jpg
+*.jpeg
+*.JPG
+*.png
+*.nef
+*.NEF
+*.dng
+*.tif
+*.tiff
+*.npy
+*.npz
+*.sqlite
+*.sqlite-*
+*.db
+*.jsonl
+data/
+assistant-data/
+reports/
+runs/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+
+# 例外：仓库自带、可以公开的测试素材（必须是程序生成或 CC0）
+!tests/assets/**

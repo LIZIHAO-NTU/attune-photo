@@ -1,0 +1,217 @@
+"""个人偏好：档案、反馈事件日志和选片偏好头。
+
+- 每个人一份档案（多人共用一台电脑时各用各的）。
+- events.jsonl 只追加，是唯一的事实来源；模型都能从它重新训练。
+- 偏好头是一个很小的线性模型：训练只要几秒，每次反馈都能即时更新。
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .tech import TECH_KEYS, vector
+
+# ---------------------------------------------------------------- 特征拼装
+
+REL_DIMS = 3 + 1  # 组内相对清晰度 3 维 + 组内相对先验分 1 维
+
+
+def assemble(E: np.ndarray, prior: np.ndarray, tech: list[dict], gid: np.ndarray) -> dict:
+    """把图像特征、技术指标、组内相对量拼成模型输入的各个部分。"""
+    T = np.stack([vector(t) if "error" not in t else np.zeros(len(TECH_KEYS), np.float32) for t in tech])
+    prior = np.nan_to_num(prior.astype(np.float32), nan=float(np.nanmedian(prior)) if np.isfinite(prior).any() else 0)
+    rel = np.zeros((len(gid), REL_DIMS), np.float32)
+    size = np.zeros(len(gid), np.float32)
+    for g in np.unique(gid):
+        m = gid == g
+        rel[m, :3] = T[m, :3] - T[m, :3].max(0)
+        rel[m, 3] = prior[m] - prior[m].max()
+        size[m] = np.log(m.sum())
+    return dict(E=E.astype(np.float32), T=T, P=prior[:, None], R=rel, S=size[:, None])
+
+
+@dataclass
+class Head:
+    """线性偏好头：score = w·[图像特征, 技术指标, 先验分, 组内相对量]。"""
+    use: tuple = ("E", "T", "P", "R")
+    mean: dict = field(default_factory=dict)
+    std: dict = field(default_factory=dict)
+    w: np.ndarray | None = None
+    b: float = 0.0
+    meta: dict = field(default_factory=dict)
+
+    def _x(self, parts: dict, fit=False) -> np.ndarray:
+        cols = []
+        for k in self.use:
+            a = parts[k]
+            if k == "E":           # 图像特征已归一化，只做中心化
+                if fit:
+                    self.mean[k] = a.mean(0)
+                    self.std[k] = np.ones(a.shape[1], np.float32)
+            elif fit:
+                self.mean[k] = a.mean(0)
+                self.std[k] = a.std(0) + 1e-6
+            cols.append((a - self.mean[k]) / self.std[k])
+        return np.concatenate(cols, 1).astype(np.float32)
+
+    def fit(self, parts: dict, y: np.ndarray, gid: np.ndarray | None = None, l2: float = 1e-3,
+            listwise: float = 1.0, pointwise: float = 1.0, iters: int = 400, lr: float = 0.05,
+            sample: np.ndarray | None = None) -> "Head":
+        """y: 1=留下 0=淘汰；gid 相同的一组用 softmax 学「组里选哪张」。sample: 只用这些行训练。"""
+        X = self._x(parts, fit=True)
+        y = y.astype(np.float32)
+        idx = np.arange(len(y)) if sample is None else sample
+        X, y = X[idx], y[idx]
+        g = gid[idx] if gid is not None else None
+        n, d = X.shape
+        pos = max(y.mean(), 1e-3)
+        wt = np.where(y > 0, 0.5 / pos, 0.5 / max(1 - pos, 1e-3)).astype(np.float32)
+        # 组 -> 行号（只要有留下、并且不止一张的组）
+        groups = []
+        if g is not None and listwise > 0:
+            order = np.argsort(g, kind="stable")
+            gs = g[order]
+            cuts = np.flatnonzero(np.diff(gs)) + 1
+            for part in np.split(order, cuts):
+                if len(part) > 1 and 0 < y[part].sum() < len(part):
+                    groups.append(part)
+        w = np.zeros(d, np.float32)
+        b = np.float32(0)
+        m1 = np.zeros(d + 1, np.float32)
+        m2 = np.zeros(d + 1, np.float32)
+        reg = np.full(d, l2, np.float32)
+        ne = parts["E"].shape[1] if "E" in self.use else 0
+        reg[:ne] *= 10  # 图像特征维度多，正则更强，防止记住具体照片
+        for it in range(1, iters + 1):
+            s = X @ w + b
+            gw = np.zeros(d, np.float32)
+            gb = 0.0
+            if pointwise > 0:
+                p = 1 / (1 + np.exp(-s))
+                r = wt * (p - y) * pointwise / n
+                gw += X.T @ r
+                gb += r.sum()
+            if groups:
+                r = np.zeros(n, np.float32)
+                for part in groups:
+                    z = s[part] - s[part].max()
+                    q = np.exp(z) / np.exp(z).sum()
+                    t = y[part] / y[part].sum()
+                    r[part] += (q - t)
+                r *= listwise / len(groups)
+                gw += X.T @ r
+                gb += 0  # softmax 对整体平移不敏感
+            gw += reg * w
+            gfull = np.append(gw, gb)
+            m1 = 0.9 * m1 + 0.1 * gfull
+            m2 = 0.999 * m2 + 0.001 * gfull ** 2
+            step = lr * (m1 / (1 - 0.9 ** it)) / (np.sqrt(m2 / (1 - 0.999 ** it)) + 1e-8)
+            w -= step[:-1]
+            b -= step[-1]
+        self.w, self.b = w, float(b)
+        self.meta.update(n=int(n), groups=len(groups), trained=time.strftime("%Y-%m-%d %H:%M:%S"))
+        return self
+
+    def score(self, parts: dict) -> np.ndarray:
+        return self._x(parts) @ self.w + self.b
+
+    def save(self, path: Path):
+        np.savez_compressed(path, w=self.w, b=self.b, use=np.array(self.use),
+                            **{f"mean_{k}": v for k, v in self.mean.items()},
+                            **{f"std_{k}": v for k, v in self.std.items()},
+                            meta=json.dumps(self.meta))
+
+    @classmethod
+    def load(cls, path: Path) -> "Head":
+        z = np.load(path, allow_pickle=False)
+        use = tuple(str(u) for u in z["use"])
+        h = cls(use=use, w=z["w"], b=float(z["b"]), meta=json.loads(str(z["meta"])))
+        h.mean = {k: z[f"mean_{k}"] for k in use}
+        h.std = {k: z[f"std_{k}"] for k in use}
+        return h
+
+
+# ---------------------------------------------------------------- 档案
+
+_SAFE = re.compile(r"[^\w\-]+", re.UNICODE)
+
+
+class Profile:
+    """一个人的偏好档案：反馈日志 + 选片偏好头的版本 + 多套调色风格。"""
+
+    def __init__(self, root: Path, name: str):
+        self.name = name
+        self.dir = Path(root) / (_SAFE.sub("_", name) or "default")
+        (self.dir / "heads").mkdir(parents=True, exist_ok=True)
+        (self.dir / "styles").mkdir(exist_ok=True)
+        self.events = self.dir / "events.jsonl"
+        self.settings_path = self.dir / "settings.json"
+        if not self.settings_path.exists():
+            self.save_settings(dict(name=name, learning=True, two_layer_presets=True, experience=None,
+                                    active_style="default", created=time.strftime("%Y-%m-%d %H:%M:%S")))
+
+    # 设置
+    @property
+    def settings(self) -> dict:
+        return json.loads(self.settings_path.read_text("utf-8"))
+
+    def save_settings(self, s: dict):
+        tmp = self.settings_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(s, ensure_ascii=False, indent=2), "utf-8")
+        tmp.replace(self.settings_path)
+
+    # 反馈事件（只追加）
+    def log(self, kind: str, **data):
+        """kind: keep / reject / add(用户把漏选的加回) / remove(用户去掉推荐) / pick_in_group / ab / slider ..."""
+        if not self.settings.get("learning", True) and kind not in ("settings",):
+            return
+        rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), kind=kind, **data)
+        with self.events.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def read_events(self) -> list[dict]:
+        if not self.events.exists():
+            return []
+        return [json.loads(l) for l in self.events.read_text("utf-8").splitlines() if l.strip()]
+
+    # 偏好头版本：新版本只在不比旧版本差时才启用
+    def save_head(self, head: Head, score: float | None = None) -> Path:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        p = self.dir / "heads" / f"head-{stamp}.npz"
+        head.meta["holdout"] = score
+        head.save(p)
+        cur = self.current_head_meta()
+        if cur is None or score is None or cur.get("holdout") is None or score >= cur["holdout"] - 1e-9:
+            (self.dir / "heads" / "current.json").write_text(json.dumps(dict(file=p.name, holdout=score)), "utf-8")
+        return p
+
+    def current_head_meta(self) -> dict | None:
+        c = self.dir / "heads" / "current.json"
+        return json.loads(c.read_text("utf-8")) if c.exists() else None
+
+    def current_head(self) -> Head | None:
+        m = self.current_head_meta()
+        return Head.load(self.dir / "heads" / m["file"]) if m else None
+
+    def rollback(self) -> str | None:
+        """回到上一个版本的偏好头。"""
+        heads = sorted((self.dir / "heads").glob("head-*.npz"))
+        cur = self.current_head_meta()
+        if not cur or len(heads) < 2:
+            return None
+        i = [h.name for h in heads].index(cur["file"])
+        if i == 0:
+            return None
+        prev = heads[i - 1]
+        (self.dir / "heads" / "current.json").write_text(json.dumps(dict(file=prev.name, holdout=None)), "utf-8")
+        return prev.name
+
+
+def list_profiles(root: Path) -> list[str]:
+    return sorted(json.loads((p / "settings.json").read_text("utf-8"))["name"]
+                  for p in Path(root).iterdir() if (p / "settings.json").exists())
