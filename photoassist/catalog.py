@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS pairs (
 class Catalog:
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        self.db = sqlite3.connect(str(self.path))
+        # 允许多个进程同时读写（例如后台提取特征时前台做评测），写锁最多等 3 分钟
+        self.db = sqlite3.connect(str(self.path), timeout=180)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self.db.execute("PRAGMA journal_mode=WAL")

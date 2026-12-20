@@ -134,7 +134,10 @@ def analyze(x: np.ndarray, raw: bool) -> Params:
     if night:
         compress = -compress              # 负值 = 只压高光
     contrast = float(np.clip(1.0 + (6.0 - span) * 0.02, 0.97, 1.08))
-    return Params(ev=ev, temp=temp, tint=tint, compress=compress, contrast=contrast, sat=1.0)
+    # RAW 的色彩矩阵输出偏「平」，看起来比现场淡。在开发者的 160 对样本上，
+    # 相机直出的平均彩度是 RAW 中性输出的 1.156 倍，所以 RAW 默认补到接近现场观感。
+    sat = 1.15 if raw else 1.0
+    return Params(ev=ev, temp=temp, tint=tint, compress=compress, contrast=contrast, sat=sat)
 
 
 # ---------------------------------------------------------------- 渲染

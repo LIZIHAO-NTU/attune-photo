@@ -48,6 +48,13 @@ def main(argv=None):
     e = sub.add_parser("evaluate")
     e.add_argument("--out")
     sub.add_parser("report")
+    sub.add_parser("curve", help="模拟新用户：回答 N 道组内选择题后的学习曲线")
+    bl = sub.add_parser("benshe-learn", help="从原片→成片配对学习「本色」偏好偏移")
+    bl.add_argument("-n", type=int, default=200)
+    dv = sub.add_parser("develop", help="用「本色」处理一张照片（只写到 --out，原图不动）")
+    dv.add_argument("input")
+    dv.add_argument("--out", required=True)
+    dv.add_argument("--size", type=int, default=2400)
 
     a = ap.parse_args(argv)
     cfg = Config.load(a.data, a.model, a.accel, a.cpu)
@@ -75,6 +82,20 @@ def main(argv=None):
         elif a.cmd == "report":
             from .report import taste_report
             taste_report(cat, cfg)
+        elif a.cmd == "curve":
+            from .evaluate import learning_curve
+            learning_curve(cat, cfg)
+        elif a.cmd == "benshe-learn":
+            from .benshe_learn import run as bl_run
+            bl_run(cat, cfg, a.n)
+        elif a.cmd == "develop":
+            from .benshe import develop
+            out = Path(a.out)
+            if out.resolve() == Path(a.input).resolve():
+                sys.exit("输出路径不能和原图相同")
+            im, p, raw = develop(a.input, size=a.size)
+            im.save(out, quality=95)
+            print(f"{'RAW' if raw else 'JPEG'} -> {out}  {p}")
     finally:
         cat.close()
 
