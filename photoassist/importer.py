@@ -24,6 +24,13 @@ def _embedder(cfg) -> Embedder:
         return _emb_cache["e"]
 
 
+def folder_where(folder: Path, alias: str = "s") -> tuple[str, tuple]:
+    """SQL 条件：这个文件夹本身或它的子文件夹（LIKE 里转义 \\ % _）。"""
+    like = str(folder).rstrip("\\/").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return (f"({alias}.folder = ? OR {alias}.folder LIKE ? ESCAPE '\\')",
+            (str(folder).rstrip("\\/"), like + "\\\\%"))   # 转义后的路径分隔符 + 通配符
+
+
 def check_folder(path: str) -> Path:
     p = Path(path.strip().strip('"')).expanduser()
     if not p.is_dir():
@@ -53,9 +60,7 @@ class ImportJob:
             cat = Catalog(cfg.catalog)            # 独立连接，不和界面线程抢
             self.state.update(stage="读取照片信息")
             scan(cat, self.folder, "import", tag_of=lambda p: f"导入:{self.folder}", log=lambda *a: None)
-            like = str(self.folder).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where = "(s.folder = ? OR s.folder LIKE ? ESCAPE '\\')"
-            args = (str(self.folder), like + "\\%")   # 只要这个文件夹（含子文件夹）
+            where, args = folder_where(self.folder)   # 只要这个文件夹（含子文件夹）
             if cfg.model:
                 self.state.update(stage="分析画面")
                 extract(cat, _embedder(cfg), where, args, log=lambda *a: None,

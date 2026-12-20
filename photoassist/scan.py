@@ -52,13 +52,17 @@ def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p
     root = Path(root)
     shots = collect(root, skip)
     known = cat.known()
-    todo = []
+    todo, upgrade = [], []
     for k, v in shots.items():
         main = v.get("jpg") or v["raw"]
         st = main.stat()
         if known.get(k) == (st.st_size, int(st.st_mtime)):
+            if source != "import":            # 以前「导入」过的照片，现在被指定为原片 / 成片（迁移向导）
+                upgrade.append((source, tag_of(main) if tag_of else root.name, k))
             continue
         todo.append((k, v, st))
+    if upgrade:
+        cat.db.executemany("UPDATE shots SET source=?, tag=? WHERE key=? AND source='import'", upgrade)
 
     def work(item):
         k, v, st = item

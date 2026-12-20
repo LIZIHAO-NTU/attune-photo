@@ -64,10 +64,12 @@ class SceneBias:
         return m
 
 
-def collect(cat: Catalog, n=200, size=700, seed=0, log=print):
+def collect(cat: Catalog, n=200, size=700, seed=0, log=print, card_where: str = "1", args: tuple = ()):
+    """card_where：只用这些原片（例如迁移向导里用户选的那个文件夹），条件里用 c. 指原片。"""
     pairs = cat.db.execute(
         "SELECT p.final_id, p.card_id, f.jpg AS final, c.raw AS raw, c.jpg AS cam FROM pairs p "
-        "JOIN shots f ON f.id=p.final_id JOIN shots c ON c.id=p.card_id WHERE c.raw IS NOT NULL AND f.jpg IS NOT NULL"
+        "JOIN shots f ON f.id=p.final_id JOIN shots c ON c.id=p.card_id WHERE c.raw IS NOT NULL AND f.jpg IS NOT NULL "
+        f"AND ({card_where})", args
     ).fetchall()
     random.Random(seed).shuffle(pairs)
     out = []
@@ -176,11 +178,14 @@ def _predict_stats(st, b: Bias):
     return q
 
 
-def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40, log=print):
+def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40, log=print,
+              card_where: str = "1", args: tuple = (), progress=None):
     """大样本版：按画面预测「本色」偏好。K 折交叉验证 + 一小批真实渲染检验，最后用全部数据训练并存进档案。"""
     from .benshe import develop
     from .prefs import Profile
-    samples = collect(cat, n, size=500, log=log)
+    samples = collect(cat, n, size=500, log=progress or log, card_where=card_where, args=args)
+    if len(samples) < 20:
+        raise ValueError(f"能配对的 RAW 原片和成片只有 {len(samples)} 对，太少，先不学「本色」偏好")
     have = {r[0] for r in cat.db.execute("SELECT id FROM features WHERE length(emb) > 2")}
     samples = [s for s in samples if s["card_id"] in have]
     E, _, _ = cat.features([s["card_id"] for s in samples])
@@ -207,10 +212,13 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
                 **{f"真实渲染·{k}": float(np.median(v)) for k, v in real.items()},
                 真实渲染更接近比例=float(np.mean(np.array(real["按画面"]) < np.array(real["本色"]))))
     log(json.dumps(summ, ensure_ascii=False, indent=1))
-    final = SceneBias().fit(E, B)
     prof = Profile(cfg.profiles, profile)
-    final.save(prof.slot_dir() / "benshe_scene.npz")     # 只更新当前档位
-    with open(cfg.reports / "benshe_scene.json", "w", encoding="utf-8") as f:
+    better = summ["近似·按画面"] < summ["近似·本色"] and summ["真实渲染更接近比例"] >= 0.5
+    summ["saved"] = bool(better)
+    if better:                                           # 检验下来不比默认「本色」好，就不启用
+        SceneBias().fit(E, B).save(prof.slot_dir() / "benshe_scene.npz")     # 只更新当前档位
+    out = cfg.reports / "benshe_scene.json" if card_where == "1" else prof.slot_dir() / "benshe_scene.json"
+    with open(out, "w", encoding="utf-8") as f:
         json.dump(summ, f, ensure_ascii=False, indent=2)
     return summ
 

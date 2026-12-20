@@ -95,6 +95,16 @@ class App:
         self.jobs[jid] = job
         return jid
 
+    def start_migrate(self, cards: str, finals: str, learn_color: bool) -> str:
+        from .migrate import MigrateJob
+        if any(getattr(j, "state", {}).get("stage") not in ("完成", "出错") and type(j).__name__ == "MigrateJob"
+               for j in self.jobs.values()):
+            raise ValueError("已经有一个迁移任务在进行中")
+        job = MigrateJob(self, cards, finals, learn_color).start()
+        jid = "m" + str(int(time.time() * 1000))
+        self.jobs[jid] = job
+        return jid
+
     def start_nine(self, pid: str, n: int, unify_tone: bool, style: str, strength: float) -> str:
         from .nine import NineJob
         job = NineJob(self, pid, n, unify_tone, style, strength).start()
@@ -379,6 +389,8 @@ const HELP={
  <p class="mut">我们不评判照片美不美，只学习你喜欢什么。</p>`,
  compare:`<h2>主体放大对比</h2><p>把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。</p>`,
  keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 调色 · ? 帮助</p>`,
+ migrate:`<h2>从老照片学习</h2><p>你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。</p>
+ <p>学到的只是你自己的习惯，存在你的档案里；不会上传，也不会给别人用。之后你在界面里的每次增删还会继续更新它，新的不如旧的就不启用。</p>`,
  nine:`<h2>九图</h2><p>从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。</p>
  <p><b>统一色调</b>：把每张的亮度和冷暖往这一组的中间值拉近一些，不会把夜景拉成白天。也可以给整组套同一个风格。</p>
  <p><b>配文</b>：根据拍摄时间和整体色调给几条朴素的建议，完全离线，不读位置。原图不会被改动。</p>`,
@@ -396,7 +408,7 @@ async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
 async function home(){
  const d=await api('/api/projects'); if(!d.experience){askExp();}
- $('#app').innerHTML=`<header><h1>项目</h1><button onclick="impOpen()">＋ 导入照片</button><span class="grow"></span><button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header><div class="home">`+
+ $('#app').innerHTML=`<header><h1>项目</h1><button onclick="impOpen()">＋ 导入照片</button><button onclick="migOpen()" title="用你以前的原片和成片，直接学会你的选片和调色偏好">从老照片学习</button><span class="grow"></span><button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header><div class="home">`+
  (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${esc(p.id)}')"><b>${esc(p.name)}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
 function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
  <p>把照片文件夹的路径粘贴到这里（在资源管理器里选中文件夹，按 Ctrl+Shift+C 复制路径）。</p>
@@ -422,6 +434,20 @@ async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#
   if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导出没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导出…</h2><p>${s.done} / ${s.total}</p>`;setTimeout(poll,800)};poll()}
+function migOpen(){$('#mb').innerHTML=`<h2>从老照片学习 <span class="q" onclick="modal(HELP.migrate)">?</span></h2>
+ <p>如果你以前就有「相机原片」和「修好的成片」，指给我这两个文件夹，就能直接学到你的选片和调色习惯，不用从零做题。</p>
+ <p>原片文件夹（存储卡备份，RAW 或 JPG）：<br>${inp('mgC','例如 D:\\\\相机备份\\\\2025')}</p>
+ <p>成片文件夹（你导出的成片）：<br>${inp('mgF','例如 D:\\\\作品\\\\2025')}</p>
+ <p><label><input type="checkbox" id="mgB" checked> 同时学习「本色」调色偏好（需要 RAW 原片，多花 10–20 分钟）</label></p>
+ <p class="mut">只分析这两个文件夹，原图不会被改动。照片越多学得越准；时间主要花在第一次分析画面上（大约每分钟 300–400 张）。</p>
+ <p id="mgMsg" class="mut"></p><p><button onclick="migGo()">开始</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on')}
+async function migGo(){const r=await api('/api/migrate',{cards:$('#mgC').value,finals:$('#mgF').value,color:$('#mgB').checked});
+ if(r.error){$('#mgMsg').textContent=r.error;return}
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
+  if(s.stage==='完成'){const x=s.result;$('#mb').innerHTML=`<h2>学好了</h2><p>原片 ${x.cards} 张，成片 ${x.finals} 张，其中 ${x.matched} 张原片找到了对应的成片。</p>
+   <p>${esc(x.head)}</p>${x.color?`<p>${esc(x.color)}</p>`:''}<p class="mut">以后导入新照片时会自动用上。你在界面里的每次增删也会继续让它更懂你。</p><p><button onclick="closeM();home()">好</button></p>`;return}
+  if(s.stage==='出错'){$('#mb').innerHTML=`<h2>没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
+  $('#mb').innerHTML=`<h2>正在学习…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">可以先去做别的，关掉这个窗口也会在后台继续（不要关闭程序）。</p><p><button onclick="closeM()">放到后台</button></p>`;setTimeout(poll,1000)};poll()}
 async function reviewOpen(){const r=await api('/api/review?project='+encodeURIComponent(P.id));
  modal(`<h2>拍摄复盘 · ${esc(P.name)}</h2>${r.sections.map(s=>`<p><b>${esc(s.title)}</b></p>${s.lines.map(l=>`<p class="mut" style="margin:.2em 0 .2em 1em">${esc(l)}</p>`).join('')}`).join('')}
  <p class="mut" style="margin-top:1em">只说事实，不评判照片好不好看。</p>`)}
@@ -699,6 +725,11 @@ def make_handler(app: App):
                             return self._json({"error": "not found"}, 404)
                         return self._json(app.profile_info())
                     except (ValueError, KeyError, OSError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/migrate":
+                    try:
+                        return self._json({"job": app.start_migrate(b["cards"], b["finals"], bool(b.get("color", True)))})
+                    except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/nine":
                     return self._json({"job": app.start_nine(b["project"], int(b.get("n", 9)), bool(b.get("unify", True)),

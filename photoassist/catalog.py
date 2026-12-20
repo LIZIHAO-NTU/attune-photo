@@ -55,10 +55,22 @@ class Catalog:
         self.db.close()
 
     # ---- shots ----
-    def upsert_shot(self, rec: dict) -> int:
+    def upsert_shot(self, rec: dict, retag: bool = False) -> int:
+        """已经在目录里的照片：更新文件信息，但默认保留第一次登记的来源（原片 / 成片 / 导入）和标签，
+        这样「导入」一个以前当作原片扫描过的文件夹，不会把它从历史选片数据里弄丢。"""
         cols = list(rec)
+        sets = []
+        for c in cols:
+            if c == "key":
+                continue
+            if c in ("source", "tag") and not retag:
+                # 只有「导入」登记的可以被升级成原片 / 成片（迁移向导）；原片、成片不会被改掉
+                sets.append(f"{c}=CASE WHEN shots.source='import' AND excluded.source!='import' "
+                            f"THEN excluded.{c} ELSE shots.{c} END")
+            else:
+                sets.append(f"{c}=excluded.{c}")
         q = (f"INSERT INTO shots ({','.join(cols)}) VALUES ({','.join('?' * len(cols))}) "
-             f"ON CONFLICT(key) DO UPDATE SET {','.join(f'{c}=excluded.{c}' for c in cols if c != 'key')}")
+             f"ON CONFLICT(key) DO UPDATE SET {','.join(sets)}")
         self.db.execute(q, [rec[c] for c in cols])
         return self.db.execute("SELECT id FROM shots WHERE key=?", (rec["key"],)).fetchone()[0]
 
