@@ -84,6 +84,9 @@ class ExportJob:
                         x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))
                     except KeyError:
                         pass            # 风格已被删除：按本色导出
+                if c and c.get("tweak"):
+                    from .styles import apply_ops
+                    x = apply_ops(x, c["tweak"])    # 你用一句话做过的微调
                 stem = ov.get("name") or r["stem"]
                 out = self.folder / f"{stem}.jpg"
                 n = 1

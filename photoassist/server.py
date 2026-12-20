@@ -26,6 +26,32 @@ from .projects import Projects
 
 _LOCK = threading.Lock()
 
+_TWEAK_KEYS = {"temp": 1, "tint": 1, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
+               "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1}
+
+
+def _clean_ops(o) -> dict:
+    """自然语言微调的参数：只收白名单里的键，数值限幅。"""
+    from .styles import HSL_BANDS
+    out = {}
+    if not isinstance(o, dict):
+        return out
+    for k, lim in _TWEAK_KEYS.items():
+        v = o.get(k)
+        if isinstance(v, (int, float)) and v == v:
+            out[k] = max(-lim, min(lim, float(v)))
+    h = o.get("hsl")
+    if isinstance(h, dict):
+        hsl = {}
+        for band, vals in h.items():
+            if band in HSL_BANDS and isinstance(vals, list) and len(vals) == 3 and \
+                    all(isinstance(x, (int, float)) and x == x for x in vals):
+                hsl[band] = [max(-30, min(30, float(vals[0]))), max(-1, min(1, float(vals[1]))),
+                             max(-1, min(1, float(vals[2])))]
+        if hsl:
+            out["hsl"] = hsl
+    return out
+
 
 class App:
     def __init__(self, cfg, profile: str):
@@ -237,11 +263,13 @@ class App:
             e, _, _ = self.cat.features([sid])
         return suggest(e[0], Ep, past)
 
-    def look(self, sid: int, style: str, strength: float, size: int = 1400) -> bytes:
-        from .styles import apply
+    def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None) -> bytes:
+        from .styles import apply, apply_ops
         x = self.base_render(sid, size)
         if style and style != "本色":
             x = apply(x, self.find_style(style), strength)
+        if tweak:
+            x = apply_ops(x, tweak)
         buf = io.BytesIO()
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
         return buf.getvalue()
@@ -460,18 +488,23 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
 let L=null;
 async function lookOpen(id){if(!window.STY)window.STY=await api('/api/styles');
- const s=P.settings||{};L={id,style:'本色',s:1,tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);
+ const s=P.settings||{};L={id,style:'本色',s:1,t:{},said:[],unk:[],tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);
  L.hint=await api('/api/style_hint?id='+id);lookShow()}
 function lookShow(){const it=P.items.find(i=>i.id===L.id);
  $('#mb').innerHTML=`<h2>调色 · ${esc(it.name)} <span class="q" onclick="L.tip=!L.tip;lookShow()">?</span></h2>
  ${L.tip?`<div class="mut" style="max-width:820px">${HELP.look.replace(/<h2>.*?<\/h2>/,'')}</div>`:''}
- <img id="limg" style="max-width:min(86vw,1200px);max-height:${L.tip?46:60}vh;display:block;margin:auto;border-radius:6px" src="/look/${L.id}?style=${encodeURIComponent(L.style)}&s=${L.s}">
- <p style="max-width:none">${STY.map(s=>`<span class="tab ${s.name===L.style?'on':''}" title="${esc(s.note)}" onclick="L.style='${s.name}';lookShow()">${s.name}</span>`).join(' ')}</p>
+ <img id="limg" style="max-width:min(86vw,1200px);max-height:${L.tip?46:60}vh;display:block;margin:auto;border-radius:6px" src="/look/${L.id}?style=${encodeURIComponent(L.style)}&s=${L.s}${Object.keys(L.t).length?'&t='+encodeURIComponent(JSON.stringify(L.t)):''}">
+ <p style="max-width:none">${STY.map(s=>`<span class="tab ${s.name===L.style?'on':''}" title="${esc(s.note)}" onclick="L.style=${esc(JSON.stringify(s.name))};lookShow()">${esc(s.name)}</span>`).join(' ')}</p>
+ <p><input id="ltw" style="width:min(50vw,420px);padding:5px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="用一句话微调，例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()">
+  <button onclick="lookTweak()">试试</button>${L.said.length?` <button onclick="L.t={};L.said=[];L.unk=[];lookShow()">撤销微调</button>`:''}</p>
+ ${L.said.length||L.unk.length?`<p class="mut">${L.said.length?'已调整：'+esc(L.said.join('、')):''}${L.unk.length?`　没听懂：${esc(L.unk.join('、'))}（可以换个说法，比如「更亮」「更冷」「反差大一点」）`:''}</p>`:''}
  ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
  <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
- ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style='${esc(h.style)}';L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
+ ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style=${esc(JSON.stringify(h.style))};L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
  <p><button onclick="lookChoose()">就用这个</button> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
-async function lookChoose(){await api('/api/look/choose',{shot:L.id,style:L.style,strength:L.s});closeM()}
+async function lookChoose(){await api('/api/look/choose',{shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM()}
+async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const r=await api('/api/tweak',{text:v,ops:L.t,shot:L.id});
+ L.t=r.ops;L.said=L.said.concat(r.understood);L.unk=r.unknown;lookShow()}
 let Q=null;
 function quizStart(){modal(`<h2>构图小测</h2><p>每题是同一张照片的三种裁法，选你最喜欢的一张。拿不准就点「差不多」，都不喜欢就点「都不好」——没有对错，我们只是想知道你的习惯。</p>
  <p><button onclick="quizGo(5)">快速 · 约 1 分钟</button> <button onclick="quizGo(12)">标准 · 约 3 分钟</button> <button onclick="quizGo(30)">深入 · 8–10 分钟</button></p>`)}
@@ -566,8 +599,9 @@ def make_handler(app: App):
                     return self._send(200, job.preview, "image/jpeg")
                 if u.path.startswith("/look/"):
                     sid = int(u.path.split("/")[2])
+                    t = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 2000 else {}
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    int(q.get("w", ["1400"])[0])), "image/jpeg")
+                                                    int(q.get("w", ["1400"])[0]), t), "image/jpeg")
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_questions(q["project"][0], int(q.get("n", ["8"])[0])))
                 if u.path.startswith("/qcrop/"):
@@ -663,8 +697,13 @@ def make_handler(app: App):
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
                     app.profile.log("style_choice", shot=int(b["shot"]), style=str(b["style"]),
-                                    strength=float(b.get("strength", 1.0)))
+                                    strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
                     return self._json({"ok": True})
+                if u.path == "/api/tweak":
+                    from .tweak import merge, parse
+                    ops, ok, bad = parse(str(b.get("text", ""))[:200])
+                    app.profile.log("tweak", shot=b.get("shot"), text=str(b.get("text", ""))[:200], understood=ok)
+                    return self._json(dict(ops=merge(_clean_ops(b.get("ops")), ops), understood=ok, unknown=bad))
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
