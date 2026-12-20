@@ -1,0 +1,303 @@
+"""风格层：叠在「本色」之上的固定风格，每个风格只有一个「强度」滑杆。
+
+- 风格本身固定不变，不学习偏好；只记录「你在什么画面下选了哪个风格、强度多少」。
+- 风格来源：内置风格、导入的 .cube LUT、导入的 Lightroom / Camera Raw 预设（.xmp），
+  以及以后的「参考图仿色」。导入的风格一律成为新的风格，不覆盖任何已有风格。
+- 所有运算都在 sRGB 浮点（0–1）上进行；强度 = 风格结果和「本色」结果之间的混合比例。
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+# Lightroom 的 8 个色相区间（中心角度，度）
+HSL_BANDS = {"Red": 0, "Orange": 30, "Yellow": 60, "Green": 120, "Aqua": 180, "Blue": 225, "Purple": 270, "Magenta": 315}
+
+
+@dataclass
+class Style:
+    name: str
+    source: str = "builtin"          # builtin | lut | lightroom | reference
+    note: str = ""                   # 给用户看的一句话说明
+    ops: dict = field(default_factory=dict)
+    lut: np.ndarray | None = None    # (N, N, N, 3)，索引顺序 [b][g][r]
+    approx: bool = False             # 导入时有无法精确还原的设置
+
+    def to_json(self) -> str:
+        d = asdict(self)
+        d.pop("lut")
+        return json.dumps(d, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- 基础运算
+
+def _lin(x):
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+
+def _srgb(x):
+    x = np.clip(x, 0, 1)
+    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)
+
+
+def _luma(x):
+    return x[..., 0] * 0.2126 + x[..., 1] * 0.7152 + x[..., 2] * 0.0722
+
+
+def _hsv(x):
+    return cv2.cvtColor(x.astype(np.float32), cv2.COLOR_RGB2HSV)   # H 0..360, S 0..1, V 0..1
+
+
+def _rgb(h):
+    return cv2.cvtColor(h.astype(np.float32), cv2.COLOR_HSV2RGB)
+
+
+def _band_weights(hue):
+    """每个像素属于 8 个色相区间的权重（相邻区间之间平滑过渡）。"""
+    centers = np.array(list(HSL_BANDS.values()), float)
+    d = np.abs(((hue[..., None] - centers) + 180) % 360 - 180)
+    w = np.clip(1 - d / 45.0, 0, 1)
+    return w / (w.sum(-1, keepdims=True) + 1e-6)
+
+
+def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
+    """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。"""
+    x = x.astype(np.float32)
+    if o.get("exposure") or o.get("temp") or o.get("tint"):
+        lin = _lin(x) * 2 ** o.get("exposure", 0.0)               # 档
+        t, g = o.get("temp", 0.0), o.get("tint", 0.0)             # -1..1：暖 / 品红
+        lin = lin * np.array([2 ** (0.25 * t), 2 ** (-0.25 * g), 2 ** (-0.25 * t)], np.float32)
+        x = _srgb(lin).astype(np.float32)
+    L = _luma(x)[..., None]
+    for key, lo, hi, sign in (("highlights", 0.5, 1.0, 1), ("shadows", 0.0, 0.5, 1)):
+        v = o.get(key, 0.0)                                       # -1..1
+        if v:
+            m = np.clip((L - lo) / (hi - lo), 0, 1) if key == "highlights" else np.clip((hi - L) / (hi - lo), 0, 1)
+            x = x + v * 0.25 * m * (1 - x if v > 0 else x)
+    if o.get("whites") or o.get("blacks") or o.get("fade"):
+        bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)    # fade：抬黑（胶片感）
+        wh = 1 + 0.06 * o.get("whites", 0.0)
+        x = bk + (wh - bk) * x
+    if o.get("contrast"):                                          # -1..1
+        c = o["contrast"]
+        s = 1 / (1 + np.exp(-(x - 0.5) * (4 + 6 * abs(c))))
+        s0, s1 = 1 / (1 + np.exp((4 + 6 * abs(c)) / 2)), 1 / (1 + np.exp(-(4 + 6 * abs(c)) / 2))
+        s = (s - s0) / (s1 - s0)
+        x = x + abs(c) * (s - x) if c > 0 else x + abs(c) * 0.5 * (0.5 - x) * (1 - np.abs(2 * x - 1))
+    if "curve" in o:                                               # [[x, y], ...] 0..1
+        pts = np.array(o["curve"], float)
+        x = np.interp(x, pts[:, 0], pts[:, 1]).astype(np.float32)
+    for ch, key in enumerate(("curve_r", "curve_g", "curve_b")):
+        if key in o:
+            pts = np.array(o[key], float)
+            x[..., ch] = np.interp(x[..., ch], pts[:, 0], pts[:, 1])
+    x = np.clip(x, 0, 1)
+    if any(k in o for k in ("hsl", "saturation", "vibrance", "split")):
+        h = _hsv(x)
+        if "hsl" in o:                                             # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
+            w = _band_weights(h[..., 0])
+            names = list(HSL_BANDS)
+            dh = sum(w[..., i] * o["hsl"].get(n, [0, 0, 0])[0] for i, n in enumerate(names))
+            ds = sum(w[..., i] * o["hsl"].get(n, [0, 0, 0])[1] for i, n in enumerate(names))
+            dl = sum(w[..., i] * o["hsl"].get(n, [0, 0, 0])[2] for i, n in enumerate(names))
+            h[..., 0] = (h[..., 0] + dh) % 360
+            h[..., 1] = np.clip(h[..., 1] * (1 + ds), 0, 1)
+            h[..., 2] = np.clip(h[..., 2] * (1 + 0.5 * dl * h[..., 1]), 0, 1)
+        if o.get("vibrance"):                                      # 低饱和的颜色加得多
+            h[..., 1] = np.clip(h[..., 1] * (1 + o["vibrance"] * (1 - h[..., 1])), 0, 1)
+        if o.get("saturation") is not None and o.get("saturation") != 0:
+            h[..., 1] = np.clip(h[..., 1] * (1 + o["saturation"]), 0, 1)
+        x = _rgb(h)
+        if "split" in o:                                           # 分离色调：{"shadow": [色相, 强度], "highlight": [...], "balance": -1..1}
+            sp = o["split"]
+            L = _luma(x)[..., None]
+            bal = sp.get("balance", 0.0)
+            mh = np.clip((L - 0.5 + 0.25 * bal) * 2, 0, 1)
+            ms = np.clip((0.5 + 0.25 * bal - L) * 2, 0, 1)
+            for key, m in (("shadow", ms), ("highlight", mh)):
+                if key in sp and sp[key][1] > 0:
+                    hue, s = sp[key]
+                    tint = _rgb(np.array([[[hue, 1.0, 1.0]]], np.float32))[0, 0]
+                    x = x + m * s * 0.35 * (tint - x.mean(-1, keepdims=True)) * (1 - np.abs(2 * L - 1) * 0.5)
+    if o.get("bw"):                                                # 黑白：按颜色加权混合（默认橙色滤镜）
+        mix = np.array(o["bw"] if isinstance(o["bw"], list) else [0.35, 0.55, 0.10], np.float32)
+        x = np.repeat((x @ mix)[..., None], 3, -1)
+    if o.get("glow"):                                              # 柔光 / 梦核
+        b = cv2.GaussianBlur(x, (0, 0), max(x.shape[:2]) / 80)
+        x = 1 - (1 - x) * (1 - o["glow"] * b)
+    if o.get("vignette"):                                          # -1..1，负 = 压暗四角
+        hh, ww = x.shape[:2]
+        yy, xx = np.mgrid[0:hh, 0:ww]
+        r = np.hypot((xx - ww / 2) / (ww / 2), (yy - hh / 2) / (hh / 2)) / np.sqrt(2)
+        x = x * (1 + o["vignette"] * np.clip(r - 0.3, 0, 1) ** 2 * 1.5)[..., None]
+    if o.get("grain"):                                             # 0..1，固定种子 = 同一张图每次结果相同
+        rng = np.random.default_rng(0)
+        n = cv2.GaussianBlur(rng.normal(0, 1, x.shape[:2]).astype(np.float32), (0, 0), 0.7)
+        L = _luma(x)[..., None]
+        x = x + o["grain"] * 0.08 * n[..., None] * (1 - np.abs(2 * L - 1))
+    return np.clip(x, 0, 1).astype(np.float32)
+
+
+def apply_lut(x: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    """3D LUT 三线性插值。lut 形状 (N,N,N,3)，索引 [b][g][r]（.cube 的标准顺序）。"""
+    n = lut.shape[0]
+    p = np.clip(x, 0, 1) * (n - 1)
+    i0 = np.floor(p).astype(np.int32)
+    i1 = np.minimum(i0 + 1, n - 1)
+    f = p - i0
+    r0, g0, b0 = i0[..., 0], i0[..., 1], i0[..., 2]
+    r1, g1, b1 = i1[..., 0], i1[..., 1], i1[..., 2]
+    fr, fg, fb = f[..., 0:1], f[..., 1:2], f[..., 2:3]
+    c = lambda b, g, r: lut[b, g, r]
+    c00 = c(b0, g0, r0) * (1 - fr) + c(b0, g0, r1) * fr
+    c01 = c(b0, g1, r0) * (1 - fr) + c(b0, g1, r1) * fr
+    c10 = c(b1, g0, r0) * (1 - fr) + c(b1, g0, r1) * fr
+    c11 = c(b1, g1, r0) * (1 - fr) + c(b1, g1, r1) * fr
+    c0 = c00 * (1 - fg) + c01 * fg
+    c1 = c10 * (1 - fg) + c11 * fg
+    return np.clip(c0 * (1 - fb) + c1 * fb, 0, 1).astype(np.float32)
+
+
+def apply(x: np.ndarray, style: Style, strength: float = 1.0) -> np.ndarray:
+    """把风格叠加到「本色」结果上。strength 0 = 纯本色，1 = 风格原样，最多 1.5。"""
+    strength = float(np.clip(strength, 0, 1.5))
+    if strength == 0:
+        return x
+    y = x
+    if style.lut is not None:
+        y = apply_lut(y, style.lut)
+    if style.ops:
+        y = apply_ops(y, style.ops)
+    return np.clip(x + strength * (y - x), 0, 1).astype(np.float32)
+
+
+# ---------------------------------------------------------------- 内置风格（固定，不学习）
+
+BUILTIN = [
+    Style("胶片暖调", note="微微抬起的黑位、偏暖、颗粒，像彩色负片",
+          ops=dict(fade=0.05, temp=0.45, contrast=0.15, saturation=-0.1, grain=0.35,
+                   hsl={"Orange": [0, 0.1, 0.05], "Green": [-12, -0.2, 0], "Blue": [-5, -0.15, 0]},
+                   split={"shadow": [200, 0.12], "highlight": [38, 0.35]})),
+    Style("青橙电影", note="阴影偏青、高光和肤色偏橙，反差略高",
+          ops=dict(contrast=0.3, split={"shadow": [190, 0.5], "highlight": [32, 0.4], "balance": -0.2},
+                   hsl={"Green": [40, -0.4, -0.1], "Blue": [-10, 0.1, -0.1], "Orange": [0, 0.15, 0.05]},
+                   vignette=-0.25)),
+    Style("灰绿", note="低饱和、绿色偏灰青，安静克制的电影感",
+          ops=dict(saturation=-0.3, fade=0.04, contrast=0.1,
+                   hsl={"Green": [25, -0.45, -0.1], "Yellow": [-10, -0.3, 0], "Aqua": [0, -0.2, 0]},
+                   split={"shadow": [165, 0.25], "highlight": [45, 0.15]})),
+    Style("倾城", note="压暗、浓郁、阴影偏冷高光偏暖的暗调电影感",
+          ops=dict(exposure=-0.3, contrast=0.35, highlights=-0.4, saturation=0.05,
+                   split={"shadow": [205, 0.4], "highlight": [30, 0.35]}, vignette=-0.4,
+                   hsl={"Red": [0, 0.15, -0.1], "Orange": [0, 0.1, 0]})),
+    Style("梦核", note="柔光、低反差、粉青色调，像记忆里的画面",
+          ops=dict(fade=0.1, contrast=-0.4, glow=0.35, saturation=-0.15,
+                   split={"shadow": [185, 0.3], "highlight": [330, 0.3]}, exposure=0.15)),
+    Style("黑白", note="橙色滤镜式黑白，天空更深、肤色更亮",
+          ops=dict(bw=[0.35, 0.55, 0.10], contrast=0.25, grain=0.2)),
+]
+
+
+def builtin(name: str) -> Style:
+    for s in BUILTIN:
+        if s.name == name:
+            return s
+    raise KeyError(name)
+
+
+# ---------------------------------------------------------------- 导入
+
+def load_cube(path: str | Path, name: str | None = None) -> Style:
+    """读取 .cube 3D LUT（Resolve / Premiere / LR 导出的常见格式）。"""
+    size, data, dmin, dmax = None, [], np.zeros(3), np.ones(3)
+    for line in Path(path).read_text("utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        u = s.upper()
+        if u.startswith("LUT_3D_SIZE"):
+            size = int(s.split()[1])
+        elif u.startswith("DOMAIN_MIN"):
+            dmin = np.array(s.split()[1:4], float)
+        elif u.startswith("DOMAIN_MAX"):
+            dmax = np.array(s.split()[1:4], float)
+        elif u.startswith(("TITLE", "LUT_1D_SIZE", "LUT_3D_INPUT_RANGE")):
+            if u.startswith("LUT_1D_SIZE"):
+                raise ValueError("暂不支持 1D LUT")
+        elif re.match(r"^[-+0-9.eE]", s):
+            data.append([float(v) for v in s.split()[:3]])
+    if not size or len(data) != size ** 3:
+        raise ValueError(f"不是有效的 3D LUT（大小 {size}，数据 {len(data)} 行）")
+    lut = (np.array(data, np.float32) - dmin) / (dmax - dmin)
+    lut = lut.reshape(size, size, size, 3)        # .cube：红最快变化 → [b][g][r]
+    return Style(name or Path(path).stem, source="lut", note=f"从 {Path(path).name} 导入的 LUT", lut=lut)
+
+
+_LR_ATTR = re.compile(r'crs:(\w+)="([^"]*)"')
+
+
+def load_lightroom_preset(path: str | Path, name: str | None = None) -> Style:
+    """读取 Lightroom / Camera Raw 预设（.xmp）里的基本面板、HSL、分离色调 / 颜色分级、曲线、颗粒、暗角。
+    两边的算法不同，所以是「近似还原」，界面上会如实标注。"""
+    t = Path(path).read_text("utf-8", errors="ignore")
+    a = {k: v for k, v in _LR_ATTR.findall(t)}
+    num = lambda k, d=0.0: float(a.get(k, d)) if a.get(k, "") not in ("",) else d
+    o: dict = {}
+    unsupported = []
+    if "Exposure2012" in a:
+        o["exposure"] = num("Exposure2012")
+    for lr, ours in (("Contrast2012", "contrast"), ("Highlights2012", "highlights"), ("Shadows2012", "shadows"),
+                     ("Whites2012", "whites"), ("Blacks2012", "blacks"), ("Vibrance", "vibrance"),
+                     ("Saturation", "saturation")):
+        if lr in a:
+            o[ours] = num(lr) / 100.0
+    if "IncrementalTemperature" in a:
+        o["temp"] = num("IncrementalTemperature") / 100.0
+    if "IncrementalTint" in a:
+        o["tint"] = num("IncrementalTint") / 100.0
+    if "Temperature" in a or "Tint" in a:
+        unsupported.append("绝对色温 / 色调（只对单张 RAW 有意义，作为风格时忽略）")
+    hsl = {}
+    for band in HSL_BANDS:
+        h, s, l = num(f"HueAdjustment{band}"), num(f"SaturationAdjustment{band}"), num(f"LuminanceAdjustment{band}")
+        if h or s or l:
+            hsl[band] = [h * 0.3, s / 100.0, l / 100.0]     # LR 色相 ±100 ≈ ±30°
+    if hsl:
+        o["hsl"] = hsl
+    split = {}
+    if num("SplitToningShadowSaturation") or num("ColorGradeShadowSat"):
+        split["shadow"] = [num("ColorGradeShadowHue", num("SplitToningShadowHue")),
+                           max(num("SplitToningShadowSaturation"), num("ColorGradeShadowSat")) / 100.0]
+    if num("SplitToningHighlightSaturation") or num("ColorGradeHighlightSat"):
+        split["highlight"] = [num("ColorGradeHighlightHue", num("SplitToningHighlightHue")),
+                              max(num("SplitToningHighlightSaturation"), num("ColorGradeHighlightSat")) / 100.0]
+    if split:
+        split["balance"] = num("SplitToningBalance", num("ColorGradeBlending", 0)) / 100.0
+        o["split"] = split
+    if num("ColorGradeMidtoneSat") or num("ColorGradeGlobalSat"):
+        unsupported.append("颜色分级的中间调 / 全局色轮（近似为分离色调）")
+    if num("GrainAmount"):
+        o["grain"] = num("GrainAmount") / 100.0
+    if num("PostCropVignetteAmount"):
+        o["vignette"] = num("PostCropVignetteAmount") / 100.0
+    m = re.search(r"<crs:ToneCurvePV2012>\s*<rdf:Seq>(.*?)</rdf:Seq>", t, re.S)
+    if m:
+        pts = [[float(v) / 255 for v in li.split(",")] for li in re.findall(r"<rdf:li>([^<]+)</rdf:li>", m.group(1))]
+        if len(pts) >= 2 and pts != [[0, 0], [1, 1]]:
+            o["curve"] = pts
+    if a.get("ConvertToGrayscale", "False") == "True":
+        o["bw"] = True
+    for k in ("Clarity2012", "Texture", "Dehaze", "Sharpness", "LuminanceSmoothing"):
+        if num(k):
+            unsupported.append(k)
+    nm = name or a.get("Name") or Path(path).stem
+    m = re.search(r'<crs:Name>\s*<rdf:Alt>\s*<rdf:li[^>]*>([^<]+)</rdf:li>', t)
+    if m and not name:
+        nm = m.group(1)
+    return Style(nm, source="lightroom", ops=o, approx=True,
+                 note="从 Lightroom 预设导入（近似还原）" + (f"；未还原：{'、'.join(unsupported)}" if unsupported else ""))
