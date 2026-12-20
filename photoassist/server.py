@@ -37,6 +37,28 @@ class App:
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
 
+    # ---------- 档案 / 风格 ----------
+    def switch_profile(self, name: str):
+        self.profile = Profile(self.cfg.profiles, name)
+        self._base_cache.clear()
+
+    def find_style(self, name: str):
+        from .sharing import load_styles
+        from .styles import BUILTIN
+        for s in list(BUILTIN) + load_styles(self.profile):
+            if s.name == name:
+                return s
+        raise KeyError(name)
+
+    def profile_info(self) -> dict:
+        from .prefs import list_profiles
+        from .sharing import load_styles
+        s = self.profile.settings
+        return dict(current=self.profile.name, profiles=list_profiles(self.cfg.profiles), settings=s,
+                    slots=self.profile.slots(), active_slot=s.get("active_style"),
+                    styles=[dict(name=x.name, note=x.note, source=x.source, lut=x.lut is not None)
+                            for x in load_styles(self.profile)])
+
     # ---------- 导入 ----------
     jobs: dict = {}
 
@@ -60,6 +82,8 @@ class App:
             f"SELECT s.id FROM shots s JOIN features f ON f.id=s.id WHERE length(f.emb)>2 AND ({where}) "
             f"ORDER BY s.shot_time, s.subsec, s.stem", args).fetchall()
         rec = self.projects.create([r[0] for r in rows], name, source)
+        rec["profile"] = self.profile.name          # 多人共用一台电脑：每个人只看到自己的项目
+        self.projects.save(rec)
         self.compute(rec)
         return rec
 
@@ -171,7 +195,7 @@ class App:
             return self._base_cache[key]
         from .benshe import develop
         bias = None
-        sb = self.profile.dir / "benshe_scene.npz"
+        sb = self.profile.slot_dir() / "benshe_scene.npz"
         if sb.exists() and self.profile.settings.get("learning", True):
             from .benshe_learn import SceneBias
             with self.cat.lock:
@@ -197,10 +221,10 @@ class App:
         return suggest(e[0], Ep, past)
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400) -> bytes:
-        from .styles import apply, builtin
+        from .styles import apply
         x = self.base_render(sid, size)
         if style and style != "本色":
-            x = apply(x, builtin(style), strength)
+            x = apply(x, self.find_style(style), strength)
         buf = io.BytesIO()
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
         return buf.getvalue()
@@ -295,6 +319,10 @@ const HELP={
  <p class="mut">我们不评判照片美不美，只学习你喜欢什么。</p>`,
  compare:`<h2>主体放大对比</h2><p>把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。</p>`,
  keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 调色 · ? 帮助</p>`,
+ profile:`<h2>档案是什么？</h2>
+ <p><b>使用者</b>：一台电脑可以有好几个人用，每个人一份档案，各学各的，互不影响。</p>
+ <p><b>「本色」偏好档位</b>：「本色」会慢慢学你的调色习惯。想换一种口味时点「重新开始」，会新建一个空档位；旧档位原样保留，随时可以切回去。</p>
+ <p><b>分享</b>：单个风格用一串<b>分享码</b>，复制给朋友就行；整份档案（你的选片偏好、调色偏好和风格）用<b>文件</b>分享。导入别人的东西只会新增，不会覆盖你自己的任何东西；别人的档案导入后是只读的参考档案。</p>`,
  look:`<h2>「本色」和「风格」</h2>
  <p><b>本色</b>：还原你拍摄时看到的颜色和明暗，只修正过曝、欠曝和偏色，不额外加风格。它会根据你的习惯慢慢微调，越用越像你想要的样子。</p>
  <p><b>风格</b>：调好的电影感、胶片、梦核等风格，效果固定，每次都一样稳定。用强度滑块控制浓淡。我们会记住你在什么画面下喜欢用哪个风格，但不会改变风格本身。</p>`
@@ -305,7 +333,7 @@ async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
 async function home(){
  const d=await api('/api/projects'); if(!d.experience){askExp();}
- $('#app').innerHTML=`<header><h1>项目</h1><button onclick="impOpen()">＋ 导入照片</button><span class="grow"></span><span class="mut">档案：${esc(d.profile)}</span></header><div class="home">`+
+ $('#app').innerHTML=`<header><h1>项目</h1><button onclick="impOpen()">＋ 导入照片</button><span class="grow"></span><button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header><div class="home">`+
  (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${esc(p.id)}')"><b>${esc(p.name)}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
 function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
  <p>把照片文件夹的路径粘贴到这里（在资源管理器里选中文件夹，按 Ctrl+Shift+C 复制路径）。</p>
@@ -331,6 +359,28 @@ async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#
   if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导出没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导出…</h2><p>${s.done} / ${s.total}</p>`;setTimeout(poll,800)};poll()}
+const inp=(id,ph)=>`<input id="${id}" style="width:min(60vw,520px);padding:5px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="${ph}">`;
+async function profOpen(msg){if(!window.STY)window.STY=await api('/api/styles');const d=await api('/api/profile');const s=d.settings;
+ $('#mb').innerHTML=`<h2>档案 <span class="q" onclick="modal(HELP.profile)">?</span></h2>${msg?`<p style="color:var(--near)">${esc(msg)}</p>`:''}
+ <p><b>使用者</b>：${d.profiles.map(n=>`<span class="tab ${n===d.current?'on':''}" onclick="profAct('switch',{name:${esc(JSON.stringify(n))}})">${esc(n)}</span>`).join(' ')}
+  ${inp('pfN','新使用者的名字')} <button onclick="profAct('create',{name:$('#pfN').value})">新建</button></p>
+ ${s.read_only?`<p class="mut">这是别人分享给你的参考档案：可以用它选片、调色，但不会学习，也不会改变你自己的档案。</p>`:''}
+ <p><b>「本色」偏好档位</b>：${d.slots.map(n=>`<span class="tab ${n===d.active_slot?'on':''}" onclick="profAct('use_slot',{name:${esc(JSON.stringify(n))}})">${esc(n)}</span>`).join(' ')}
+  ${s.read_only?'':`<button onclick="profAct('new_slot',{})">重新开始（旧档位保留）</button>`}</p>
+ <p><label><input type="checkbox" ${s.learning?'checked':''} ${s.read_only?'disabled':''} onchange="profAct('learning',{on:this.checked})"> 自动学习我的选择</label>
+  <span class="mut">关掉后不再记录任何操作，已学到的偏好保持不变。</span></p>
+ <p><b>风格</b>（内置 6 个 + 你导入的 ${d.styles.length} 个）：${d.styles.map(x=>`<span class="tab" title="${esc(x.note)}">${esc(x.name)}</span>`).join(' ')||'<span class="mut">还没有</span>'}</p>
+ <p>分享某个风格：<select id="pfS" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:4px">${(window.STY||[]).concat([]).map(x=>x.name).filter(n=>n!=='本色').map(n=>`<option>${esc(n)}</option>`).join('')}</select>
+  <button onclick="profCode()">生成分享码</button> <span id="pfC" class="mut"></span></p>
+ <p>导入：${inp('pfI',s.read_only?'只读档案里只能导入别人的 .paprofile 档案文件':'粘贴分享码（PA1-…），或文件路径：.cube / .xmp 预设 / 参考照片 / .paprofile 档案')} <button onclick="profImport()">导入</button></p>
+ <p><a href="/api/profile/export" download><button>导出整份档案（文件）</button></a> <span class="mut">包含学到的偏好和你的风格，不含任何照片和操作记录。</span></p>
+ <p style="text-align:right"><button onclick="closeM();home()">完成</button></p>`;$('#m').classList.add('on')}
+async function profAct(act,body){const r=await api('/api/profile/'+act,body);if(r.error)return profOpen(r.error);window.STY=null;profOpen()}
+async function profCode(){if(!window.STY)window.STY=await api('/api/styles');const r=await api('/api/style/code',{name:$('#pfS').value});$('#pfC').textContent=r.code||r.error}
+async function profImport(){const v=$('#pfI').value.trim();if(!v)return;
+ const r=v.startsWith('PA1-')?await api('/api/style/import_code',{code:v}):await api('/api/style/import_file',{path:v});
+ window.STY=null;if(r.error)return profOpen(r.error);
+ profOpen(r.profile?`已导入参考档案「${r.name}」，在「使用者」里切换过去就能用。`:`已导入为新风格「${r.name}」。`)}
 function askExp(){$('#mb').innerHTML=`<h2>你以前修过图吗？</h2><p class="mut">我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。</p>
  <p><button onclick="setExp('beginner')">完全新手</button> <button onclick="setExp('app')">用过手机修图 App</button> <button onclick="setExp('expert')">有经验（Lightroom 等）</button></p>`;$('#m').classList.add('on')}
 async function setExp(v){await api('/api/settings',{experience:v});closeM()}
@@ -435,7 +485,8 @@ def make_handler(app: App):
                 if u.path == "/api/projects":
                     ps = [dict(id=p["id"], name=p["name"], created=p["created"], n=len(p["shots"]),
                                picks=sum(x["status"] == "pick" for x in p.get("picks", [])),
-                               selected=len(p.get("selected", []))) for p in app.projects.all()]
+                               selected=len(p.get("selected", []))) for p in app.projects.all()
+                          if p.get("profile") in (None, app.profile.name)]
                     return self._json(dict(projects=ps, profile=app.profile.name,
                                            experience=app.profile.settings.get("experience")))
                 if u.path == "/api/project":
@@ -447,9 +498,24 @@ def make_handler(app: App):
                     job = app.jobs.get(q["job"][0])
                     return self._json(job.state if job else {"stage": "出错", "error": "找不到任务"})
                 if u.path == "/api/styles":
+                    from .sharing import load_styles
                     from .styles import BUILTIN
                     return self._json([dict(name="本色", note="还原你拍摄时看到的样子")] +
-                                      [dict(name=s.name, note=s.note) for s in BUILTIN])
+                                      [dict(name=s.name, note=s.note) for s in list(BUILTIN) + load_styles(app.profile)])
+                if u.path == "/api/profile":
+                    return self._json(app.profile_info())
+                if u.path == "/api/profile/export":
+                    from .sharing import PROFILE_EXT, export_profile
+                    from urllib.parse import quote
+                    data = export_profile(app.profile)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Disposition",
+                                     f"attachment; filename*=UTF-8''{quote(app.profile.name + PROFILE_EXT)}")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
                 if u.path.startswith("/look/"):
@@ -483,6 +549,57 @@ def make_handler(app: App):
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_submit(b["answers"]))
+                if u.path.startswith("/api/profile/") or u.path.startswith("/api/style/"):
+                    from .sharing import import_profile, save_style, style_code, style_from_code
+                    try:
+                        act = u.path.rsplit("/", 1)[1]
+                        ro = app.profile.settings.get("read_only")
+                        if ro and (act in ("new_slot", "learning", "import_code") or
+                                   (act == "import_file" and not str(b.get("path", "")).strip().strip('"').lower().endswith(".paprofile"))):
+                            raise ValueError("这是只读的参考档案：请先切换到你自己的档案再导入风格")
+                        if act == "switch":
+                            app.switch_profile(b["name"])
+                        elif act == "create":
+                            from .prefs import list_profiles
+                            name = str(b["name"]).strip()[:30]
+                            if not name or name in list_profiles(app.cfg.profiles):
+                                raise ValueError("名字不能为空，也不能和已有档案重名")
+                            app.switch_profile(name)
+                        elif act == "new_slot":
+                            app.profile.new_slot(b.get("name") or None)
+                            app._base_cache.clear()
+                        elif act == "use_slot":
+                            app.profile.use_slot(b["name"])
+                            app._base_cache.clear()
+                        elif act == "code":
+                            return self._json({"code": style_code(app.find_style(b["name"]))})
+                        elif act == "import_code":
+                            return self._json({"name": save_style(app.profile, style_from_code(b["code"]))})
+                        elif act == "import_file":
+                            p = Path(str(b["path"]).strip().strip('"'))
+                            if p.suffix.lower() == ".cube":
+                                from .styles import load_cube
+                                return self._json({"name": save_style(app.profile, load_cube(p))})
+                            if p.suffix.lower() == ".xmp":
+                                from .styles import load_lightroom_preset
+                                return self._json({"name": save_style(app.profile, load_lightroom_preset(p))})
+                            if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff"):
+                                from .reference import style_from_reference
+                                im = load_preview(str(p), 800)
+                                return self._json({"name": save_style(app.profile, style_from_reference(im, p.stem + " 仿色"))})
+                            if p.suffix.lower() == ".paprofile":
+                                prof = import_profile(p.read_bytes(), app.cfg.profiles)
+                                return self._json({"name": prof.name, "profile": True})
+                            raise ValueError("支持 .cube（LUT）、.xmp（Lightroom 预设）、照片（参考图仿色）和 .paprofile（档案）")
+                        elif act == "learning":
+                            s = app.profile.settings
+                            s["learning"] = bool(b["on"])
+                            app.profile.save_settings(s)
+                        else:
+                            return self._json({"error": "not found"}, 404)
+                        return self._json(app.profile_info())
+                    except (ValueError, KeyError, OSError) as e:
+                        return self._json({"error": str(e)}, 400)
                 if u.path == "/api/export":
                     try:
                         return self._json({"job": app.start_export(b["project"], b["folder"], bool(b.get("xmp", True)))})

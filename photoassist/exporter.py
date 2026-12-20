@@ -15,7 +15,7 @@ from PIL import Image
 
 from .benshe import develop
 from .style_pref import choices
-from .styles import apply, builtin
+from .styles import apply
 from .xmp import write_rating
 
 
@@ -72,7 +72,10 @@ class ExportJob:
                 x = app.base_render(sid, self.size)
                 c = style_of.get(sid)
                 if c and c["style"] != "本色":
-                    x = apply(x, builtin(c["style"]), c.get("strength", 1.0))
+                    try:
+                        x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))
+                    except KeyError:
+                        pass            # 风格已被删除：按本色导出
                 out = self.folder / f"{r['stem']}.jpg"
                 n = 1
                 while out.exists():

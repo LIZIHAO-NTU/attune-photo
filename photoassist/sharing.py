@@ -1,0 +1,139 @@
+"""分享：单个风格用「分享码」，整份档案用「档案文件」。两者分开，不混用。
+
+- 风格分享码：一串短字符（PA1- 开头），只包含风格的参数，不含任何照片。
+  LUT 风格数据太大，不能做成短码，只能用文件分享。
+- 档案文件（.paprofile，本质是 zip）：包含选片偏好、构图偏好、「本色」偏好档位和自定义风格；
+  **不包含**反馈日志（那是你的操作记录，只留在本机）和任何照片。
+- 导入别人的风格 → 变成你的一个新风格；导入别人的档案 → 变成一份只读的「参考档案」。
+  都不会覆盖你已有的任何东西。
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import zipfile
+import zlib
+from pathlib import Path
+
+from .prefs import Profile, _SAFE
+from .styles import Style
+
+CODE_PREFIX = "PA1-"
+PROFILE_EXT = ".paprofile"
+
+
+# ---------------------------------------------------------------- 风格分享码
+
+def style_code(style: Style) -> str:
+    if style.lut is not None:
+        raise ValueError("LUT 风格的数据太大，不能做成分享码，请用文件分享")
+    payload = json.dumps(dict(n=style.name, o=style.ops, s=style.source, a=style.approx),
+                         ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return CODE_PREFIX + base64.urlsafe_b64encode(zlib.compress(payload, 9)).decode().rstrip("=")
+
+
+def style_from_code(code: str) -> Style:
+    code = re.sub(r"\s+", "", code)
+    if not code.startswith(CODE_PREFIX):
+        raise ValueError("这不是有效的风格分享码")
+    raw = code[len(CODE_PREFIX):]
+    try:
+        d = json.loads(zlib.decompress(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))))
+    except Exception as e:
+        raise ValueError("分享码不完整或已损坏") from e
+    if not isinstance(d.get("o"), dict):
+        raise ValueError("分享码内容不对")
+    return Style(str(d.get("n", "分享的风格"))[:40], source="shared", ops=d["o"], approx=bool(d.get("a")),
+                 note="通过分享码导入")
+
+
+def save_style(profile: Profile, style: Style) -> str:
+    """存成这个档案的一个新风格；重名就加（1）（2），从不覆盖。"""
+    import numpy as np
+    from .styles import BUILTIN
+    taken = {s.name for s in BUILTIN} | {"本色"}
+    base = style.name
+    name, i = base, 1
+    while name in taken or (profile.dir / "styles" / f"{_SAFE.sub('_', name)}.json").exists():
+        name = f"{base}（{i}）"
+        i += 1
+    style.name = name
+    stem = _SAFE.sub("_", name)
+    (profile.dir / "styles" / f"{stem}.json").write_text(style.to_json(), "utf-8")
+    if style.lut is not None:
+        np.save(profile.dir / "styles" / f"{stem}.lut.npy", style.lut)
+    return name
+
+
+def load_styles(profile: Profile) -> list[Style]:
+    import numpy as np
+    out = []
+    for p in sorted((profile.dir / "styles").glob("*.json")):
+        d = json.loads(p.read_text("utf-8"))
+        lut_p = p.with_name(p.stem + ".lut.npy")
+        out.append(Style(d["name"], d.get("source", ""), d.get("note", ""), d.get("ops", {}),
+                         np.load(lut_p) if lut_p.exists() else None, d.get("approx", False)))
+    return out
+
+
+# ---------------------------------------------------------------- 档案文件
+
+_EXPORT_SKIP = {"events.jsonl"}
+
+
+def export_profile(profile: Profile) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        s = dict(profile.settings)
+        manifest = dict(format=1, name=s.get("name", profile.name), slots=profile.slots())
+        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+        for p in profile.dir.rglob("*"):
+            if p.is_file() and p.name not in _EXPORT_SKIP and not p.name.endswith(".tmp"):
+                rel = p.relative_to(profile.dir).as_posix()
+                if rel == "settings.json":
+                    s.pop("experience", None)      # 个人使用习惯，不随档案分享
+                    z.writestr(rel, json.dumps(s, ensure_ascii=False))
+                else:
+                    z.write(p, rel)
+    return buf.getvalue()
+
+
+def import_profile(data: bytes, root: Path) -> Profile:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = z.namelist()
+        if "manifest.json" not in names:
+            raise ValueError("这不是有效的档案文件")
+        man = json.loads(z.read("manifest.json"))
+        base = f"{man.get('name', '分享的档案')}（参考）"
+        name, i = base, 1
+        while (Path(root) / (_SAFE.sub("_", name))).exists():
+            name = f"{base}{i}"
+            i += 1
+        prof = Profile(root, name)
+        try:
+            _unpack(z, names, prof)
+        except Exception:
+            import shutil
+            shutil.rmtree(prof.dir, ignore_errors=True)      # 导入失败不留半成品
+            raise
+        s = prof.settings
+        if "settings.json" in names:
+            src = json.loads(z.read("settings.json"))
+            s["active_style"] = src.get("active_style", s["active_style"])
+            s["two_layer_presets"] = src.get("two_layer_presets", True)
+        s.update(name=name, read_only=True, learning=False, imported_from=man.get("name"))
+        prof.save_settings(s)
+        return prof
+
+
+def _unpack(z, names, prof):
+    for n in names:
+            if n in ("manifest.json", "settings.json") or n.endswith("/") or n.split("/")[-1] in _EXPORT_SKIP:
+                continue
+            target = (prof.dir / n).resolve()
+            if prof.dir.resolve() not in target.parents:        # 防止压缩包里的路径跳出档案目录
+                raise ValueError("档案文件里有不安全的路径")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(n))

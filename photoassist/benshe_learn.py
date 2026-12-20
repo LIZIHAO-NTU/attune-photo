@@ -209,7 +209,7 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
     log(json.dumps(summ, ensure_ascii=False, indent=1))
     final = SceneBias().fit(E, B)
     prof = Profile(cfg.profiles, profile)
-    final.save(prof.dir / "benshe_scene.npz")
+    final.save(prof.slot_dir() / "benshe_scene.npz")     # 只更新当前档位
     with open(cfg.reports / "benshe_scene.json", "w", encoding="utf-8") as f:
         json.dump(summ, f, ensure_ascii=False, indent=2)
     return summ

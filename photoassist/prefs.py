@@ -192,12 +192,46 @@ class Profile:
         self.name = name
         self.dir = Path(root) / (_SAFE.sub("_", name) or "default")
         (self.dir / "heads").mkdir(parents=True, exist_ok=True)
-        (self.dir / "styles").mkdir(exist_ok=True)
+        (self.dir / "styles").mkdir(exist_ok=True)       # 导入 / 分享来的风格（固定，不学习）
+        (self.dir / "slots").mkdir(exist_ok=True)        # 「本色」偏好档位：学习只更新当前档位
         self.events = self.dir / "events.jsonl"
         self.settings_path = self.dir / "settings.json"
         if not self.settings_path.exists():
             self.save_settings(dict(name=name, learning=True, two_layer_presets=True, experience=None,
-                                    active_style="default", created=time.strftime("%Y-%m-%d %H:%M:%S")))
+                                    active_style="默认", read_only=False,
+                                    created=time.strftime("%Y-%m-%d %H:%M:%S")))
+
+    # 「本色」偏好档位
+    def slot_dir(self, slot: str | None = None) -> Path:
+        s = slot or self.settings.get("active_style") or "默认"
+        d = self.dir / "slots" / (_SAFE.sub("_", s) or "默认")
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def slots(self) -> list[str]:
+        self.slot_dir()                                   # 当前档位总是存在
+        return sorted(p.name for p in (self.dir / "slots").iterdir() if p.is_dir())
+
+    def new_slot(self, name: str | None = None) -> str:
+        """「重新开始」：新建一个空的档位并切换过去，旧档位原样保留，随时可以切回。"""
+        base = _SAFE.sub("_", name or time.strftime("新的开始%Y-%m-%d")) or "新的开始"
+        n, i = base, 1
+        while (self.dir / "slots" / n).exists():
+            n = f"{base}（{i}）"
+            i += 1
+        self.slot_dir(n)
+        s = self.settings
+        s["active_style"] = n
+        self.save_settings(s)
+        self.log("settings", active_style=n)
+        return n
+
+    def use_slot(self, name: str):
+        if name not in self.slots():
+            raise KeyError(name)
+        s = self.settings
+        s["active_style"] = name
+        self.save_settings(s)
 
     # 设置
     @property
@@ -212,7 +246,10 @@ class Profile:
     # 反馈事件（只追加）
     def log(self, kind: str, **data):
         """kind: keep / reject / add(用户把漏选的加回) / remove(用户去掉推荐) / pick_in_group / ab / slider ..."""
-        if not self.settings.get("learning", True) and kind not in ("settings",):
+        s = self.settings
+        if s.get("read_only"):
+            return                      # 别人分享来的参考档案：只看不学
+        if not s.get("learning", True) and kind not in ("settings",):
             return
         rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), kind=kind, **data)
         with self.events.open("a", encoding="utf-8") as f:
