@@ -69,9 +69,24 @@ class App:
         self.jobs[jid] = job
         return jid
 
-    def start_export(self, pid: str, folder: str, xmp: bool) -> str:
+    def start_nine(self, pid: str, n: int, unify_tone: bool, style: str, strength: float) -> str:
+        from .nine import NineJob
+        job = NineJob(self, pid, n, unify_tone, style, strength).start()
+        jid = "n" + str(int(time.time() * 1000))
+        self.jobs[jid] = job
+        return jid
+
+    def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None) -> str:
         from .exporter import ExportJob
-        job = ExportJob(self, pid, folder, xmp=xmp).start()
+        ids = overrides = None
+        if nine:
+            nj = self.jobs[nine]
+            st = nj.state
+            ids = st["ids"]
+            overrides = {sid: dict(style=nj.style, strength=nj.strength, delta=st["deltas"][str(sid)],
+                                   name=f"{k + 1:02d}") for k, sid in enumerate(ids)}
+            self.profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
+        job = ExportJob(self, pid, folder, xmp=xmp, ids=ids, overrides=overrides).start()
         jid = "e" + str(int(time.time() * 1000))
         self.jobs[jid] = job
         return jid
@@ -188,15 +203,15 @@ class App:
     # ---------- 调色：本色 + 固定风格 ----------
     _base_cache: dict = {}
 
-    def base_render(self, sid: int, size: int = 1400) -> np.ndarray:
-        """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张。"""
-        key = (sid, size)
+    def base_render(self, sid: int, size: int = 1400, cache: bool = True) -> np.ndarray:
+        """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张（导出大图不缓存）。"""
+        key = (sid, size, self.profile.name, self.profile.settings.get("active_style"))
         if key in self._base_cache:
             return self._base_cache[key]
         from .benshe import develop
         bias = None
         sb = self.profile.slot_dir() / "benshe_scene.npz"
-        if sb.exists() and self.profile.settings.get("learning", True):
+        if sb.exists():          # 「自动学习」关掉只是不再学新的，已学到的照样用
             from .benshe_learn import SceneBias
             with self.cat.lock:
                 E, _, _ = self.cat.features([sid])
@@ -205,6 +220,8 @@ class App:
             r = self.cat.db.execute("SELECT raw, jpg FROM shots WHERE id=?", (sid,)).fetchone()
         im, _, _ = develop(r["raw"] or r["jpg"], bias, size)
         x = np.asarray(im, np.float32) / 255
+        if not cache:
+            return x
         if len(self._base_cache) > 12:
             self._base_cache.pop(next(iter(self._base_cache)))
         self._base_cache[key] = x
@@ -319,6 +336,9 @@ const HELP={
  <p class="mut">我们不评判照片美不美，只学习你喜欢什么。</p>`,
  compare:`<h2>主体放大对比</h2><p>把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。</p>`,
  keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 调色 · ? 帮助</p>`,
+ nine:`<h2>九图</h2><p>从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。</p>
+ <p><b>统一色调</b>：把每张的亮度和冷暖往这一组的中间值拉近一些，不会把夜景拉成白天。也可以给整组套同一个风格。</p>
+ <p><b>配文</b>：根据拍摄时间和整体色调给几条朴素的建议，完全离线，不读位置。原图不会被改动。</p>`,
  profile:`<h2>档案是什么？</h2>
  <p><b>使用者</b>：一台电脑可以有好几个人用，每个人一份档案，各学各的，互不影响。</p>
  <p><b>「本色」偏好档位</b>：「本色」会慢慢学你的调色习惯。想换一种口味时点「重新开始」，会新建一个空档位；旧档位原样保留，随时可以切回去。</p>
@@ -359,6 +379,27 @@ async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#
   if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导出没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导出…</h2><p>${s.done} / ${s.total}</p>`;setTimeout(poll,800)};poll()}
+let NJ=null;
+async function nineOpen(){if(!window.STY)window.STY=await api('/api/styles');
+ $('#mb').innerHTML=`<h2>九图 <span class="q" onclick="modal(HELP.nine)">?</span></h2>
+ <p>从已选的照片里挑出 <select id="nN" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:3px">${[9,6,4,3].map(n=>`<option>${n}</option>`).join('')}</select> 张：既多样，又像同一组。</p>
+ <p><label><input type="checkbox" id="nU" checked> 统一色调（把亮度和冷暖往这一组的中间拉近一些）</label></p>
+ <p>整组套用：<select id="nS" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:3px">${STY.map(x=>`<option>${esc(x.name)}</option>`).join('')}</select>
+  强度 <input type="range" id="nT" min="0" max="1.5" step="0.05" value="1" style="vertical-align:middle"></p>
+ <p><button onclick="nineGo()">生成预览</button> <button onclick="closeM()">取消</button></p><div id="nOut"></div>`;$('#m').classList.add('on');firstTime('nine')}
+async function nineGo(){const r=await api('/api/nine',{project:P.id,n:+$('#nN').value,unify:$('#nU').checked,style:$('#nS').value,strength:+$('#nT').value});
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
+  if(s.stage==='完成'){NJ=r.job;$('#nOut').innerHTML=`<p><img src="/nine/${r.job}" style="max-width:min(80vw,560px);max-height:60vh;border-radius:6px"></p>
+   <p class="mut">配文建议（只用拍摄时间和整体色调，不读位置；点一下复制）：</p>${s.captions.map(c=>`<p><span class="tab" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.textContent);this.classList.add('on')">${esc(c)}</span></p>`).join('')}
+   <p>导出到：${inp('nF','一个新的文件夹，例如 D:\\\\导出\\\\九图')} <button onclick="nineExp()">导出这组（01–${String(s.ids.length).padStart(2,'0')}）</button></p><p id="nMsg" class="mut"></p>`;return}
+  if(s.stage==='出错'){$('#nOut').innerHTML=`<p>${esc(s.error)}</p>`;return}
+  $('#nOut').innerHTML=`<p class="mut">${esc(s.stage)}… ${s.done} / ${s.total}</p>`;setTimeout(poll,700)};poll()}
+async function nineExp(){const r=await api('/api/export',{project:P.id,folder:$('#nF').value,xmp:false,nine:NJ});
+ if(r.error){$('#nMsg').textContent=r.error;return}
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
+  if(s.stage==='完成'){$('#nMsg').textContent=`已导出 ${s.done} 张到 ${s.folder}`;return}
+  if(s.stage==='出错'){$('#nMsg').textContent=s.error;return}
+  $('#nMsg').textContent=`正在导出… ${s.done} / ${s.total}`;setTimeout(poll,800)};poll()}
 const inp=(id,ph)=>`<input id="${id}" style="width:min(60vw,520px);padding:5px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="${ph}">`;
 async function profOpen(msg){if(!window.STY)window.STY=await api('/api/styles');const d=await api('/api/profile');const s=d.settings;
  $('#mb').innerHTML=`<h2>档案 <span class="q" onclick="modal(HELP.profile)">?</span></h2>${msg?`<p style="color:var(--near)">${esc(msg)}</p>`:''}
@@ -398,7 +439,7 @@ function render(){
  <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
- <button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
+ <button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
@@ -518,6 +559,11 @@ def make_handler(app: App):
                     return
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
+                if u.path.startswith("/nine/"):
+                    job = app.jobs.get(u.path.split("/")[2])
+                    if not job or not getattr(job, "preview", None):
+                        return self._json({"error": "not found"}, 404)
+                    return self._send(200, job.preview, "image/jpeg")
                 if u.path.startswith("/look/"):
                     sid = int(u.path.split("/")[2])
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
@@ -600,9 +646,13 @@ def make_handler(app: App):
                         return self._json(app.profile_info())
                     except (ValueError, KeyError, OSError) as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/nine":
+                    return self._json({"job": app.start_nine(b["project"], int(b.get("n", 9)), bool(b.get("unify", True)),
+                                                             str(b.get("style", "本色")), float(b.get("strength", 1.0)))})
                 if u.path == "/api/export":
                     try:
-                        return self._json({"job": app.start_export(b["project"], b["folder"], bool(b.get("xmp", True)))})
+                        return self._json({"job": app.start_export(b["project"], b["folder"], bool(b.get("xmp", True)),
+                                                                   b.get("nine"))})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/import":

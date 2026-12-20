@@ -40,8 +40,12 @@ def _exif_without_gps(src: str):
 
 
 class ExportJob:
-    def __init__(self, app, pid: str, folder: str, size: int = 3000, xmp: bool = True):
+    def __init__(self, app, pid: str, folder: str, size: int = 3000, xmp: bool = True,
+                 ids: list[int] | None = None, overrides: dict | None = None):
+        """ids：只导出这些（默认 = 项目里已选的）。overrides[id]：dict(style, strength, delta, name)，
+        九图导出用来指定统一风格、统一色调的调整量和 01–09 的文件名。"""
         self.app, self.pid, self.size, self.xmp = app, pid, size, xmp
+        self.ids, self.overrides = ids, overrides or {}
         self.folder = Path(folder.strip().strip('"')).expanduser()
         if not self.folder.parent.exists():
             raise ValueError("导出位置的上一级文件夹不存在")
@@ -56,7 +60,7 @@ class ExportJob:
         try:
             app = self.app
             rec = app.projects.get(self.pid)
-            sel = rec.get("selected", [])
+            sel = self.ids if self.ids is not None else rec.get("selected", [])
             picks = {p["id"]: p for p in rec.get("picks", [])}
             style_of = {c["shot"]: c for c in choices(app.profile.read_events())}
             self.state.update(stage="导出", total=len(sel))
@@ -69,17 +73,22 @@ class ExportJob:
             for k, sid in enumerate(sel):
                 r = rows[sid]
                 src = r["raw"] or r["jpg"]
-                x = app.base_render(sid, self.size)
-                c = style_of.get(sid)
+                x = app.base_render(sid, self.size, cache=False)
+                ov = self.overrides.get(sid, {})
+                if ov.get("delta") is not None:
+                    from .nine import apply_delta
+                    x = apply_delta(x, np.asarray(ov["delta"], np.float32))
+                c = ov if "style" in ov else style_of.get(sid)
                 if c and c["style"] != "本色":
                     try:
                         x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))
                     except KeyError:
                         pass            # 风格已被删除：按本色导出
-                out = self.folder / f"{r['stem']}.jpg"
+                stem = ov.get("name") or r["stem"]
+                out = self.folder / f"{stem}.jpg"
                 n = 1
                 while out.exists():
-                    out = self.folder / f"{r['stem']}（{n}）.jpg"
+                    out = self.folder / f"{stem}（{n}）.jpg"
                     n += 1
                 im = Image.fromarray(np.rint(x * 255).astype(np.uint8))
                 ex = _exif_without_gps(r["jpg"] or r["raw"])
