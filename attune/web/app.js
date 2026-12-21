@@ -395,7 +395,7 @@ Object.assign(HELP,{
   <p>${t("<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。")}</p>
   <p>${t("<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。")}</p>
   <p>${t("M 打开或关闭 · O 显示选区 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分")}</p><p class="mut small">${t("蒙版只在同调里和导出的照片上生效，不会写进给 Lightroom 用的 XMP。")}</p>`,
- editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
+ editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
  outsharp:()=>`<h2>${t("输出锐化")}</h2><p>${t("照片缩小以后会显得有点软，导出时补一点锐化可以抵消。")}</p><p>${t("<b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。")}</p><p>${t("调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。")}</p>`,
  origcopy:()=>`<h2>${t("复制原片")}</h2><p>${t("把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。")}</p><p>${t("原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。")}</p><p>${t("同时导出成片和原片时，会分成「成片」「原片」两个文件夹。")}</p>`,
  wb:()=>`<h2>${t("白平衡吸管")}</h2><p>${t("点「白平衡吸管」，再点照片里<b>本来应该是白色或灰色</b>的地方（白墙、灰色路面、云），色温和色调会自动调到让那里变成中性。")}</p><p>${t("点到有颜色的东西上会整张偏色；不满意可以撤销（Ctrl+Z）或者再点一处。")}</p>`,
@@ -581,6 +581,7 @@ function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';con
  +toneSections()
  +sec('效果',t("效果"),rows('效果'))
  +sec('同步',t("同步"),`<p><button class="full" onclick="lookSync()" ${others?'':'disabled'} title="${t("把这张的风格、强度和所有滑块同步到其他已选照片（裁剪不同步）")}">${t("同步到已选的 {others} 张",{others})}</button></p>
+  <p><button onclick="clipOpen()" title="Ctrl+Shift+C">${t("复制调整")}</button> <button onclick="clipPaste()" title="Ctrl+Shift+V">${t("粘贴")}</button></p>
   <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad"> ${t("按每张适配（实验）")}</label></p>${E.m.length?`<p><label class="mut small" title="${t("天空、主体等会在每张照片上重新识别；画笔和渐变按同样的位置复制")}"><input type="checkbox" id="lmk" checked> ${t("连同蒙版（{n} 个）",{n:E.m.length})}</label></p>`:''}${E.d.length?`<p><label class="mut small" title="${t("污点位置一样，干净的来源在每张照片上重新找")}"><input type="checkbox" id="lhl"> ${t("连同去污点（{n} 处）",{n:E.d.length})}</label></p>`:''}`,QH('sync'))
  +`<section><button class="full" onclick="edReset()">${t("复位这张（回到这组的默认）")}</button></section>`}
 function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
@@ -594,6 +595,34 @@ function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
   +slRow(['grade.balance',t("平衡（偏阴影 ↔ 偏高光）"),-100,100,1,.01]),QH('grade'))
  +sec('质感',t("质感"),rows('质感'))
  +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+dnHint()+`<p class="mut small">${t("噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。")}</p>`)}
+// 一句话的轻提示：几秒后自己消失，读屏软件也会念出来
+function toast(msg){let el=$('#toast');if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');document.body.appendChild(el)}
+ el.textContent=msg;el.classList.add('on');clearTimeout(el.tm);el.tm=setTimeout(()=>el.classList.remove('on'),2600)}
+// ---- 复制 / 粘贴调整（像 Lightroom：可以只挑几项） ----
+const CLIPK={light:['exposure','contrast','highlights','shadows','whites','blacks'],detail:['texture','clarity','dehaze','sharpen','denoise','denoise_color'],effects:['vignette','grain','fade']};
+const clipGroups=()=>[['style',t("风格和强度")],['light',t("明暗")],['color',t("颜色（白平衡、饱和度、曲线、HSL、三区着色）")],['detail',t("质感、锐化与降噪")],['effects',t("效果")],['masks',t("蒙版")],['heal',t("去污点")],['crop',t("裁剪与拉直")]];
+const CLIPDEF={style:1,light:1,color:1,detail:1,effects:1,masks:1,heal:0,crop:0};
+function clipGroup(k){for(const g in CLIPK)if(CLIPK[g].includes(k))return g;return 'color'}
+function clipCount(){const c={style:E.style!=='本色'||E.s!==1,masks:E.m.length,heal:E.d.length,crop:!!E.crop};for(const k in E.t){c[clipGroup(k)]=1}return c}
+function clipOpen(){if(!E)return;const has=clipCount(),pick=JSON.parse(localStorage.getItem('clipPick')||'null')||CLIPDEF;
+ showM(`<h2>${t("复制调整")}</h2><p class="mut small">${t("勾选要复制的部分，然后在别的照片上按 Ctrl+Shift+V 粘贴。没调过的部分是灰的。")}</p>
+  ${clipGroups().map(([k,n])=>`<p><label class="${has[k]?'':'mut'}"><input type="checkbox" data-clip="${k}" ${pick[k]?'checked':''}> ${n}</label></p>`).join('')}
+  <p><button class="primary" onclick="clipCopy()">${t("复制")}</button> <button onclick="closeM()">${t("取消")}</button></p>`)}
+function clipCopy(){const pick={};document.querySelectorAll('[data-clip]').forEach(x=>pick[x.dataset.clip]=x.checked);localStorage.setItem('clipPick',JSON.stringify(pick));
+ const c={pick,t:{}};if(pick.style){c.style=E.style;c.s=E.s}
+ for(const k in E.t)if(pick[clipGroup(k)])c.t[k]=E.t[k];
+ if(pick.masks)c.m=E.m;if(pick.heal)c.d=E.d.map(({dx,dy,...s})=>s);if(pick.crop)c.crop=E.crop;
+ localStorage.setItem('clip',JSON.stringify(c));closeM();toast(t("已复制。到别的照片上按 Ctrl+Shift+V 粘贴。"))}
+function clipPaste(){const c=JSON.parse(localStorage.getItem('clip')||'null');if(!E)return;if(!c)return toast(t("还没有复制调整：先在调好的照片上按 Ctrl+Shift+C。"));
+ const geo=JSON.stringify(E.crop||null);
+ if(c.pick.style){E.style=c.style;E.s=c.s}
+ for(const k of Object.keys(E.t))if(c.pick[clipGroup(k)])delete E.t[k];
+ Object.assign(E.t,JSON.parse(JSON.stringify(c.t)));
+ if(c.pick.masks){E.m=JSON.parse(JSON.stringify(c.m||[]));E.mk='';E.mp='';E.mj=''}
+ if(c.pick.heal){E.d=JSON.parse(JSON.stringify(c.d||[]));E.ds=''}
+ if(c.pick.crop)E.crop=c.crop?Object.assign({},c.crop):null;
+ commit();edPanel();changed();if(JSON.stringify(E.crop||null)!==geo)edLoad(true);
+ toast(t("已粘贴，Ctrl+Z 可以撤销。"))}
 // ---- 白平衡吸管 ----
 function editCurrent(){const p=P,e=E,version=p.active_version;return ()=>PAGE==='edit'&&P===p&&E===e&&P.active_version===version}
 function wbPick(keyboard){
@@ -883,6 +912,8 @@ function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=
  const k=e.key;
  if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='Z')){e.preventDefault();e.shiftKey?redo():undo();return}
  if((e.ctrlKey||e.metaKey)&&(k==='y'||k==='Y')){e.preventDefault();redo();return}
+ if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='c'||k==='C')){e.preventDefault();clipOpen();return}
+ if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='v'||k==='V')){e.preventDefault();clipPaste();return}
  if(e.ctrlKey||e.metaKey||e.altKey)return;
  if(E.tool==='crop'){if(k==='Enter'){e.preventDefault();cropDone()}else if(k==='Escape')cropCancel();else if(k==='r'||k==='R')cropDone();return}
  if(E.tool==='mask'&&maskKey(e)||E.tool==='heal'&&healKey(e)){e.preventDefault();return}
