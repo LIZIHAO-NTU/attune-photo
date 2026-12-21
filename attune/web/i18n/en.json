@@ -1033,5 +1033,15 @@
   "复制并反选": "Duplicate and invert",
   "复制一份并反选，例如选了天空，反过来就是地面": "Duplicate and invert: select the sky, and the copy covers the ground",
   "你调这类蒙版通常是：{ops}（{n} 张）。": "You usually set this kind of mask to: {ops} ({n} photo[s:n]).",
-  "换一种选区颜色（Shift+O）": "Change overlay colour (Shift+O)"
+  "换一种选区颜色（Shift+O）": "Change overlay colour (Shift+O)",
+  "打开时": "Opened",
+  "风格：{name}": "Style: {name}",
+  "风格浓度 {n}": "Style strength {n}",
+  "调整 {n} 项": "{n} adjustment[s:n]",
+  "历史记录": "History",
+  "历史记录（Ctrl+H）": "History (Ctrl+H)",
+  "点一步回到那时候。回去之后再改，后面的步骤会清掉；不改的话还能重做回来。": "Click a step to go back to it. Change something there and the later steps are dropped; otherwise you can still redo them.",
+  "回到：{name}": "Back to: {name}",
+  "一处调整": "Adjustment",
+  "裁剪": "Crop"
 }

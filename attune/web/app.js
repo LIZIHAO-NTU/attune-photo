@@ -453,7 +453,7 @@ function edFrame(){
    <div class="split" id="split" role="slider" tabindex="0" aria-label="${t("原片在左侧的比例")}" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50"><span>${t("原片")}</span><span>${t("调整后")}</span></div><div class="olabel">${t("原片（相机直出）")}</div><div id="mcur"></div><div class="busy" id="busy"></div><span id="wbmark" hidden aria-hidden="true"></span></div><span class="sr-only" id="edstatus" role="status"></span>
   <div class="sbar"><button onclick="zoomFit()" title="${t("整张放进窗口（Z 键切换）")}">${t("适应")}</button><button onclick="zoom100()" title="${t("按实际像素看细节（Z 键切换）")}">100%</button><span class="zp" id="zp"></span>
    <span class="grow"></span><span id="ename" class="mut"></span><button id="esel" onclick="edSel()" title="${t("选中 / 取消（空格）")}"></button><span class="grow"></span>
-   <button class="ico" title="${t("撤销（Ctrl+Z）")}" aria-label="${t("撤销")}" onclick="undo()">${ICON.undo}</button>
+   <button class="ico" title="${t("撤销（Ctrl+Z）")}" aria-label="${t("撤销")}" onclick="undo()">${ICON.undo}</button><button class="ico" title="${t("历史记录（Ctrl+H）")}" aria-label="${t("历史记录")}" onclick="histOpen()">◷</button>
    <button class="ico" id="bcmp" title="${t("对比视图：左边原片、右边调整后，拖中间的线（Y）")}" aria-label="${t("左右对比")}" onclick="cmpToggle()">${ICON.cmp}</button>
    <button class="ico" id="bhold" title="${t("按住看原片（相机直出），松开回到调整后；也可以按住 \\ 键")}" aria-label="${t("按住看原片")}" onpointerdown="hold(true)" onpointerup="hold(false)" onpointercancel="hold(false)" onpointerleave="hold(false)" onblur="hold(false)">${ICON.hold}</button></div>
   <div class="fs" id="fs" role="group" aria-label="${t("胶片条：点一张换过去，也可以按 ← →")}"></div></div>
@@ -754,6 +754,17 @@ function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();ch
 const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.crop,m:E.m,d:E.d});
 function changed(){E.dirty=true;clearTimeout(E.rt);E.rt=setTimeout(()=>edLoad(false),90);saveSoon()}
 function commit(){const s=snap();if(E.hist[E.hist.length-1]!==s){E.hist.push(s);if(E.hist.length>80)E.hist.shift();E.redo=[]}}
+// 历史记录：每一步写成一句话（「曝光 0.30」「蒙版」），点哪一步就回到哪一步；之后的步骤还能重做
+function histLabel(a,b){if(!a)return t("打开时");const A=JSON.parse(a),B=JSON.parse(b),N={};SL().forEach(([,rs])=>rs.forEach(r=>N[r[0]]=[r[1],r[5]]));
+ if(A.style!==B.style)return t("风格：{name}",{name:styleName(B.style)});if(A.s!==B.s)return t("风格浓度 {n}",{n:Math.round(B.s*100)});
+ const ks=[...new Set([...Object.keys(A.t||{}),...Object.keys(B.t||{})])].filter(k=>JSON.stringify((A.t||{})[k])!==JSON.stringify((B.t||{})[k]));
+ if(ks.length===1&&N[ks[0]]){const [n,sc]=N[ks[0]],v=(B.t||{})[ks[0]]||0;return `${n} ${ks[0]==='exposure'?v.toFixed(2):Math.round(v/sc)}`}
+ if(ks.length)return t("调整 {n} 项",{n:ks.length});
+ if(JSON.stringify(A.crop)!==JSON.stringify(B.crop))return t("裁剪");if(JSON.stringify(A.m)!==JSON.stringify(B.m))return t("蒙版");if(JSON.stringify(A.d)!==JSON.stringify(B.d))return t("去污点");return t("一处调整")}
+function histOpen(){if(!E)return;const L=E.hist.map((s,i)=>histLabel(E.hist[i-1],s)),R=[...E.redo].reverse().map((s,i,a)=>histLabel(i?a[i-1]:E.hist[E.hist.length-1],s)),cur=E.hist.length-1;
+ modal(`<h3>${t("历史记录")}</h3><p class="small mut">${t("点一步回到那时候。回去之后再改，后面的步骤会清掉；不改的话还能重做回来。")}</p><ol class="histl">${[...L.map((l,i)=>`<li><button class="${i===cur?'on':''}" ${pressed(i===cur)} onclick="histGo(${i})">${esc(l)}</button></li>`),...R.map((l,i)=>`<li class="mut"><button onclick="histGo(${cur+1+i})">${esc(l)}</button></li>`)].join('')}</ol>`)}
+function histGo(i){if(!E||E.tool==='crop')return;const all=[...E.hist,...[...E.redo].reverse()];if(i<0||i>=all.length)return;
+ E.hist=all.slice(0,i+1);E.redo=all.slice(i+1).reverse();restore(E.hist[i]);closeM();toast(t("回到：{name}",{name:histLabel(E.hist[i-1],E.hist[i])}))}
 function restore(s){const o=JSON.parse(s),geo=JSON.stringify(o.crop)!==JSON.stringify(E.crop);Object.assign(E,o);E.dirty=true;saveSoon();edPanel();edLoad(geo)}
 function undo(){if(!E||E.tool==='crop'||E.hist.length<2)return;E.redo.push(E.hist.pop());restore(E.hist[E.hist.length-1])}
 function redo(){if(!E||E.tool==='crop'||!E.redo.length)return;const s=E.redo.pop();E.hist.push(s);restore(s)}
@@ -936,6 +947,7 @@ function editorControlKey(e){
 function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=='range'&&t.type!=='checkbox'&&t.type!=='radio')||tag==='TEXTAREA'||tag==='SELECT';if(typing)return;
  const k=e.key;
  if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='Z')){e.preventDefault();e.shiftKey?redo():undo();return}
+ if((e.ctrlKey||e.metaKey)&&(k==='h'||k==='H')){e.preventDefault();histOpen();return}
  if((e.ctrlKey||e.metaKey)&&(k==='y'||k==='Y')){e.preventDefault();redo();return}
  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='c'||k==='C')){e.preventDefault();clipOpen();return}
  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='v'||k==='V')){e.preventDefault();clipPaste();return}
