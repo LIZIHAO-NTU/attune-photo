@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 
 from attune import noise_pref
-from attune.denoise import denoise
+from attune.denoise import denoise, split
 from attune.styles import apply_ops
 
 
@@ -74,3 +74,9 @@ def test_habit_uses_last_choice_of_each_photo():
           dict(kind="style_choice", shot=2, tweak={"denoise": 0.3}), dict(kind="style_choice", shot=2, tweak={}),
           dict(kind="keep", shot=3), dict(kind="style_choice", shot=4)]
     assert noise_pref.choices(ev) == {1: 0.4}
+
+def test_split_keeps_other_adjustments():
+    t = {"denoise": 0.3, "exposure": 0.5}
+    assert split(t) == ((0.3, 0.6), {"exposure": 0.5}) and t == {"denoise": 0.3, "exposure": 0.5}
+    assert split({"denoise_color": 0.4}) == ((0.0, 0.4), {})
+    assert split(None) == ((0.0, 0.0), {})

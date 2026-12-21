@@ -151,6 +151,7 @@ class App:
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
         self._base_cache = {}
+        self._noise_cache = {}
         self._drafts = {}
         self._heal_cache = {}
         self._finder = None
@@ -471,6 +472,7 @@ class App:
     def clear_base_cache(self):
         with _CACHE_LOCK:
             self._base_cache.clear()
+            self._noise_cache.clear()
 
     def base_render(self, sid: int, size: int = 1400, cache: bool = True, *, raw16: bool = False) -> np.ndarray:
         """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张（导出大图不缓存）。"""
@@ -634,9 +636,26 @@ class App:
             self._finder = Finder()
         return self._finder
 
-    def healed(self, sid: int, size: int, spots: list | None) -> np.ndarray:
-        """「本色」结果，先把污点盖掉。拖滑块时污点没变，所以留着最近几张的结果。"""
+    def denoised(self, sid: int, size: int, noise=(0.0, 0.0)) -> np.ndarray:
+        """「本色」结果，先降噪。拖别的滑块时降噪没变，所以留着最近几张的结果。"""
         x = self.base_render(sid, size)
+        if not any(noise):
+            return x
+        from .denoise import denoise
+        key = (sid, size, *noise)
+        with _CACHE_LOCK:
+            hit = self._noise_cache.get(key)
+        if hit is not None and hit[0] is x:
+            return hit[1]
+        y = denoise(x, *noise)
+        with _CACHE_LOCK:
+            self._noise_cache[key] = (x, y)
+            _trim(self._noise_cache, 3, lambda v: v[1].nbytes)
+        return y
+
+    def healed(self, sid: int, size: int, spots: list | None, noise=(0.0, 0.0)) -> np.ndarray:
+        """降噪之后把污点盖掉。拖滑块时污点没变，所以留着最近几张的结果。"""
+        x = self.denoised(sid, size, noise)
         if not spots:
             return x
         from . import heal
@@ -718,7 +737,9 @@ class App:
         from . import geometry as G
         from . import masks as M
         from .styles import apply, apply_ops
-        full = self.healed(sid, size, spots)
+        from .denoise import split
+        noise, tweak = split(tweak)
+        full = self.healed(sid, size, spots, noise)
         x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
         if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
             x = M.apply(x, masks, full, crop, self.finder)
@@ -732,7 +753,9 @@ class App:
             d = cv2.GaussianBlur(g, (0, 0), size / 900) - cv2.GaussianBlur(g, (0, 0), size / 45)
             x = np.repeat(np.clip(0.55 + d * 7, 0, 1)[..., None], 3, -1)
         buf = io.BytesIO()
-        Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
+        # 100% 看细节时用高画质：普通压缩会抹掉颜色噪点，看起来比导出的干净
+        fine = dict(quality=95, subsampling=0) if size > 3200 else dict(quality=90)
+        Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", **fine)
         return buf.getvalue()
 
     def wb_pick(self, sid: int, style: str, strength: float, crop: dict | None, x: float, y: float) -> dict:

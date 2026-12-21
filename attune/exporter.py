@@ -227,6 +227,10 @@ class ExportJob(Job):
         else:
             x = app.base_render(sid, need, cache=False)
         aspect = x.shape[1] / x.shape[0]
+        from .denoise import denoise, split
+        noise, tweak = split(c.get("tweak") if c else None)
+        if any(noise):
+            x = denoise(x, *noise)
         if c and c.get("heal"):
             from . import heal
             x = heal.apply(x, c["heal"])
@@ -247,9 +251,9 @@ class ExportJob(Job):
                 x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))
             except KeyError:
                 pass            # 风格已被删除：按本色导出
-        if c and c.get("tweak"):
+        if tweak:
             from .styles import apply_ops
-            x = apply_ops(x, c["tweak"])
+            x = apply_ops(x, tweak)
         x = self._resize(x)
         return self._output_sharpen(x), aspect
 

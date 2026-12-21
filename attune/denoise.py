@@ -132,3 +132,13 @@ def denoise(x: np.ndarray, lum: float, col: float) -> np.ndarray:
             r.append(a + cv2.resize(b - low, size, interpolation=cv2.INTER_LINEAR))
         up = r
     return np.clip(cv2.transform(cv2.merge(up), M.T.copy()), 0, 1)
+
+def split(tweak: dict | None) -> tuple[tuple[float, float], dict]:
+    """把整张照片的降噪从其他调整里拆出来：(强度, 其余)。
+
+    降噪要在显影之后、所有调整之前做：反差、曲线会改变噪点的样子，风格里的胶片颗粒也不该被当成噪点抹掉。
+    denoise 是主滑块，会一起压掉颜色噪点；denoise_color 可以单独再加强颜色噪点。
+    """
+    rest = dict(tweak or {})
+    lum, col = (max(0.0, float(rest.pop(k, 0) or 0)) for k in ("denoise", "denoise_color"))
+    return (lum, max(col, min(1.0, 2 * lum))), rest
