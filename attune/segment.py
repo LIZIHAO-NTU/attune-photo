@@ -42,12 +42,27 @@ def sky(img) -> np.ndarray:
     rough = cv2.GaussianBlur(np.hypot(cv2.Sobel(Y, -1, 1, 0), cv2.Sobel(Y, -1, 0, 1)), (0, 0), 2)
     green = (hsv[..., 0] > 60) & (hsv[..., 0] < 165) & (hsv[..., 1] > 0.12)
     top = Y[:max(2, H // 12)]
-    ok = (rough < 0.11) & ~green & (Y > 0.45 * np.median(top))
+    lab = cv2.cvtColor(np.ascontiguousarray(x, np.float32), cv2.COLOR_RGB2LAB)
+    L, sat = lab[..., 0] / 100, np.hypot(lab[..., 1], lab[..., 2])
+    # 天空的颜色：偏蓝、亮的灰白、或很亮的暖色（朝霞晚霞）。红墙、树干、草地这些不像
+    skyish = (lab[..., 2] < -3) | ((sat < 14) & (L > 0.5)) | ((L > 0.72) & (sat < 45))
+    ok = (rough < 0.11) & ~green & (Y > 0.45 * np.median(top)) & skyish
     n, lab, stat, _ = cv2.connectedComponentsWithStats(ok.astype(np.uint8), connectivity=4)
     touch = np.bincount(lab[:3].ravel(), minlength=n)
     keep = [i for i in range(1, n) if touch[i] > 0.04 * W and stat[i, cv2.CC_STAT_AREA] > 0.01 * H * W]
     seed = np.isin(lab, keep)
-    if seed.mean() < 0.02:
+    whole_sky = seed.mean() > 0.85 and np.median(rough[seed]) < 0.012     # 整张都是天（拍飞机、云），水面有波纹不会这么平
+    if seed.mean() > 0.02 and seed[-max(2, H // 10):].mean() > 0.3 and not whole_sky:
+        # 一直连到画面底下：多半是把水面、地面也算进来了，从地平线截断；找不到地平线就不认
+        from PIL import Image as _I
+        from .compose import horizon
+        hz = horizon(_I.fromarray(np.rint(np.clip(x, 0, 1) * 255).astype(np.uint8)))
+        if hz is None or hz < 0.08:
+            seed[:] = False
+        else:
+            seed[int(hz * H):] = False
+    if (seed.mean() < 0.02 or np.median(Y[seed]) < np.percentile(Y, 45)      # 天空通常是画面里偏亮的部分
+            or np.median(rough[seed]) > 0.035):                              # 整片有细波纹：是水面不是天
         raise Unavailable(t("没有在这张照片里找到天空"))
     k = np.ones((5, 5), np.uint8)
     label = np.full((H, W), cv2.GC_PR_BGD, np.uint8)
