@@ -1,39 +1,92 @@
 """XMP 旁车文件：把选片结果（星级、颜色标签）写成 Lightroom / Bridge / Capture One 都能读的 .xmp。
 
 原则：从不改动原图。默认写到用户指定的导出文件夹；只有用户明确选择「写回原文件夹」时，
-才在原片旁边新建或更新 .xmp（已有的 .xmp 只改 Rating / Label 两个属性，其余内容原样保留）。
+才在原片旁边新建或更新 .xmp。已有的 .xmp 只改星级、标签和明确传入的裁剪。
 """
 from __future__ import annotations
 
+import math
 import re
+from html import escape
 from itertools import product
 from pathlib import Path
 
+from . import geometry
+
+CRS = "http://ns.adobe.com/camera-raw-settings/1.0/"
+XMP = "http://ns.adobe.com/xap/1.0/"
+
 TEMPLATE = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Attune Photo">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-  <rdf:Description rdf:about=""
-    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
-    xmp:Rating="{rating}"{label}>
+  <rdf:Description rdf:about="">
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
 """
 
 
-def _set_attr(text: str, name: str, value: str | None) -> str:
-    pat = re.compile(rf'(\s){re.escape(name)}="[^"]*"')
-    if value is None:
-        return pat.sub("", text)
-    if pat.search(text):
-        return pat.sub(lambda m: f'{m.group(1)}{name}="{value}"', text, count=1)
-    # 加到第一个 rdf:Description 上，并确保声明了 xmp 命名空间
-    m = re.search(r"<rdf:Description\b", text)
-    if not m:
+def crop_attrs(c: dict | None) -> dict[str, str]:
+    """把裁剪换成 Camera Raw 属性。aspect 是摆正后、裁剪前的宽高比，省略时按正方形算。"""
+    box = geometry.clean(c)
+    if not box:
+        return {}
+    aspect = c.get("aspect", 1.0)
+    angle = box["angle"] if abs(box["angle"]) >= 0.01 else 0.0  # 与 geometry.apply 一致
+    a = math.radians(angle)
+    ca, sa = math.cos(a), math.sin(a)
+
+    # 假设 crs 以 EXIF 摆正、尚未拉直的图为准，记录框的左上和右下两个实际角点。
+    # 画面逆时针转了 a，框就要绕画面中心顺时针转回 a。假设 CropAngle 顺时针为正，
+    # 因而数值同号。角点定义、方向和竖拍坐标还需在 Lightroom 实测。
+    def corner(x, y):
+        # y 向下，以图高为单位等比旋转，再分别按宽、高归一化。
+        dx, dy = (x - 0.5) * aspect, y - 0.5
+        return 0.5 + (ca * dx - sa * dy) / aspect, 0.5 + sa * dx + ca * dy
+
+    def coord(v):
+        return f"{min(1.0, max(0.0, v)):.9f}".rstrip("0").rstrip(".")
+
+    x, y = box["x"], box["y"]
+    left, top = corner(x, y)
+    right, bottom = corner(x + box["w"], y + box["h"])
+    return {"crs:HasCrop": "True", "crs:CropAngle": f"{angle:g}", "crs:CropConstrainToWarp": "0",
+            "crs:CropLeft": coord(left), "crs:CropTop": coord(top),
+            "crs:CropRight": coord(right), "crs:CropBottom": coord(bottom)}
+
+
+def _set_attrs(text: str, prefix: str, uri: str, attrs: dict) -> str:
+    # 只改起始标签，保留旁车里的其他设置、引号、缩进和换行。
+    # 跳过注释和 CDATA 中可能出现的标签示例。
+    skip = r"<!--.*?-->|<!\[CDATA\[.*?\]\]>"
+    pattern = skip + r"""|(<rdf:Description\b(?:[^>"']|"[^"]*"|'[^']*')*>)"""
+    tags = [m for m in re.finditer(pattern, text, re.DOTALL) if m[1]]
+    if not tags:
         raise ValueError("不是有效的 XMP：找不到 rdf:Description")
-    ins = f' {name}="{value}"'
-    if 'xmlns:xmp="http://ns.adobe.com/xap/1.0/"' not in text:
-        ins = ' xmlns:xmp="http://ns.adobe.com/xap/1.0/"' + ins
-    return text[:m.end()] + ins + text[m.end():]
+    # 有些旁车把星级和 Camera Raw 设置分别放在不同的 Description 里。
+    attr = re.compile(r"""(\s)([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')""")
+
+    def priority(t):
+        names = {a[2] for a in attr.finditer(t[0])}
+        return bool(names.intersection(attrs)), f"xmlns:{prefix}" in names
+
+    m = max(tags, key=priority)
+    pending = {k: escape(v) if v is not None else None for k, v in attrs.items()}
+
+    def replace(a):
+        name = a[2]
+        if name not in pending:
+            return a[0]
+        value = pending.pop(name)
+        return f'{a[1]}{name}="{value}"' if value is not None else ""
+
+    tag = attr.sub(replace, m[0])
+    add = ""
+    header = re.sub(skip, "", text[:tags[0].start()], flags=re.DOTALL)
+    if not any(a[2] == f"xmlns:{prefix}" for a in attr.finditer(header + tag)):
+        add = f' xmlns:{prefix}="{uri}"'
+    add += "".join(f' {name}="{value}"' for name, value in pending.items() if value is not None)
+    pos = len("<rdf:Description")
+    return text[:m.start()] + tag[:pos] + add + tag[pos:] + text[m.end():]
 
 
 def sidecar_path(photo: Path, out_dir: Path | None) -> Path:
@@ -51,20 +104,19 @@ def sidecar_path(photo: Path, out_dir: Path | None) -> Path:
     return path
 
 
-def write_rating(photo: str | Path, rating: int, label: str | None = None, out_dir: str | Path | None = None) -> Path:
-    """rating: -1（拒绝）… 5；label 例如 "Green" / "Red"。返回写入的 .xmp 路径。"""
+def write_rating(photo: str | Path, rating: int, label: str | None = None, out_dir: str | Path | None = None,
+                 crop: dict | None = None) -> Path:
+    """rating: -1（拒绝）… 5；label 例如 "Green" / "Red"。无裁剪时保留已有裁剪。"""
     if not -1 <= rating <= 5:
         raise ValueError("rating 必须在 -1..5")
     p = sidecar_path(Path(photo), Path(out_dir) if out_dir else None)
     p.parent.mkdir(parents=True, exist_ok=True)
-    if p.exists():
-        text = p.read_text("utf-8")
-        text = _set_attr(text, "xmp:Rating", str(rating))
-        text = _set_attr(text, "xmp:Label", label)
-    else:
-        text = TEMPLATE.format(rating=rating, label=f'\n    xmp:Label="{label}"' if label else "")
+    text = p.read_bytes().decode("utf-8") if p.exists() else TEMPLATE
+    text = _set_attrs(text, "xmp", XMP, {"xmp:Rating": str(rating), "xmp:Label": label})
+    if attrs := crop_attrs(crop):
+        text = _set_attrs(text, "crs", CRS, attrs)
     tmp = p.with_suffix(".xmp.tmp")
-    tmp.write_text(text, "utf-8")
+    tmp.write_bytes(text.encode("utf-8"))
     tmp.replace(p)
     return p
 
