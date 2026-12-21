@@ -17,6 +17,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from .i18n import source, t
 from .prefs import Profile, _SAFE
 from .styles import Style
 
@@ -28,7 +29,7 @@ PROFILE_EXT = ".paprofile"
 
 def style_code(style: Style) -> str:
     if style.lut is not None:
-        raise ValueError("LUT 风格的数据太大，不能做成分享码，请用文件分享")
+        raise ValueError(t("LUT 风格的数据太大，不能做成分享码，请用文件分享"))
     payload = json.dumps(dict(n=style.name, o=style.ops, s=style.source, a=style.approx),
                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return CODE_PREFIX + base64.urlsafe_b64encode(zlib.compress(payload, 9)).decode().rstrip("=")
@@ -37,16 +38,16 @@ def style_code(style: Style) -> str:
 def style_from_code(code: str) -> Style:
     code = re.sub(r"\s+", "", code)
     if not code.startswith(CODE_PREFIX):
-        raise ValueError("这不是有效的风格分享码")
+        raise ValueError(t("这不是有效的风格分享码"))
     raw = code[len(CODE_PREFIX):]
     try:
         d = json.loads(zlib.decompress(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))))
     except Exception as e:
-        raise ValueError("分享码不完整或已损坏") from e
+        raise ValueError(t("分享码不完整或已损坏")) from e
     if not isinstance(d.get("o"), dict):
-        raise ValueError("分享码内容不对")
-    return Style(str(d.get("n", "分享的风格"))[:40], source="shared", ops=d["o"], approx=bool(d.get("a")),
-                 note="通过分享码导入")
+        raise ValueError(t("分享码内容不对"))
+    return Style(str(d.get("n", t("分享的风格")))[:40], source="shared", ops=d["o"], approx=bool(d.get("a")),
+                 note=source("通过分享码导入"))
 
 
 def save_style(profile: Profile, style: Style) -> str:
@@ -123,9 +124,9 @@ def import_profile(data: bytes, root: Path) -> Profile:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = z.namelist()
         if "manifest.json" not in names:
-            raise ValueError("这不是有效的档案文件")
+            raise ValueError(t("这不是有效的档案文件"))
         man = json.loads(z.read("manifest.json"))
-        prof = Profile.create(root, f"{man.get('name', '分享的档案')}（参考）")
+        prof = Profile.create(root, t("{n}（参考）", n=man.get('name', t("分享的档案"))))
         try:
             _unpack(z, names, prof)
         except Exception:
@@ -146,6 +147,6 @@ def _unpack(z, names, prof):
                 continue
             target = (prof.dir / n).resolve()
             if prof.dir.resolve() not in target.parents:        # 防止压缩包里的路径跳出档案目录
-                raise ValueError("档案文件里有不安全的路径")
+                raise ValueError(t("档案文件里有不安全的路径"))
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(z.read(n))

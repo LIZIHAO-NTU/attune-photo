@@ -9,11 +9,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .i18n import source
 from .group import scene_groups
 from .prefs import Head, assemble
 
 
-TECH_WARNING_PREFIX = "技术提示："
+TECH_WARNING_PREFIX = source("技术提示：")
 
 
 @dataclass
@@ -29,15 +30,15 @@ def tech_problems(t: dict, ref: dict) -> list[str]:
     """客观的技术问题。ref 是这次拍摄的整体分布（用相对阈值，避免把整组夜景都判成糊片）。"""
     out = []
     if "error" in t:
-        return ["文件读取失败"]
+        return [source("文件读取失败")]
     if t["sharp_peak"] < min(ref["sharp_p10"] * 0.8, 0.35):
-        out.append("整张都不清晰（可能跑焦）")
+        out.append(source("整张都不清晰（可能跑焦）"))
     if t["motion"] > 0.6 and t["sharp_peak"] < ref["sharp_p50"]:
-        out.append("可能有抖动或运动模糊")
+        out.append(source("可能有抖动或运动模糊"))
     if t["clip_hi"] > 0.25:
-        out.append(f"大面积过曝（{t['clip_hi']:.0%}）")
+        out.append(source("大面积过曝（{n}）", n=f"{t['clip_hi']:.0%}"))
     if t["clip_lo"] > 0.6:
-        out.append("大面积死黑")
+        out.append(source("大面积死黑"))
     return out
 
 
@@ -46,28 +47,28 @@ def _why(i, m, tech, scores, personal=True, last_habit=False):
     r = []
     others = [j for j in m if j != i]
     if not others:
-        return ["这一组只有这一张"]
+        return [source("这一组只有这一张")]
     if last_habit and i == m[-1] and len(m) >= 3:
-        r.append("这组最后一张——你通常拍到满意才停手")
+        r.append(source("这组最后一张——你通常拍到满意才停手"))
     sp = np.array([tech[j].get("sharp_peak", 0) for j in m])
     if tech[i].get("sharp_peak", 0) >= sp.max() - 1e-9:
-        r.append("这组里对焦最清晰")
+        r.append(source("这组里对焦最清晰"))
     mo = np.array([tech[j].get("motion", 1) for j in m])
     if tech[i].get("motion", 1) <= mo.min() + 1e-9 and len(m) > 2:
-        r.append("这组里最稳，没有抖动")
+        r.append(source("这组里最稳，没有抖动"))
     ch = np.array([tech[j].get("clip_hi", 1) for j in m])
     if tech[i].get("clip_hi", 1) <= ch.min() + 1e-9 and ch.max() > 0.02:
-        r.append("高光保留得最好")
+        r.append(source("高光保留得最好"))
     gap = scores[i] - max(scores[j] for j in others)
     if not personal:
         # 还没学到这位用户的偏好：如实说明没有按审美判断
         if not r:
-            r.append("还没学到你的偏好，暂按清晰度和拍摄先后排第一，建议你看一眼")
+            r.append(source("还没学到你的偏好，暂按清晰度和拍摄先后排第一，建议你看一眼"))
         return r
     if gap > 0.5:
-        r.append("最符合你以往的选片偏好")
+        r.append(source("最符合你以往的选片偏好"))
     elif not r:
-        r.append("综合你的偏好排在这组第一，但和第二名差距不大，建议你看一眼")
+        r.append(source("综合你的偏好排在这组第一，但和第二名差距不大，建议你看一眼"))
     return r
 
 
@@ -120,7 +121,7 @@ def cull(rows: list[dict], E: np.ndarray, tech: list[dict], head: Head | None,
     cand.sort(key=lambda j: -scores[j])
     for j in cand[:near_n]:
         out[j].status = "near"
-        out[j].reasons = ["排名紧挨着入选线，看看要不要加回来"]
+        out[j].reasons = [source("排名紧挨着入选线，看看要不要加回来")]
     return out
 
 

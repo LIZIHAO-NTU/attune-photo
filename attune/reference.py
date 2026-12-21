@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .i18n import source
 from .styles import Style
 
 # 「中性」照片的典型统计（L* 0–100）：大致是正常曝光、未加风格的照片
@@ -63,32 +64,32 @@ def style_from_reference(ref: Image.Image, name: str = "参考图风格") -> Sty
         o["whites"] = float(np.clip((p99 - NEUTRAL["p99"]) / 10, -1, 0))
     o = {k: v for k, v in o.items() if not (isinstance(v, float) and abs(v) < 0.02)}
     return Style(name, source="reference", ops=o,
-                 note="从参考图提炼：" + _describe(o))
+                 note=source("从参考图提炼：") + _describe(o))
 
 
 def _describe(o: dict) -> str:
     parts = []
     if o.get("bw"):
-        parts.append("黑白")
+        parts.append(source("黑白"))
     if o.get("fade", 0) > 0.03:
-        parts.append("黑位抬起（胶片感）")
+        parts.append(source("黑位抬起（胶片感）"))
     if o.get("contrast", 0) > 0.1:
-        parts.append("反差偏高")
+        parts.append(source("反差偏高"))
     elif o.get("contrast", 0) < -0.1:
-        parts.append("反差偏低、柔和")
+        parts.append(source("反差偏低、柔和"))
     if o.get("saturation", 0) > 0.1:
-        parts.append("色彩浓郁")
+        parts.append(source("色彩浓郁"))
     elif o.get("saturation", 0) < -0.15:
-        parts.append("低饱和")
+        parts.append(source("低饱和"))
     if o.get("exposure", 0) < -0.15:
-        parts.append("整体偏暗")
+        parts.append(source("整体偏暗"))
     elif o.get("exposure", 0) > 0.15:
-        parts.append("整体偏亮")
+        parts.append(source("整体偏亮"))
     sp = o.get("split", {})
-    name = lambda h: "红" if h < 15 or h >= 345 else "橙" if h < 45 else "黄" if h < 70 else "绿" if h < 150 \
-        else "青" if h < 200 else "蓝" if h < 255 else "紫" if h < 300 else "品红"
+    name = lambda h: source("红") if h < 15 or h >= 345 else source("橙") if h < 45 else source("黄") if h < 70 else source("绿") if h < 150 \
+        else source("青") if h < 200 else source("蓝") if h < 255 else source("紫") if h < 300 else source("品红")
     if "shadow" in sp:
-        parts.append(f"阴影偏{name(sp['shadow'][0])}")
+        parts.append(source("阴影偏{n}", n=name(sp['shadow'][0])))
     if "highlight" in sp:
-        parts.append(f"高光偏{name(sp['highlight'][0])}")
-    return "、".join(parts) or "接近中性"
+        parts.append(source("高光偏{n}", n=name(sp['highlight'][0])))
+    return "、".join(parts) or source("接近中性")

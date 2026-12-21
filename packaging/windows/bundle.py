@@ -53,6 +53,7 @@ def collect_data(work):
         raise RuntimeError("无法确认 LibRaw 已关闭 GPL 去马赛克算法。")
 
     files = [(str(ROOT / name), ".") for name in ("LICENSE", "THIRD_PARTY_NOTICES.md")]
+    files += [(str(p), "attune/web/i18n") for p in (ROOT / "attune/web/i18n").glob("*.json")]
     files += [(str(ROOT / "attune/web" / name), "attune/web") for name in WEB]
     files.append((str(Path(sys.base_prefix) / "LICENSE.txt"), "licenses/Python"))
     for package in ("numpy", "pillow", "opencv-python", "rawpy", runtime, "packaging", "protobuf"):

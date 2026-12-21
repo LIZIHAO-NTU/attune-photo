@@ -8,6 +8,9 @@ from __future__ import annotations
 import copy
 import time
 
+from .i18n import t
+
+
 DEFAULT = dict(id="v1", name="本色", default=dict(style="本色", strength=1.0), edits={})
 
 
@@ -54,13 +57,22 @@ def switch(rec: dict, vid: str):
 
 
 def rename(rec: dict, vid: str, name: str):
-    get(rec, vid)["name"] = name.strip()[:20] or get(rec, vid)["name"]
+    version = get(rec, vid)
+    if name.strip():
+        version["name"] = name.strip()[:20]
+        if vid == "v1":
+            version["user_named"] = True
+
+
+def summaries(rec):
+    # 用户也可以把初始版本改名为「本色」，这时不再把它当成内置名称。
+    return [{k: v[k] for k in ("id", "name", "user_named") if k in v} for v in rec["versions"]]
 
 
 def delete(rec: dict, vid: str):
     ensure(rec)
     if len(rec["versions"]) == 1:
-        raise ValueError("至少要保留一个调色版本")
+        raise ValueError(t("至少要保留一个调色版本"))
     get(rec, vid)
     # 删除后不能马上复用编号，旧页面和后台任务还可能拿着它。
     rec["last_version"] = max(rec.get("last_version", 0), int(vid[1:]))

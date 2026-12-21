@@ -9,9 +9,25 @@ if __name__ == "__main__" and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from attune.config import Config
+from attune.i18n import read_language, t
 from attune.server import _Server
 
 MODEL = Path("models") / "siglip.onnx"
+
+
+def system_language():
+    import ctypes
+
+    # Windows 语言标识的低十位是主语言，简体和繁体中文共用 4。
+    if sys.platform == "win32" and ctypes.windll.kernel32.GetUserDefaultUILanguage() & 1023 == 4:
+        return "zh"
+    return "en"
+
+
+def desktop_text(key, *, data=None, **values):
+    data = data or Path(os.environ.get("LOCALAPPDATA", "")) / "AttunePhoto"
+    lang = read_language(data) if data.is_absolute() else None
+    return t(key, lang=lang or system_language(), **values)
 
 
 def directml_enabled():
@@ -21,9 +37,9 @@ def directml_enabled():
 def desktop_config():
     data = Path(os.environ["LOCALAPPDATA"]) / "AttunePhoto"
     if not data.is_absolute():
-        raise RuntimeError("无法确定本机用户数据目录。")
+        raise RuntimeError(desktop_text("无法确定本机用户数据目录。"))
     if getattr(sys, "frozen", False) and data.resolve().is_relative_to(Path(sys.executable).resolve().parent):
-        raise RuntimeError("数据目录不能位于同调安装目录内。请将程序和数据分开放置。")
+        raise RuntimeError(desktop_text("数据目录不能位于同调安装目录内。请将程序和数据分开放置。"))
     cfg = Config.load(data=data, cpu=not directml_enabled())
     cfg.accel = None
     default = data / MODEL
@@ -35,7 +51,7 @@ def desktop_config():
 def notify(message):
     import ctypes
 
-    ctypes.windll.user32.MessageBoxW(None, message, "同调 Attune Photo", 0x40)
+    ctypes.windll.user32.MessageBoxW(None, message, desktop_text("同调 Attune Photo"), 0x40)
 
 
 def explain_model(cfg):
@@ -44,8 +60,7 @@ def explain_model(cfg):
         return
     path = cfg.data / MODEL
     path.parent.mkdir(exist_ok=True)
-    notify("未找到可选的 SigLIP 模型（约 817 MB）。仍可导入照片和调色。\n\n"
-           f"如需分析画面，请把模型文件放到以下位置，然后重启同调。\n{path}\n\n同调不会自动下载模型。")
+    notify(desktop_text("未找到可选的 SigLIP 模型（约 817 MB）。仍可导入照片和调色。\n\n如需分析画面，请把模型文件放到以下位置，然后重启同调。\n{path}\n\n同调不会自动下载模型。", data=cfg.data, path=path))
     seen.touch()
 
 
@@ -59,7 +74,7 @@ def launch():
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except PermissionError:
-            notify("同调已在运行，请切回已打开的窗口。如果刚刚关窗，请等后台任务结束后再试。")
+            notify(desktop_text("同调已在运行，请切回已打开的窗口。如果刚刚关窗，请等后台任务结束后再试。", data=cfg.data))
             return
         explain_model(cfg)
         run(cfg)
@@ -80,7 +95,7 @@ def open_window(url, data):
             except OSError:
                 continue
     if not webbrowser.open(url):
-        raise RuntimeError("无法打开 Edge 或默认浏览器。请检查浏览器设置。")
+        raise RuntimeError(desktop_text("无法打开 Edge 或默认浏览器。请检查浏览器设置。"))
 
 
 def desktop_handler(app):
@@ -148,7 +163,7 @@ class DesktopServer(_Server):
     def wait_for_close(self, grace=5):
         with self.condition:
             if not self.condition.wait_for(lambda: self.connected, timeout=60):
-                raise RuntimeError("浏览器没有连上同调。请检查本机浏览器设置后重试。")
+                raise RuntimeError(desktop_text("浏览器没有连上同调。请检查本机浏览器设置后重试。"))
             while True:
                 self.condition.wait_for(lambda: not self.windows)
                 if not self.condition.wait_for(lambda: self.windows, timeout=grace):
@@ -191,22 +206,22 @@ def check_runtime(port):
     import rawpy
 
     if not cv2.__version__ or not rawpy.libraw_version or not tkinter.TclVersion:
-        raise RuntimeError("无法加载图像库或文件夹选择器。")
+        raise RuntimeError(desktop_text("无法加载图像库或文件夹选择器。"))
     providers = onnxruntime.get_available_providers()
     if "CPUExecutionProvider" not in providers:
-        raise RuntimeError("无法使用 CPU 推理。")
+        raise RuntimeError(desktop_text("无法使用 CPU 推理。"))
     if getattr(sys, "frozen", False) and directml_enabled() != ("DmlExecutionProvider" in providers):
-        raise RuntimeError("DirectML 构建选项和实际打包的推理库不一致。")
-    for path in ("/", "/web/app.js", "/web/app.css", "/web/icon.svg", "/api/projects"):
+        raise RuntimeError(desktop_text("DirectML 构建选项和实际打包的推理库不一致。"))
+    for path in ("/", "/web/app.js", "/web/app.css", "/web/icon.svg", "/api/language", "/api/projects"):
         conn = HTTPConnection("127.0.0.1", port, timeout=10)
         try:
             conn.request("GET", path)
             response = conn.getresponse()
             body = response.read()
             if response.status != 200 or not body:
-                raise RuntimeError(f"无法读取 {path}")
+                raise RuntimeError(desktop_text("无法读取 {path}", path=path))
             if path == "/" and b'EventSource("/_window")' not in body:
-                raise RuntimeError("首页缺少窗口连接，无法判断何时退出。")
+                raise RuntimeError(desktop_text("首页缺少窗口连接，无法判断何时退出。"))
         finally:
             conn.close()
 
@@ -215,7 +230,7 @@ def pick_folder(args):
     # 冻结后 exportplan 用本程序启动选择器。只接受内置指令，不执行命令行传来的代码。
     from attune.exportplan import _PICK
 
-    if len(args) != 3 or args[:2] != ["-c", _PICK]:
+    if len(args) != 4 or args[:2] != ["-c", _PICK]:
         return 1
     import tkinter as tk
     from tkinter import filedialog
@@ -225,7 +240,7 @@ def pick_folder(args):
         root.withdraw()
         root.attributes("-topmost", True)
         path = filedialog.askdirectory(parent=root, initialdir=args[2] or None,
-                                       title="选择导出到哪个文件夹", mustexist=False)
+                                       title=args[3], mustexist=False)
     finally:
         root.destroy()
     # 无控制台程序的 sys.stdout 可能为空，直接写父进程传来的管道。
@@ -262,5 +277,5 @@ if __name__ == "__main__":
     except Exception as exc:
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, str(exc), "同调启动失败", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, str(exc), desktop_text("同调启动失败"), 0x10)
         sys.exit(1)

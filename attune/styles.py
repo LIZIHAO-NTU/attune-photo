@@ -17,6 +17,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .i18n import source, t
+
 # Lightroom 的 8 个色相区间（中心角度，度）
 HSL_BANDS = {"Red": 0, "Orange": 30, "Yellow": 60, "Green": 120, "Aqua": 180, "Blue": 225, "Purple": 270, "Magenta": 315}
 
@@ -468,26 +470,26 @@ def apply(x: np.ndarray, style: Style, strength: float = 1.0) -> np.ndarray:
 # ---------------------------------------------------------------- 内置风格（固定，不学习）
 
 BUILTIN = [
-    Style("胶片暖调", note="微微抬起的黑位、偏暖、颗粒，像彩色负片",
+    Style(source("胶片暖调"), note=source("微微抬起的黑位、偏暖、颗粒，像彩色负片"),
           ops=dict(fade=0.05, temp=0.45, contrast=0.15, saturation=-0.1, grain=0.35,
                    hsl={"Orange": [0, 0.1, 0.05], "Green": [-12, -0.2, 0], "Blue": [-5, -0.15, 0]},
                    split={"shadow": [200, 0.12], "highlight": [38, 0.35]})),
-    Style("青橙电影", note="阴影偏青、高光和肤色偏橙，反差略高",
+    Style(source("青橙电影"), note=source("阴影偏青、高光和肤色偏橙，反差略高"),
           ops=dict(contrast=0.3, split={"shadow": [190, 0.5], "highlight": [32, 0.4], "balance": -0.2},
                    hsl={"Green": [40, -0.4, -0.1], "Blue": [-10, 0.1, -0.1], "Orange": [0, 0.15, 0.05]},
                    vignette=-0.25)),
-    Style("灰绿", note="低饱和、绿色偏灰青，安静克制的电影感",
+    Style(source("灰绿"), note=source("低饱和、绿色偏灰青，安静克制的电影感"),
           ops=dict(saturation=-0.3, fade=0.04, contrast=0.1,
                    hsl={"Green": [25, -0.45, -0.1], "Yellow": [-10, -0.3, 0], "Aqua": [0, -0.2, 0]},
                    split={"shadow": [165, 0.25], "highlight": [45, 0.15]})),
-    Style("倾城", note="压暗、浓郁、阴影偏冷高光偏暖的暗调电影感",
+    Style(source("倾城"), note=source("压暗、浓郁、阴影偏冷高光偏暖的暗调电影感"),
           ops=dict(exposure=-0.3, contrast=0.35, highlights=-0.4, saturation=0.05,
                    split={"shadow": [205, 0.4], "highlight": [30, 0.35]}, vignette=-0.4,
                    hsl={"Red": [0, 0.15, -0.1], "Orange": [0, 0.1, 0]})),
-    Style("梦核", note="柔光、低反差、粉青色调，像记忆里的画面",
+    Style(source("梦核"), note=source("柔光、低反差、粉青色调，像记忆里的画面"),
           ops=dict(fade=0.1, contrast=-0.4, glow=0.35, saturation=-0.15,
                    split={"shadow": [185, 0.3], "highlight": [330, 0.3]}, exposure=0.15)),
-    Style("黑白", note="橙色滤镜式黑白，天空更深、肤色更亮",
+    Style(source("黑白"), note=source("橙色滤镜式黑白，天空更深、肤色更亮"),
           ops=dict(bw=[0.35, 0.55, 0.10], contrast=0.25, grain=0.2)),
 ]
 
@@ -517,14 +519,14 @@ def load_cube(path: str | Path, name: str | None = None) -> Style:
             dmax = np.array(s.split()[1:4], float)
         elif u.startswith(("TITLE", "LUT_1D_SIZE", "LUT_3D_INPUT_RANGE")):
             if u.startswith("LUT_1D_SIZE"):
-                raise ValueError("暂不支持 1D LUT")
+                raise ValueError(t("暂不支持 1D LUT"))
         elif re.match(r"^[-+0-9.eE]", s):
             data.append([float(v) for v in s.split()[:3]])
     if not size or len(data) != size ** 3:
-        raise ValueError(f"不是有效的 3D LUT（大小 {size}，数据 {len(data)} 行）")
+        raise ValueError(t("不是有效的 3D LUT（大小 {size}，数据 {m} 行）", size=size, m=len(data)))
     lut = (np.array(data, np.float32) - dmin) / (dmax - dmin)
     lut = lut.reshape(size, size, size, 3)        # .cube：红最快变化 → [b][g][r]
-    return Style(name or Path(path).stem, source="lut", note=f"从 {Path(path).name} 导入的 LUT", lut=lut)
+    return Style(name or Path(path).stem, source="lut", note=source("从 {n} 导入的 LUT", n=Path(path).name), lut=lut)
 
 
 _LR_ATTR = re.compile(r'crs:(\w+)="([^"]*)"')
@@ -550,7 +552,7 @@ def load_lightroom_preset(path: str | Path, name: str | None = None) -> Style:
     if "IncrementalTint" in a:
         o["tint"] = num("IncrementalTint") / 100.0
     if "Temperature" in a or "Tint" in a:
-        unsupported.append("绝对色温 / 色调（只对单张 RAW 有意义，作为风格时忽略）")
+        unsupported.append(source("绝对色温 / 色调（只对单张 RAW 有意义，作为风格时忽略）"))
     hsl = {}
     for band in HSL_BANDS:
         h, s, l = num(f"HueAdjustment{band}"), num(f"SaturationAdjustment{band}"), num(f"LuminanceAdjustment{band}")
@@ -569,7 +571,7 @@ def load_lightroom_preset(path: str | Path, name: str | None = None) -> Style:
         split["balance"] = num("SplitToningBalance", num("ColorGradeBlending", 0)) / 100.0
         o["split"] = split
     if num("ColorGradeMidtoneSat") or num("ColorGradeGlobalSat"):
-        unsupported.append("颜色分级的中间调 / 全局色轮（近似为分离色调）")
+        unsupported.append(source("颜色分级的中间调 / 全局色轮（近似为分离色调）"))
     if num("GrainAmount"):
         o["grain"] = num("GrainAmount") / 100.0
     if num("PostCropVignetteAmount"):
@@ -589,4 +591,4 @@ def load_lightroom_preset(path: str | Path, name: str | None = None) -> Style:
     if m and not name:
         nm = m.group(1)
     return Style(nm, source="lightroom", ops=o, approx=True,
-                 note="从 Lightroom 预设导入（近似还原）" + (f"；未还原：{'、'.join(unsupported)}" if unsupported else ""))
+                 note=source("从 Lightroom 预设导入（近似还原）") + (source("；未还原：{n}", n='、'.join(unsupported)) if unsupported else ""))

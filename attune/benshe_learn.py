@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .i18n import t
 from .benshe import Bias, analyze, decode_linear, implied_bias, lab_stats, median_bias, render
 from .catalog import Catalog
 from .history import pair_scope
@@ -195,7 +196,7 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
     samples = collect(cat, n, size=500, log=progress or log, card_where=card_where, args=args,
                       card_ids=card_ids, final_ids=final_ids)
     if len(samples) < 20:
-        raise ValueError(f"能配对的 RAW 原片和成片只有 {len(samples)} 对，太少，先不学「本色」偏好")
+        raise ValueError(t("能配对的 RAW 原片和成片只有 {n} 对，太少，先不学「本色」偏好", n=len(samples)))
     have = {r[0] for r in cat.db.execute("SELECT id FROM features WHERE length(emb) > 2")}
     samples = [s for s in samples if s["card_id"] in have]
     E, _ = cat.features([s["card_id"] for s in samples])

@@ -24,4 +24,4 @@ build-backend = "setuptools.build_meta"
 include = ["attune*"]
 
 [tool.setuptools.package-data]
-attune = ["web/*"]
+attune = ["web/*", "web/i18n/*.json"]

@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
+from .i18n import t
 from .catalog import Catalog
 from .imageio import load_preview
 from .tech import measure
@@ -35,7 +36,7 @@ class Embedder:
         self.sess = ort.InferenceSession(str(model_path), opt, providers=providers)
         self.provider = self.sess.get_providers()[0]
         if [o.name for o in self.sess.get_outputs()] != ["embedding"]:
-            raise ValueError("模型文件不对：请使用 tools/export_siglip.py 导出的图像特征模型")
+            raise ValueError(t("模型文件不对：请使用 tools/export_siglip.py 导出的图像特征模型"))
         self.input = self.sess.get_inputs()[0].name
         self.size = self.sess.get_inputs()[0].shape[-1] if isinstance(self.sess.get_inputs()[0].shape[-1], int) else 384
 

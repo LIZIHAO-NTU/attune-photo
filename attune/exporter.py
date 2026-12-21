@@ -23,6 +23,7 @@ from PIL import Image, UnidentifiedImageError
 from . import geometry as G
 from . import outfmt
 from . import versions as V
+from .i18n import source, t
 from .exportfiles import atomic_output
 from .exportplan import long_side
 from .jobs import Job
@@ -65,7 +66,7 @@ def _exif_without_gps(src: str):
 
 def _safe(name: str) -> str:
     """用作文件名 / 文件夹名：替换 Windows 不允许的字符，避开保留名。"""
-    cleaned = "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or "照片"
+    cleaned = "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or t("照片")
     stem, dot, rest = cleaned.partition(".")
     # Windows 判断设备名时也会忽略扩展名前的空格。
     stem = stem.rstrip(" ")
@@ -84,7 +85,7 @@ def _reserve(folder: Path, stem: str, extensions: list[str], with_xmp: bool):
         side = folder / (name + ".xmp")
         paths = photos + ([side] if with_xmp else [])
         if len(set(paths)) != len(paths):
-            raise ValueError("同一张照片的原片和旁车文件名重复，无法导出")
+            raise ValueError(t("同一张照片的原片和旁车文件名重复，无法导出"))
         if any(p.exists() for p in photos) or sidecar_path(photos[0], None).exists():
             continue
         with ExitStack() as rollback:
@@ -106,7 +107,7 @@ def _copy_to(src: Path, dst: Path):
         if os.name == "nt" and not tmp.stat().st_mode & stat.S_IWRITE:
             tmp.chmod(stat.S_IWRITE)
         if tmp.stat().st_size != src.stat().st_size:
-            raise OSError(f"复制 {src.name} 时大小不一致，已放弃这个文件")
+            raise OSError(t("复制 {n} 时大小不一致，已放弃这个文件", n=src.name))
 
 
 def copy_verified(src: Path, folder: Path, name: str | None = None) -> Path:
@@ -127,7 +128,7 @@ def _check_folders(cat, targets):
         for row in batch:
             folder = Path(row["folder"]).resolve()
             if folder in targets or (folder.exists() and any(p.exists() and p.samefile(folder) for p in targets)):
-                raise ValueError("请选一个新的文件夹：不能导出到原片所在的文件夹（原图永远不动）")
+                raise ValueError(t("请选一个新的文件夹：不能导出到原片所在的文件夹（原图永远不动）"))
         if len(batch) < limit:
             return
         offset += len(batch)
@@ -144,13 +145,13 @@ class ExportJob(Job):
         naming：stem 原文件名 / seq 项目名_序号 / date 拍摄日期_原文件名 / custom 自定义文字_序号。
         fmt：outfmt.FORMATS 之一，或 none（只复制原片）。originals：none / raw（有 RAW 复制 RAW，没有就复制 JPG）/ all。"""
         if not folder or not str(folder).strip():
-            raise ValueError("请填写导出到哪个文件夹")
+            raise ValueError(t("请填写导出到哪个文件夹"))
         if fmt != "none" and fmt not in outfmt.FORMATS:
-            raise ValueError("不认识的格式")
+            raise ValueError(t("不认识的格式"))
         if originals not in ORIGINALS:
-            raise ValueError("原片选项不对")
+            raise ValueError(t("原片选项不对"))
         if fmt == "none" and originals == "none":
-            raise ValueError("成片和原片至少要导出一样")
+            raise ValueError(t("成片和原片至少要导出一样"))
         from .server import job_app
         self.app, self.pid, self.xmp = job_app(app), pid, xmp
         self.size = long_side(size)
@@ -163,11 +164,11 @@ class ExportJob(Job):
         self.ids, self.overrides, self.version = ids, overrides or {}, version
         self.folder = Path(folder.strip().strip('"')).expanduser()
         if not self.folder.is_absolute() or not Path(self.folder.anchor).exists():
-            raise ValueError("请填写完整的文件夹路径，并确认所在的磁盘已连接")
+            raise ValueError(t("请填写完整的文件夹路径，并确认所在的磁盘已连接"))
         both = fmt != "none" and originals != "none"
-        self.out_dir = self.folder / "成片" if both else self.folder
-        self.orig_dir = self.folder / "原片" if both else self.folder
-        self.state = dict(stage="排队中", done=0, total=0, error=None, folder=str(self.folder))
+        self.out_dir = self.folder / t("成片/") if both else self.folder
+        self.orig_dir = self.folder / t("原片/") if both else self.folder
+        self.state = dict(stage=source("排队中"), done=0, total=0, error=None, folder=str(self.folder))
         super().__init__()
 
     def _name(self, k: int, r: dict, ov: dict, rec: dict) -> str:
@@ -260,7 +261,7 @@ class ExportJob(Job):
             style_of = {}
             if not rec.get("versions"):
                 style_of = {c["shot"]: c for c in choices(app.profile.read_events())}
-            self.state.update(stage="导出", total=len(sel))
+            self.state.update(stage=source("导出"), total=len(sel))
             with app.cat.lock:
                 rows = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, sel)) or '0'})")}
             _check_folders(app.cat, {p.resolve() for p in (self.folder, self.out_dir, self.orig_dir)})
@@ -311,6 +312,6 @@ class ExportJob(Job):
                 self.state.update(long_side=[longs[0], longs[-1]])
             self.state.update(copied=copied)
             app.profile.log("export", project=self.pid, n=len(sel), fmt=self.fmt, originals=self.originals)
-            self.state.update(stage="完成")
+            self.state.update(stage=source("完成"))
         except Exception as e:
-            self.state.update(stage="出错", error=str(e))
+            self.state.update(stage=source("出错"), error=str(e))

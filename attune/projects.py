@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from . import versions
+from .i18n import language, month_name, t
 from .imageio import parse_shot_time
 
 # Windows 上读文件期间不能替换它。更新也会调用 get，共用同一把可重入锁。
@@ -19,18 +20,19 @@ _PID = re.compile(r"\d{8}-\d{6}(-\d{1,3})?")
 
 def require_shots(rec: dict, ids):
     if not set(ids).issubset(rec["shots"]):
-        raise ValueError("有照片不属于这个项目")
+        raise ValueError(t("有照片不属于这个项目"))
 
 
 def default_name(existing: set[str], today: date | None = None) -> str:
     d = today or date.today()
-    base = f"{d.year}年{d.month}月{d.day}日"
+    base = _date_range(d, d)
+    suffix = " ({})" if language.get() == "en" else "（{}）"
     if base not in existing:
         return base
     i = 1
-    while f"{base}（{i}）" in existing:
+    while base + suffix.format(i) in existing:
         i += 1
-    return f"{base}（{i}）"
+    return base + suffix.format(i)
 
 
 def shoot_date_name(times: list[str]) -> str | None:
@@ -38,9 +40,20 @@ def shoot_date_name(times: list[str]) -> str | None:
     ds = sorted({t.date() for s in times if (t := parse_shot_time(s)) is not None})
     if not ds:
         return None
-    a, b = ds[0], ds[-1]
+    return _date_range(ds[0], ds[-1])
+
+
+def _date_range(a, b):
     ya, ma, da = a.year, a.month, a.day
     yb, mb, db = b.year, b.month, b.day
+    if language.get() == "en":
+        left, right = month_name(ma), month_name(mb)
+        if ya != yb:
+            return f"{left} {da}, {ya}–{right} {db}, {yb}"
+        if ma != mb:
+            return f"{left} {da}–{right} {db}, {ya}"
+        days = str(da) if a == b else f"{da}–{db}"
+        return f"{left} {days}, {ya}"
     if a == b:
         return f"{ya}年{ma}月{da}日"
     if ya == yb and ma == mb:
@@ -86,7 +99,7 @@ class Projects:
             except FileExistsError:
                 continue
         else:
-            raise RuntimeError("项目编号分配失败")
+            raise RuntimeError(t("项目编号分配失败"))
         rec["id"] = pid
         self.save(rec)
         return rec
@@ -94,7 +107,7 @@ class Projects:
     def _path(self, pid: str) -> Path:
         # 只接受系统生成的编号（20261221-035310 或 20261221-035310-2），防止路径穿越
         if not isinstance(pid, str) or not _PID.fullmatch(pid):
-            raise FileNotFoundError(f"没有这个项目：{pid}")
+            raise FileNotFoundError(t("没有这个项目：{pid}", pid=pid))
         return self.dir / f"{pid}.json"
 
     def get(self, pid: str) -> dict:

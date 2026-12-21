@@ -11,6 +11,7 @@ import time
 from contextlib import closing
 from pathlib import Path, PureWindowsPath
 
+from .i18n import source, t
 from .catalog import Catalog
 from .embed import Embedder, extract
 from .jobs import Job
@@ -18,7 +19,7 @@ from .scan import scan
 
 _emb_lock = threading.Lock()
 _emb_cache: dict = {}
-_NO_MODEL = "没有找到分析模型，这次没法自动推荐"
+_NO_MODEL = source("没有找到分析模型，这次没法自动推荐")
 
 
 def _embedder(cfg) -> Embedder:
@@ -42,9 +43,9 @@ def folder_where(folder: Path, alias: str = "s") -> tuple[str, tuple]:
 def check_folder(path: str) -> Path:
     p = Path(path.strip().strip('"')).expanduser()
     if not p.is_dir():
-        raise ValueError("找不到这个文件夹")
+        raise ValueError(t("找不到这个文件夹"))
     if p.parent == p:
-        raise ValueError("不能直接导入整个磁盘，请选择具体的照片文件夹")
+        raise ValueError(t("不能直接导入整个磁盘，请选择具体的照片文件夹"))
     return p
 
 
@@ -56,7 +57,7 @@ class ImportJob(Job):
         self.app = job_app(app)
         self.folder = check_folder(folder)
         self.by_shoot_date = by_shoot_date
-        self.state = dict(stage="排队中", done=0, total=0, project=None, error=None, started=time.time(),
+        self.state = dict(stage=source("排队中"), done=0, total=0, project=None, error=None, started=time.time(),
                           skipped=[], skipped_total=0)
         super().__init__()
 
@@ -76,14 +77,14 @@ class ImportJob(Job):
                 self.state.update(message=notice)
             keys = []
             with closing(Catalog(cfg.catalog)) as cat, cat.db:  # 独立连接，不和界面线程抢
-                self.state.update(stage="读取照片信息")
+                self.state.update(stage=source("读取照片信息"))
                 scan(cat, self.folder, "import", tag_of=lambda p: f"导入:{self.folder}", log=lambda *a: None,
                      on_skip=self._skip, readable_keys=keys,
                      progress=lambda d, t: self.state.update(done=d, total=t))
                 # 只选本次读得出的照片，目录里的旧记录可能已经读不出来。
                 where, args = "s.key IN (SELECT value FROM json_each(?))", (json.dumps(keys),)
                 if auto_cull and keys:
-                    self.state.update(stage="分析画面", done=0, total=0)
+                    self.state.update(stage=source("分析画面"), done=0, total=0)
                     # 上次分析失败的照片只存了一个占位值，这次扫描成功后可以重试。
                     cat.db.execute(f"DELETE FROM features WHERE length(emb)<=2 AND id IN "
                                    f"(SELECT s.id FROM shots s WHERE {where})", args)
@@ -92,8 +93,8 @@ class ImportJob(Job):
                             progress=lambda d, t: self.state.update(done=d, total=t))
                     for row in cat.db.execute(f"SELECT s.jpg, s.raw FROM shots s JOIN features f ON f.id=s.id "
                                               f"WHERE length(f.emb)<=2 AND {where}", args):
-                        self._skip(Path(row["jpg"] or row["raw"]), "分析时读不出图片，可能已损坏或被移走")
-            self.state.update(stage=notice or "自动选片")
+                        self._skip(Path(row["jpg"] or row["raw"]), source("分析时读不出图片，可能已损坏或被移走"))
+            self.state.update(stage=notice or source("自动选片"))
             name = None
             if self.by_shoot_date:
                 from .projects import shoot_date_name
@@ -101,6 +102,6 @@ class ImportJob(Job):
                     ts = [r[0] for r in self.app.cat.db.execute(f"SELECT shot_time FROM shots s WHERE {where}", args)]
                 name = shoot_date_name(ts)
             rec = self.app.create_project(where, args, name, str(self.folder), manual_notice=notice)
-            self.state.update(stage="完成", project=rec["id"], n=len(rec["shots"]))
+            self.state.update(stage=source("完成"), project=rec["id"], n=len(rec["shots"]))
         except Exception as e:  # 界面上显示原因，不让线程悄悄死掉
-            self.state.update(stage="出错", error=str(e))
+            self.state.update(stage=source("出错"), error=str(e))

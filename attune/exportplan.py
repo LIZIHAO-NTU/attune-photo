@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import outfmt
+from .i18n import t
 from .exportfiles import atomic_output
 from .prefs import profile_lock
 
@@ -123,7 +124,7 @@ class Plans:
         except FileNotFoundError:
             d = {}
         except (OSError, ValueError) as e:
-            raise ValueError("导出方案暂时无法读取，原文件已保留，请稍后重试") from e
+            raise ValueError(t("导出方案暂时无法读取，原文件已保留，请稍后重试")) from e
         return dict(last=clean(d["last"]) if d.get("last") else None,
                     saved=[dict(name=s["name"], plan=clean(s.get("plan"))) for s in d.get("saved", []) if s.get("name")])
 
@@ -145,11 +146,11 @@ class Plans:
     def save(self, name: str, plan: dict):
         name = outfmt._clean_text(name, 40)
         if not name:
-            raise ValueError("给这个方案起个名字")
+            raise ValueError(t("给这个方案起个名字"))
         with self._update() as d:
             d["saved"] = [s for s in d["saved"] if s["name"] != name] + [dict(name=name, plan=clean(plan))]
             if len(d["saved"]) > 30:   # 不悄悄删掉用户的老方案，让用户自己决定删哪个
-                raise ValueError("方案太多了（最多 30 个），先删掉一些")
+                raise ValueError(t("方案太多了（最多 30 个），先删掉一些"))
 
     def delete(self, name: str):
         with self._update() as d:
@@ -164,7 +165,7 @@ try:
     r.withdraw()
     if sys.platform == 'win32':
         r.attributes('-topmost', True)
-    p = filedialog.askdirectory(parent=r, initialdir=sys.argv[1] or None, title='选择导出到哪个文件夹', mustexist=False)
+    p = filedialog.askdirectory(parent=r, initialdir=sys.argv[1] or None, title=sys.argv[2], mustexist=False)
 finally:
     r.destroy()
 sys.stdout.buffer.write((p or '').encode('utf-8'))
@@ -177,13 +178,13 @@ def pick_folder(start: str = "") -> str:
     # Tk 在独立进程的主线程运行，只有 Windows 接受隐藏控制台的启动参数。
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
-        r = subprocess.run([sys.executable, "-c", _PICK, start], capture_output=True, timeout=600, **options)
+        r = subprocess.run([sys.executable, "-c", _PICK, start, t("选择导出到哪个文件夹")], capture_output=True, timeout=600, **options)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("选择文件夹超时，可以直接粘贴路径。") from None
+        raise RuntimeError(t("选择文件夹超时，可以直接粘贴路径。")) from None
     except OSError:
-        raise RuntimeError("无法启动文件夹选择窗口，可以直接粘贴路径。") from None
+        raise RuntimeError(t("无法启动文件夹选择窗口，可以直接粘贴路径。")) from None
     if r.returncode:
-        raise RuntimeError("无法打开文件夹选择窗口。当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以直接粘贴路径。")
+        raise RuntimeError(t("无法打开文件夹选择窗口。当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以直接粘贴路径。"))
     # 保留路径本身的空格，只有 Windows 需要转换 Tk 返回的斜杠。
     path = r.stdout.decode("utf-8")
     return path.replace("/", "\\") if os.name == "nt" else path

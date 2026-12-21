@@ -17,6 +17,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .i18n import t
+
+
 ASPECTS = {"3:2": 1.5, "4:3": 4 / 3, "1:1": 1.0, "4:5": 0.8, "16:9": 16 / 9}
 
 
@@ -130,17 +133,17 @@ class ComposePref:
         return float(sum(wi * feats[d] for wi, d in zip(self.w, DIMS)))
 
     def describe(self) -> list[str]:
-        t = dict(zip(DIMS, self.w))
+        weights = dict(zip(DIMS, self.w))
         out = []
-        if abs(t["tight"]) > 0.3:
-            out.append("你喜欢主体更突出、裁得紧一些" if t["tight"] > 0 else "你喜欢多留一些环境和空间")
-        if t["thirds"] - t["center"] > 0.3:
-            out.append("你常把主体放在三分线附近，而不是正中间")
-        elif t["center"] - t["thirds"] > 0.3:
-            out.append("你喜欢居中、对称的构图")
-        if abs(t["low_hz"]) > 0.3:
-            out.append("风景里你倾向地平线偏低、多留天空" if t["low_hz"] > 0 else "风景里你倾向多留地面和前景")
-        return out or ["目前还看不出明显的构图倾向"]
+        if abs(weights["tight"]) > 0.3:
+            out.append(t("你喜欢主体更突出、裁得紧一些") if weights["tight"] > 0 else t("你喜欢多留一些环境和空间"))
+        if weights["thirds"] - weights["center"] > 0.3:
+            out.append(t("你常把主体放在三分线附近，而不是正中间"))
+        elif weights["center"] - weights["thirds"] > 0.3:
+            out.append(t("你喜欢居中、对称的构图"))
+        if abs(weights["low_hz"]) > 0.3:
+            out.append(t("风景里你倾向地平线偏低、多留天空") if weights["low_hz"] > 0 else t("风景里你倾向多留地面和前景"))
+        return out or [t("目前还看不出明显的构图倾向")]
 
     def to_json(self):
         return json.dumps(asdict(self), ensure_ascii=False)

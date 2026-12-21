@@ -11,6 +11,7 @@ from contextlib import closing
 
 import numpy as np
 
+from .i18n import t
 from .catalog import Catalog, id_scope
 from .evaluate import auc, load_dataset
 from .group import scene_groups
@@ -35,12 +36,22 @@ def event_labels(events: list[dict]) -> dict[int, tuple[int, int]]:
 
 
 def update_from_events(app) -> str:
+    return learning_result(app)["message"]
+
+
+def learning_result(app):
+    result = {"updated": False}
+    result["message"] = _update(app, result)
+    return result
+
+
+def _update(app, result):
     prof = app.profile
     if not prof.require_writable().get("learning", True):
-        return "学习已关闭（可以在设置里打开）。"
+        return t("学习已关闭（可以在设置里打开）。")
     ev = event_labels(prof.read_events())
     if len(ev) < 5:
-        return f"目前只有 {len(ev)} 条增删记录，再多选几张再更新会更准。"
+        return t("目前只有 {n} 条增删记录，再多选几张再更新会更准。", n=len(ev))
     # 用独立连接读取同一份快照，历史照片分组期间界面仍能访问目录库。
     with closing(Catalog(app.cfg.catalog)) as cat:
         cat.db.execute("BEGIN")
@@ -48,7 +59,7 @@ def update_from_events(app) -> str:
         have = {r[0] for r in cat.db.execute(f"SELECT id FROM features WHERE length(emb)>2 AND {where}", args)}
         ev = {sid: vote for sid, vote in ev.items() if sid in have}
         if len(ev) < 5:
-            return f"已分析的照片只有 {len(ev)} 条增删记录，再多选几张再更新会更准。"
+            return t("已分析的照片只有 {n} 条增删记录，再多选几张再更新会更准。", n=len(ev))
         try:
             rows, parts, y, gid = load_dataset(cat)     # 有历史选片数据时一起用
         except Exception:
@@ -89,11 +100,10 @@ def update_from_events(app) -> str:
         old_s = auc(old.score(sub), yr) if old is not None else float("nan")
         if old is not None and not np.isnan(old_s) and not np.isnan(new_s) and new_s + 1e-9 < old_s:
             prof.save_head(final, score, activate=False)
-            return f"新学到的偏好在你最近的 {len(recent)} 次操作上不如旧版本（{new_s:.2f} < {old_s:.2f}），暂不启用，旧版本继续生效。"
+            return t("新学到的偏好在你最近的 {n} 次操作上不如旧版本（{new_s} < {old_s}），暂不启用，旧版本继续生效。", n=len(recent), new_s=f"{new_s:.2f}", old_s=f"{old_s:.2f}")
         prof.save_head(final, score, activate=True)
+    result["updated"] = True
     if np.isnan(new_s):
-        return (f"已用 {len(ev)} 条增删记录更新偏好。（最近几次操作都是同一类——全是加或全是删——"
-                f"暂时没法检验新版本是否更准，等你加和删都有了再看。）")
-    return (f"已用 {len(ev)} 条增删记录更新偏好。在最近的 {len(recent)} 次操作上，"
-            f"新版本把你想要的排在不想要的前面的比例是 {new_s:.0%}"
-            + (f"（旧版本 {old_s:.0%}）" if not np.isnan(old_s) else "") + "。")
+        return (t("已用 {n} 条增删记录更新偏好。（最近几次操作都是同一类——全是加或全是删——暂时没法检验新版本是否更准，等你加和删都有了再看。）", n=len(ev)))
+    return (t("已用 {n} 条增删记录更新偏好。在最近的 {m} 次操作上，新版本把你想要的排在不想要的前面的比例是 {new_s}", n=len(ev), m=len(recent), new_s=f"{new_s:.0%}")
+            + (t("（旧版本 {old_s}）", old_s=f"{old_s:.0%}") if not np.isnan(old_s) else "") + t("。"))

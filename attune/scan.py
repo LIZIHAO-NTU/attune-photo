@@ -10,6 +10,7 @@ from pathlib import Path
 from PIL import UnidentifiedImageError
 
 from . import imageio
+from .i18n import source
 from .catalog import Catalog, file_stamp
 from .imageio import IMG_EXT, JPG_EXT, RAW_EXT
 
@@ -59,7 +60,7 @@ def collect(root: Path, skip=lambda p: False, on_skip=None) -> dict[str, dict]:
     if on_skip:
         for k, v in shots.items():
             if k not in photos and "xmp" in v:
-                on_skip(v["xmp"], "只有 XMP，没找到同名照片")
+                on_skip(v["xmp"], source("只有 XMP，没找到同名照片"))
     return photos
 
 
@@ -67,13 +68,13 @@ def _photo_stat(path: Path, allow_empty: bool = False):
     try:
         str(path).encode("utf-8")
     except UnicodeEncodeError:
-        return None, "文件名含有无法识别的字符"
+        return None, source("文件名含有无法识别的字符")
     try:
         st = path.stat()
     except OSError:
-        return None, "打不开文件，可能已移走或没有读取权限"
+        return None, source("打不开文件，可能已移走或没有读取权限")
     if not allow_empty and st.st_size == 0:
-        return None, "文件是空的（可能没拷完整）"
+        return None, source("文件是空的（可能没拷完整）")
     return st, None
 
 
@@ -81,11 +82,11 @@ def _read_photo(path: Path, paired: bool = False):
     try:
         return imageio.scan_exif(path, paired), None
     except UnidentifiedImageError:
-        return None, "不是能识别的图片"
+        return None, source("不是能识别的图片")
     except Exception:
         if path.suffix.lower() in RAW_EXT:
-            return None, "读不出 RAW 文件，可能已损坏或没有可用的预览"
-        return None, "读不出图片，可能没拷完整或文件已损坏"
+            return None, source("读不出 RAW 文件，可能已损坏或没有可用的预览")
+        return None, source("读不出图片，可能没拷完整或文件已损坏")
 
 
 def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p: False, workers: int = 8,

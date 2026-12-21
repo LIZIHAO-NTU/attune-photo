@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .i18n import language, month_name, source, t
 from .compose import saliency
 from .imageio import parse_shot_time
 from .jobs import Job
@@ -137,7 +138,7 @@ class NineJob(Job):
         self.app, self.pid, self.n = job_app(app), pid, max(1, min(int(n), 9))
         self.profile_name = self.app.profile.name
         self.unify_tone, self.style, self.strength = unify_tone, style, float(strength)
-        self.state = dict(stage="挑选", done=0, total=self.n, error=None)
+        self.state = dict(stage=source("挑选"), done=0, total=self.n, error=None)
         self.preview: bytes | None = None
         super().__init__()
 
@@ -152,19 +153,19 @@ class NineJob(Job):
             pool = sel if len(sel) >= self.n else list(dict.fromkeys(
                 sel + [i for i, p in picks.items() if p["status"] in ("pick", "near")]))
             if not pool:
-                raise ValueError("这个项目里还没有选中的照片")
+                raise ValueError(t("这个项目里还没有选中的照片"))
             with app.cat.lock:
                 meta = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, pool))})")}
                 if len(pool) > self.n:
                     if not rec.get("auto_cull", True):
-                        raise ValueError(f"这个项目没有画面分析数据，请手动选出最多 {self.n} 张照片再生成组图")
+                        raise ValueError(t("这个项目没有画面分析数据，请手动选出最多 {n} 张照片再生成组图", n=self.n))
                     E, _ = app.cat.features(pool)
             ids = pool
             if len(pool) > self.n:
                 scores = np.array([picks.get(i, {}).get("score", 0.0) for i in pool], float)
                 groups = [picks.get(i, {}).get("group", -1 - k) for k, i in enumerate(pool)]
                 ids = select(pool, E, scores, groups, self.n)
-            self.state.update(stage="渲染", total=len(ids))
+            self.state.update(stage=source("渲染"), total=len(ids))
             imgs = {}
             for k, sid in enumerate(ids):
                 imgs[sid] = app.base_render(sid, 900)
@@ -181,11 +182,11 @@ class NineJob(Job):
             buf = io.BytesIO()
             grid(shown).save(buf, "JPEG", quality=88)
             self.preview = buf.getvalue()
-            self.state.update(stage="完成", ids=order, deltas={str(i): [float(v) for v in deltas[i]] for i in order},
+            self.state.update(stage=source("完成"), ids=order, deltas={str(i): [float(v) for v in deltas[i]] for i in order},
                               captions=captions([meta[i]["shot_time"] or "" for i in order],
                                                 [tone(x) for x in shown], len(order)))
         except Exception as e:
-            self.state.update(stage="出错", error=str(e))
+            self.state.update(stage=source("出错"), error=str(e))
 
 
 # ---------------------------------------------------------------- 配文（模板）
@@ -194,13 +195,15 @@ _MONTH = "一二三四五六七八九十"
 
 
 def _month(m: int) -> str:
+    if language.get() == "en":
+        return month_name(m)
     return ("十" + _MONTH[m - 11] if m > 10 else _MONTH[m - 1] if m < 10 else "十") + "月"
 
 
 def _period(hours: list[int]) -> str:
     h = int(np.median(hours))
-    return ("清晨" if 5 <= h < 8 else "上午" if h < 11 else "正午" if h < 14 else "午后" if h < 17
-            else "傍晚" if h < 19 else "夜晚") if 5 <= h < 24 else "深夜"
+    return (t("清晨") if 5 <= h < 8 else t("上午") if h < 11 else t("正午") if h < 14 else t("午后") if h < 17
+            else t("傍晚") if h < 19 else t("夜晚")) if 5 <= h < 24 else t("深夜")
 
 
 def captions(times: list[str], tones: list[np.ndarray], n_photos: int) -> list[str]:
@@ -215,18 +218,18 @@ def captions(times: list[str], tones: list[np.ndarray], n_photos: int) -> list[s
         per = _period([t.hour for t in ts])
         mon = _month(int(np.median([t.month for t in ts])))
         days = len({t.date() for t in ts})
-        out.append(f"{mon}的{per}。")
-        out.append(f"把{per}的光留下来。" if per not in ("夜晚", "深夜") else "城市在夜里慢慢亮起来。")
+        out.append(t("{mon}的{per}。", mon=mon, per=per))
+        out.append(t("把{per}的光留下来。", per=per) if 5 <= int(np.median([t.hour for t in ts])) < 19 else t("城市在夜里慢慢亮起来。"))
         if days > 1:
-            out.append(f"{days} 天，{n_photos} 张，都是想记住的。")
+            out.append(t("{days} 天，{n_photos} 张，都是想记住的。", days=days, n_photos=n_photos))
         else:
-            out.append(f"{ts[0].month} 月 {ts[0].day} 日，随手记下的 {n_photos} 个画面。")
+            out.append(t("{n} 月 {m} 日，随手记下的 {n_photos} 个画面。", n=month_name(ts[0].month), m=ts[0].day, n_photos=n_photos))
     if temp == "暖":
-        out.append("暖色调的一天。")
+        out.append(t("暖色调的一天。"))
     elif temp == "冷":
-        out.append("偏冷的空气，安静的颜色。")
+        out.append(t("偏冷的空气，安静的颜色。"))
     if mood == "暗调":
-        out.append("留一点暗，留一点故事。")
+        out.append(t("留一点暗，留一点故事。"))
     elif mood == "明亮":
-        out.append("今天的光刚刚好。")
-    return out[:5] or ["记录一下。"]
+        out.append(t("今天的光刚刚好。"))
+    return out[:5] or [t("记录一下。")]

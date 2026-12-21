@@ -12,6 +12,7 @@ from itertools import product
 from pathlib import Path
 
 from . import geometry
+from .i18n import t
 from .exportfiles import atomic_output
 
 CRS = "http://ns.adobe.com/camera-raw-settings/1.0/"
@@ -66,7 +67,7 @@ def _set_attrs(text: str, prefix: str, uri: str, attrs: dict) -> str:
     pattern = _SKIP + r"""|(<rdf:Description\b(?:[^>"']|"[^"]*"|'[^']*')*>)"""
     tags = [m for m in re.finditer(pattern, text, re.DOTALL) if m[1]]
     if not tags:
-        raise ValueError("不是有效的 XMP：找不到 rdf:Description")
+        raise ValueError(t("不是有效的 XMP：找不到 rdf:Description"))
     # 有些旁车把星级和 Camera Raw 设置分别放在不同的 Description 里。
     attr = re.compile(r"""(\s)([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')""")
 
@@ -123,7 +124,7 @@ def write_rating(photo: str | Path, rating: int, label: str | None = None, out_d
                  crop: dict | None = None, *, new: bool = False) -> Path:
     """rating: -1（拒绝）… 5；label 例如 "Green" / "Red"。无裁剪时保留已有裁剪。"""
     if not -1 <= rating <= 5:
-        raise ValueError("rating 必须在 -1..5")
+        raise ValueError(t("rating 必须在 -1..5"))
     p = sidecar_path(Path(photo), Path(out_dir) if out_dir else None)
     p.parent.mkdir(parents=True, exist_ok=True)
     text = TEMPLATE if new or not p.exists() else p.read_bytes().decode("utf-8")

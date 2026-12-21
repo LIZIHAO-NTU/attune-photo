@@ -12,6 +12,9 @@ import math
 import numpy as np
 from PIL import Image
 
+from .i18n import t
+
+
 MAX_ANGLE = 15.0
 
 
@@ -173,15 +176,15 @@ def decide(L: dict, r: dict = RULES) -> tuple[float | None, str]:
         if cand is not None and _consistent(va, vw, cand, r["v_tol"], r["v_share"]):
             v = cand
     if h is not None and vstrong and (v is None or abs(h - v) > r["agree"]):
-        return None, "横线和竖线说法不一致（多半是透视）"
+        return None, t("横线和竖线说法不一致（多半是透视）")
     if h is not None:
-        a, why = h, "海平线 / 地平线"
+        a, why = h, t("海平线 / 地平线")
     elif v is not None:
-        a, why = v, "竖直的线（楼、柱子）"
+        a, why = v, t("竖直的线（楼、柱子）")
     else:
-        return None, "没有足够一致的竖直线（楼、柱子），没法判断哪边是正的"
+        return None, t("没有足够一致的竖直线（楼、柱子），没法判断哪边是正的")
     if abs(a) > r["max_angle"]:
-        return None, f"倾斜超过 {r['max_angle']:g}°，多半是故意的或者是透视"
+        return None, t("倾斜超过 {n}°，多半是故意的或者是透视", n=f"{r['max_angle']:g}")
     return (round(a, 2) if abs(a) >= 0.2 else 0.0), why
 
 
@@ -317,19 +320,19 @@ def vp_stats(im: Image.Image) -> dict:
 
 def decide_vp(st: dict, r: dict = VP_RULES) -> tuple[float | None, str]:
     if st.get("roll") is None or st.get("inl", 0) < r["min_inliers"]:
-        return None, "画面里没有足够的竖直线（楼边、柱子、门框），没法判断哪边是正的"
+        return None, t("画面里没有足够的竖直线（楼边、柱子、门框），没法判断哪边是正的")
     if st["inl_len"] < r["min_len"] or st["spread"] < r["min_spread"]:
-        return None, "竖直的线太少或者都挤在一处，判断不可靠"
+        return None, t("竖直的线太少或者都挤在一处，判断不可靠")
     if st["frac"] < r["min_frac"]:
-        return None, "竖直方向的线互相矛盾（多半是树枝、斜的招牌），判断不可靠"
+        return None, t("竖直方向的线互相矛盾（多半是树枝、斜的招牌），判断不可靠")
     if st["std"] > r["max_std"]:
-        return None, "竖直的线算出来的角度不稳定，判断不可靠"
+        return None, t("竖直的线算出来的角度不稳定，判断不可靠")
     a = st["roll"]
     if st.get("conv", 0) > r["steep_conv"] and abs(a) > r["steep_max"]:
-        return None, "仰拍或俯拍得比较厉害，竖线本来就是斜的，判断不可靠"
+        return None, t("仰拍或俯拍得比较厉害，竖线本来就是斜的，判断不可靠")
     if abs(a) > r["max_angle"]:
-        return None, f"算出来要转 {abs(a):.1f}°，超过 {r['max_angle']:g}°，多半是故意斜拍的"
-    return (round(a, 2) if abs(a) >= 0.15 else 0.0), "竖直的线（楼边、柱子）汇聚的方向"
+        return None, t("算出来要转 {n}°，超过 {m}°，多半是故意斜拍的", n=f"{abs(a):.1f}", m=f"{r['max_angle']:g}")
+    return (round(a, 2) if abs(a) >= 0.15 else 0.0), t("竖直的线（楼边、柱子）汇聚的方向")
 
 
 ASPECTS = {"原比例": None, "自由": 0, "1:1": 1.0, "4:5": 0.8, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}

@@ -23,6 +23,8 @@ from uuid import uuid4
 import numpy as np
 from PIL import Image
 
+from . import i18n
+from .i18n import source, t
 from .catalog import Catalog, file_stamp
 from .cull import Pick, cull
 from .imageio import load_preview
@@ -176,10 +178,10 @@ class App:
     def _start_job(self, job, exclusive=False):
         with self._jobs_lock:
             if exclusive and any(isinstance(j, type(job)) and j.finished_at is None for j in self.jobs.values()):
-                raise ValueError("已经有一个迁移任务在进行中")
+                raise ValueError(t("已经有一个迁移任务在进行中"))
             self._prune_jobs(_MAX_JOBS - 1)
             if len(self.jobs) >= _MAX_JOBS:
-                raise ValueError("正在运行的任务太多，请等一部分完成后再试")
+                raise ValueError(t("正在运行的任务太多，请等一部分完成后再试"))
             jid = uuid4().hex[:12]
             while jid in self.jobs:
                 jid = uuid4().hex[:12]
@@ -227,7 +229,7 @@ class App:
             nj = self.get_job(str(nine))
             if (not isinstance(nj, NineJob) or nj.state.get("stage") != "完成" or nj.pid != pid
                     or rec.get("profile") not in (None, nj.profile_name)):
-                raise ValueError("请在当前档案和项目里重新生成九图，等预览完成后再导出")
+                raise ValueError(t("请在当前档案和项目里重新生成九图，等预览完成后再导出"))
             st = nj.state
             ids = st["ids"]
             require_shots(rec, ids)
@@ -241,7 +243,7 @@ class App:
         profile = job.app.profile
         if nine is not None:
             if nj.profile_name != profile.name:
-                raise ValueError("请在当前档案和项目里重新生成九图，等预览完成后再导出")
+                raise ValueError(t("请在当前档案和项目里重新生成九图，等预览完成后再导出"))
             profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
         if isinstance(plan, dict) and not profile.settings.get("read_only"):
             job.app.export_plans().set_last(plan)
@@ -308,7 +310,7 @@ class App:
         return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items,
                     selected=rec.get("selected", []), settings=self.profile.settings,
                     profile=self.profile.name,
-                    versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
+                    versions=V.summaries(rec),
                     active_version=rec["active_version"],
                     edited=sorted(int(k) for k in V.get(rec)["edits"]),
                     edits=V.get(rec)["edits"], version_default=V.get(rec)["default"],
@@ -419,13 +421,13 @@ class App:
     def quiz_crop(self, sid: int, x: float, y: float, w: float, h: float) -> bytes:
         right, bottom = x + w, y + h
         if not (0 <= x < right <= 1 and 0 <= y < bottom <= 1):
-            raise ValueError("裁剪范围必须在照片内，且宽高必须大于零")
+            raise ValueError(t("裁剪范围必须在照片内，且宽高必须大于零"))
         preview_size = 900
         im = load_preview(self.path_of(sid), preview_size)
         W, H = im.size
         x0, y0, x1, y1 = round(x * W), round(y * H), round(right * W), round(bottom * H)
         if x0 == x1 or y0 == y1 or (x1 - x0) * (y1 - y0) > preview_size ** 2:
-            raise ValueError("裁剪区域像素数超出范围")
+            raise ValueError(t("裁剪区域像素数超出范围"))
         c = im.crop((x0, y0, x1, y1))
         c.thumbnail((520, 520))
         buf = io.BytesIO()
@@ -522,9 +524,9 @@ class App:
         patch = im[max(0, cy - r):cy + r + 1, max(0, cx - r):cx + r + 1].reshape(-1, 3)
         m = patch.mean(0)
         if m.max() < 0.04 or m.min() > 0.985:
-            return dict(error="这里太暗或者过曝了，换一块灰色或白色的地方试试")
-        t, g = wb_from_patch(m)
-        return dict(temp=round(t, 3), tint=round(g, 3))
+            return dict(error=t("这里太暗或者过曝了，换一块灰色或白色的地方试试"))
+        temp, g = wb_from_patch(m)
+        return dict(temp=round(temp, 3), tint=round(g, 3))
 
     def original(self, sid: int, size: int = 1400, crop: dict | None = None) -> bytes:
         """相机直出（内嵌预览），套上和调整后一样的裁剪，方便左右对比。"""
@@ -649,6 +651,17 @@ def _read_cached_jpeg(path: Path) -> bytes | None:
 
 def make_handler(app: App):
     class H(BaseHTTPRequestHandler):
+        def handle(self):
+            if isinstance(app, App):
+                i18n.language.set(i18n.read_language(app.cfg.data) or "zh")
+            super().handle()
+
+        def _language(self):
+            from .styles import BUILTIN
+            lang = i18n.language.get()
+            self._json(dict(language=lang, languages=i18n.LANGUAGES, first=i18n.first_run(app.cfg.data),
+                            messages=i18n.translations(lang), builtin_styles=["本色", *(s.name for s in BUILTIN)]))
+
         def log_message(self, *a):
             pass
 
@@ -692,6 +705,8 @@ def make_handler(app: App):
                     return self._web("index.html")
                 if u.path.startswith("/web/"):
                     return self._web(unquote(u.path[5:]))
+                if u.path == "/api/language":
+                    return self._language()
                 if u.path == "/api/projects":
                     ev = app._recent_events()
                     ps = [app.project_summary(p, ev) for p in app.projects.all()
@@ -706,11 +721,21 @@ def make_handler(app: App):
                                       "image/jpeg", no_cache=True)
                 if u.path == "/api/import/status":
                     job = app.get_job(q["job"][0])
-                    return self._json(job.state if job else {"stage": "出错", "error": "找不到任务"})
+                    state = dict(job.state) if job else {"stage": source("出错"), "error": t("找不到任务")}
+                    stage = state["stage"]
+                    state["status"] = {"完成": "done", "出错": "error"}.get(stage, "running")
+                    state["stage_label"] = t(stage)
+                    if state.get("message"):
+                        state["message"] = t(state["message"])
+                    if state.get("skipped"):
+                        state["skipped"] = [dict(row, why=t(row["why"])) for row in state["skipped"]]
+                    if state.get("said"):
+                        state["said"] = [t(x) for x in state["said"]]
+                    return self._json(state)
                 if u.path == "/api/styles":
                     from .sharing import load_styles
                     from .styles import BUILTIN
-                    return self._json([dict(name="本色", note="还原你拍摄时看到的样子")] +
+                    return self._json([dict(name=source("本色"), note=source("还原你拍摄时看到的样子"))] +
                                       [dict(name=s.name, note=s.note) for s in list(BUILTIN) + load_styles(app.profile)])
                 if u.path == "/api/profile":
                     return self._json(app.profile_info())
@@ -738,11 +763,11 @@ def make_handler(app: App):
                 if u.path.startswith("/look/"):
                     from . import geometry as G
                     sid = int(u.path.split("/")[2])
-                    t = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 8000 else {}
+                    ops = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 8000 else {}
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    w, t, c), "image/jpeg", no_cache=True)
+                                                    w, ops, c), "image/jpeg", no_cache=True)
                 if u.path.startswith("/orig/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
@@ -768,16 +793,16 @@ def make_handler(app: App):
                         x, y, w, h = (float(q[k][0]) for k in "xywh")
                         crop = app.quiz_crop(sid, x, y, w, h)
                     except ValueError:
-                        return self._json({"error": "裁剪参数无效，请检查照片编号、裁剪范围和大小"}, 400)
+                        return self._json({"error": t("裁剪参数无效，请检查照片编号、裁剪范围和大小")}, 400)
                     return self._send(200, crop, "image/jpeg")
                 if u.path.startswith("/crop/"):
                     ref = int(q["ref"][0]) if "ref" in q else None
                     return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg", no_cache=True)
                 self._json({"error": "not found"}, 404)
             except FileNotFoundError:
-                self._json({"error": "找不到请求的资源"}, 404)
+                self._json({"error": t("找不到请求的资源")}, 404)
             except KeyError as e:
-                self._json({"error": f"缺少或无法识别的参数：{e}"}, 400)
+                self._json({"error": t("缺少或无法识别的参数：{e}", e=e)}, 400)
             except Exception as e:
                 self._json({"error": str(e)}, 500)
 
@@ -791,13 +816,17 @@ def make_handler(app: App):
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 if n < 0:
-                    return self._json({"error": "请求长度不正确"}, 400)
+                    return self._json({"error": t("请求长度不正确")}, 400)
                 b = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
-                return self._json({"error": "请求内容不是有效的 JSON"}, 400)
+                return self._json({"error": t("请求内容不是有效的 JSON")}, 400)
             if not isinstance(b, dict):
-                return self._json({"error": "请提交 JSON 对象"}, 400)
+                return self._json({"error": t("请提交 JSON 对象")}, 400)
             try:
+                if u.path == "/api/language":
+                    i18n.save_language(app.cfg.data, b.get("language"))
+                    i18n.language.set(b["language"])
+                    return self._language()
                 if u.path == "/api/toggle":
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
                 if u.path == "/api/quiz":
@@ -812,7 +841,7 @@ def make_handler(app: App):
                         elif act == "create":
                             name = str(b["name"]).strip()[:30]
                             if not name:
-                                raise ValueError("名字不能为空")
+                                raise ValueError(t("名字不能为空"))
                             app.switch_profile(name, create=True)
                         elif act == "new_slot":
                             profile.new_slot(b.get("name") or None)
@@ -838,11 +867,11 @@ def make_handler(app: App):
                             if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff"):
                                 from .reference import style_from_reference
                                 im = load_preview(str(p), 800)
-                                return self._json({"name": save_style(profile, style_from_reference(im, p.stem + " 仿色"))})
+                                return self._json({"name": save_style(profile, style_from_reference(im, p.stem + t(" 仿色")))})
                             if p.suffix.lower() == ".paprofile":
                                 prof = import_profile(p.read_bytes(), app.cfg.profiles)
                                 return self._json({"name": prof.name, "profile": True})
-                            raise ValueError("支持 .cube（LUT）、.xmp（Lightroom 预设）、照片（参考图仿色）和 .paprofile（档案）")
+                            raise ValueError(t("支持 .cube（LUT）、.xmp（Lightroom 预设）、照片（参考图仿色）和 .paprofile（档案）"))
                         elif act == "learning":
                             profile.update_settings(learning=bool(b["on"]))
                         else:
@@ -889,7 +918,7 @@ def make_handler(app: App):
                     # 只打开「导出任务」自己的文件夹，不接受任意路径
                     job = app.get_job(str(b.get("job")))
                     if type(job).__name__ != "ExportJob" or job.state.get("stage") != "完成":
-                        return self._json({"error": "找不到这次导出"}, 404)
+                        return self._json({"error": t("找不到这次导出")}, 404)
                     import subprocess
                     import sys
                     folder = str(job.folder)
@@ -921,7 +950,7 @@ def make_handler(app: App):
                     try:
                         app.projects.update(pid, save_edit)
                     except KeyError:
-                        return self._json({"error": "这个调色版本已不存在，请刷新项目后再试"}, 409)
+                        return self._json({"error": t("这个调色版本已不存在，请刷新项目后再试")}, 409)
                     if b.get("log", True):          # 拖滑块时的自动保存不记录，离开这张时记一次
                         app.profile.log("style_choice", shot=sid, **ed)
                     return self._json({"ok": True})
@@ -944,7 +973,7 @@ def make_handler(app: App):
 
                     try:
                         rec = app.projects.update(b["project"], change_version)
-                        return self._json(dict(versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
+                        return self._json(dict(versions=V.summaries(rec),
                                                active=rec["active_version"]))
                     except (KeyError, ValueError) as e:
                         return self._json({"error": str(e)}, 400)
@@ -955,7 +984,7 @@ def make_handler(app: App):
                     try:
                         job = SyncJob(app, pid, src, targets, bool(b.get("adapt")), version=b.get("version"))
                     except KeyError:
-                        return self._json({"error": "这个调色版本已不存在，请刷新项目后再试"}, 409)
+                        return self._json({"error": t("这个调色版本已不存在，请刷新项目后再试")}, 409)
                     return self._json({"job": app._start_job(job)})
                 if u.path == "/api/tweak":
                     from .tweak import merge, parse
@@ -969,17 +998,17 @@ def make_handler(app: App):
                     changes = {k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets")}
                     return self._json(app.profile.update_settings(**changes))
                 if u.path == "/api/learn":
-                    from .learn import update_from_events
-                    return self._json(dict(message=update_from_events(app)))
+                    from .learn import learning_result
+                    return self._json(learning_result(app))
                 self._json({"error": "not found"}, 404)
             except ReadOnlyProfile as e:
                 self._json({"error": str(e)}, 400)
             except FileNotFoundError:
-                self._json({"error": "找不到请求的资源"}, 404)
+                self._json({"error": t("找不到请求的资源")}, 404)
             except ValueError as e:
                 self._json({"error": str(e)}, 400)
             except KeyError as e:
-                self._json({"error": f"缺少或无法识别的参数：{e}"}, 400)
+                self._json({"error": t("缺少或无法识别的参数：{e}", e=e)}, 400)
             except Exception as e:
                 self._json({"error": str(e)}, 500)
     return H

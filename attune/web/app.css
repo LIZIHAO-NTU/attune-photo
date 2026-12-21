@@ -155,3 +155,22 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .opt{display:flex;flex-direction:column;gap:4px;font-size:12px}.opt label{display:flex;gap:8px;align-items:flex-start;cursor:pointer;padding:3px 6px;border-radius:6px}.opt label:hover{background:var(--btn)}
 .opt label input{margin-top:2px}
 .logo{width:1.35em;height:1.35em;vertical-align:-.3em;margin-right:.4em}
+
+/* 英文按钮和控件留出单词宽度，长文件名不挤占操作区。 */
+:lang(en) .pnav button{padding-inline:20px;letter-spacing:0}
+:lang(en) .side{width:354px}
+:lang(en) .styles{grid-template-columns:repeat(3,minmax(0,1fr))}
+:lang(en) .side button,:lang(en) .side label,:lang(en) .roll .meta{overflow-wrap:anywhere}
+:lang(en) .side select,:lang(en) .side input,:lang(en) .sl label{min-width:0}
+:lang(en) .side .seg button{max-width:100%}
+:lang(en) .hrow{gap:6px}
+:lang(en) .hrow button,:lang(en) .hrow .tab{padding-inline:7px}
+:lang(en) .drop{width:274px}
+html:lang(en) :is(header h1,header .tab,#ename){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+html:lang(en) :is(header h1,header .tab){max-width:22vw}
+html:lang(en) #ename{min-width:0}
+html:lang(en) .sbar button{flex:none;white-space:nowrap}
+#language{border-radius:6px;padding:5px}
+.langs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+.langs label{display:flex;align-items:center;gap:10px;padding:14px 18px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.langs label:has(:checked){border-color:var(--accent)}

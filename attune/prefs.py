@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .i18n import t
 from .tech import TECH_KEYS, vector
 
 # ---------------------------------------------------------------- 特征拼装
@@ -213,7 +214,7 @@ def profile_lock(folder: Path):
 
 class ReadOnlyProfile(ValueError):
     def __init__(self):
-        super().__init__("这是只读的参考档案，请先切换到你自己的档案再修改。")
+        super().__init__(t("这是只读的参考档案，请先切换到你自己的档案再修改。"))
 
 
 def _available(parent: Path, name: str) -> str:
@@ -283,7 +284,7 @@ class Profile:
         with self.lock:
             self.require_writable()
             self.slot_dir()  # 原档位即使还没学过，也要保留
-            n = _available(self.dir / "slots", name or time.strftime("新的开始%Y-%m-%d"))
+            n = _available(self.dir / "slots", name or time.strftime(t("新的开始%Y-%m-%d")))
             self.slot_dir(n)
             self.update_settings(active_style=n)
             self.log("settings", active_style=n)

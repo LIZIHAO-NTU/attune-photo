@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from . import versions as V
+from .i18n import source, t
 from .jobs import Job
 from .projects import require_shots
 from .styles import apply_ops
@@ -128,7 +129,7 @@ class SyncJob(Job):
         require_shots(rec, [self.src, *self.targets])
         self.vid = V.get(rec, version)["id"]
         self.edit = V.edit_of(rec, self.src, self.vid)
-        self.state = dict(stage="理解你的调整", done=0, total=len(self.targets), error=None, said=[])
+        self.state = dict(stage=source("理解你的调整"), done=0, total=len(self.targets), error=None, said=[])
         super().__init__()
 
     def _base(self, sid, style, strength):
@@ -142,11 +143,11 @@ class SyncJob(Job):
             e = self.edit
             style, strength, tweak = e.get("style", "本色"), float(e.get("strength", 1.0)), e.get("tweak") or {}
             a0 = self._base(self.src, style, strength)
-            self.state.update(said=explain(a0, tweak), stage="同步")
+            self.state.update(said=explain(a0, tweak), stage=source("同步"))
             out = {}
             for k, sid in enumerate(self.targets):
-                t = sync(a0, tweak, self._base(sid, style, strength)) if self.adapt else dict(tweak)
-                out[sid] = dict(style=style, strength=strength, tweak=t, synced_from=self.src, adapted=self.adapt)
+                adjustment = sync(a0, tweak, self._base(sid, style, strength)) if self.adapt else dict(tweak)
+                out[sid] = dict(style=style, strength=strength, tweak=adjustment, synced_from=self.src, adapted=self.adapt)
                 self.state.update(done=k + 1)
 
             def write_edits(rec):
@@ -154,7 +155,7 @@ class SyncJob(Job):
                 try:
                     edits = V.get(rec, self.vid)["edits"]
                 except KeyError:
-                    raise ValueError("同步时使用的调色版本已删除，未写入调整") from None
+                    raise ValueError(t("同步时使用的调色版本已删除，未写入调整")) from None
                 for sid, ed in out.items():
                     old = edits.get(str(sid)) or {}
                     if old.get("crop"):                     # 裁剪是每张自己的，不跟着同步
@@ -163,9 +164,9 @@ class SyncJob(Job):
 
             app.projects.update(self.pid, write_edits)
             app.profile.log("sync", project=self.pid, src=self.src, n=len(out), said=self.state["said"])
-            self.state.update(stage="完成")
+            self.state.update(stage=source("完成"))
         except Exception as ex:
-            self.state.update(stage="出错", error=str(ex))
+            self.state.update(stage=source("出错"), error=str(ex))
 
 
 def explain(a_before: np.ndarray, a_ops: dict) -> list[str]:
@@ -175,22 +176,22 @@ def explain(a_before: np.ndarray, a_ops: dict) -> list[str]:
     out = []
     d = m1["L"] - m0["L"]
     if abs(d) > 3:
-        out.append("整体更亮" if d > 0 else "整体更暗")
+        out.append(source("整体更亮") if d > 0 else source("整体更暗"))
     m0 = measure(apply_ops(sa, {"exposure": a_ops["exposure"]})) if "exposure" in a_ops else m0   # 冷暖不算提亮带来的变化
     d = m1["b"] - m0["b"]
     if abs(d) > 1.5:
-        out.append("更暖" if d > 0 else "更冷")
+        out.append(source("更暖") if d > 0 else source("更冷"))
     d = m1["a"] - m0["a"]
     if abs(d) > 1.5:
-        out.append("偏品红" if d > 0 else "偏绿")
+        out.append(source("偏品红") if d > 0 else source("偏绿"))
     # 提亮本身就会拉大反差、让颜色变浓：反差和浓淡跟「只改曝光、冷暖」的结果比，才是你真正的意图
     base = measure(apply_ops(sa, {k: a_ops[k] for k in ("exposure", "temp", "tint") if k in a_ops}))
     d = m1["contrast"] - base["contrast"]
     if abs(d) > 3:
-        out.append("反差更大" if d > 0 else "反差更柔")
+        out.append(source("反差更大") if d > 0 else source("反差更柔"))
     d = m1["chroma"] - base["chroma"]
     if abs(d) > 1.5:
-        out.append("颜色更浓" if d > 0 else "颜色更淡")
+        out.append(source("颜色更浓") if d > 0 else source("颜色更淡"))
     if any(k in a_ops for k in ("hsl", "split", "grain", "vignette", "fade", "bw")):
-        out.append("保留你的创意调整（HSL、颗粒、暗角等）")
-    return out or ["变化很小"]
+        out.append(source("保留你的创意调整（HSL、颗粒、暗角等）"))
+    return out or [source("变化很小")]

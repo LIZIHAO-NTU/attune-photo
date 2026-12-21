@@ -16,16 +16,17 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .i18n import source, t
 from .exportfiles import atomic_output
 
 # key: (名字, 扩展名, 说明)
 FORMATS = {
-    "jpeg": ("JPEG", ".jpg", "通用：发朋友圈、给客户、上传图库都可以"),
-    "tiff16": ("TIFF 16 位", ".tif", "给 Photoshop 等软件继续修图：色彩过渡最细，文件很大"),
-    "tiff8": ("TIFF 8 位", ".tif", "无损，给印刷厂或老软件"),
-    "png": ("PNG", ".png", "无损，适合网页和设计稿"),
-    "webp": ("WebP", ".webp", "网页用：同样清晰，比 JPEG 小三成左右"),
-    "avif": ("AVIF", ".avif", "更新的网页格式：文件最小，老软件可能打不开"),
+    "jpeg": ("JPEG", ".jpg", source("通用：发朋友圈、给客户、上传图库都可以")),
+    "tiff16": (source("TIFF 16 位"), ".tif", source("给 Photoshop 等软件继续修图：色彩过渡最细，文件很大")),
+    "tiff8": (source("TIFF 8 位"), ".tif", source("无损，给印刷厂或老软件")),
+    "png": ("PNG", ".png", source("无损，适合网页和设计稿")),
+    "webp": ("WebP", ".webp", source("网页用：同样清晰，比 JPEG 小三成左右")),
+    "avif": ("AVIF", ".avif", source("更新的网页格式：文件最小，老软件可能打不开")),
 }
 
 
@@ -75,7 +76,7 @@ def save(x: np.ndarray, path: Path, fmt: str, quality: int = 95, exif: Image.Exi
     """x：float32 0..1 的 sRGB 图。返回实际写入的路径。"""
     artist, copyright = _clean_text(artist), _clean_text(copyright)
     if fmt not in FORMATS:
-        raise ValueError(f"不认识的格式：{fmt}")
+        raise ValueError(t("不认识的格式：{fmt}", fmt=fmt))
     if fmt in ("tiff16", "tiff8"):
         _write_tiff(x, path, 16 if fmt == "tiff16" else 8, exif, artist, copyright)
         return path
@@ -215,7 +216,7 @@ def _write_tiff(x: np.ndarray, path: Path, bits: int, ex, artist: str, copyright
                 break
             cur += len(b)
         else:
-            raise RuntimeError("TIFF 写入出错")
+            raise RuntimeError(t("TIFF 写入出错"))
     with atomic_output(path, ".part") as tmp, tmp.open("wb") as f:
         f.write(b"II*\0" + struct.pack("<I", ifd_off))
         f.write(struct.pack("<H", n) + b"".join(entries) + struct.pack("<I", 0))
