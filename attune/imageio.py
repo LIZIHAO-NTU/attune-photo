@@ -24,19 +24,15 @@ def _num(v):
             return None
 
 
-def exif_summary(path: str | Path) -> dict:
-    """拍摄时间、相机、镜头、曝光参数。只读文件头，很快。不读取 GPS。"""
+def _exif_summary(im: Image.Image) -> dict:
+    """拍摄时间、相机、镜头和曝光参数。不读取 GPS。"""
     out = dict(shot_time=None, subsec=None, model=None, serial=None, lens=None,
-               focal=None, fnum=None, exposure=None, iso=None, width=None, height=None)
+               focal=None, fnum=None, exposure=None, iso=None, width=im.width, height=im.height)
     try:
-        if Path(path).suffix.lower() in RAW_EXT:
-            return out  # RAW 的 EXIF 由同名 JPG 或缩略图提供；见 scan
-        with Image.open(path) as im:
-            e = im.getexif()
-            d = e.get_ifd(0x8769)
-            w, h = im.size
-            if e.get(0x0112, 1) in (5, 6, 7, 8):
-                w, h = h, w
+        e = im.getexif()
+        d = e.get_ifd(0x8769)
+        if e.get(0x0112, 1) in (5, 6, 7, 8):
+            out.update(width=im.height, height=im.width)
         t = d.get(36867) or d.get(36868) or e.get(306)
         out.update(
             shot_time=str(t).strip("\x00 ").replace(":", "-", 2) if t else None,
@@ -45,34 +41,47 @@ def exif_summary(path: str | Path) -> dict:
             serial=str(d.get(42033) or "").strip("\x00 ") or None,
             lens=str(d.get(42036) or "").strip("\x00 ") or None,
             focal=_num(d.get(37386)), fnum=_num(d.get(33437)), exposure=_num(d.get(33434)),
-            iso=int(d.get(34855)) if d.get(34855) else None, width=w, height=h)
+            iso=int(d.get(34855)) if d.get(34855) else None)
     except Exception:
         pass
     return out
 
 
-def raw_exif_summary(path: str | Path) -> dict:
-    """RAW 没有同名 JPG 时，从内嵌预览里读 EXIF（Nikon 预览通常保留完整 EXIF）。"""
-    try:
-        import rawpy
-        with rawpy.imread(str(path)) as r:
-            th = r.extract_thumb()
-        if th.format.name == "JPEG":
-            return exif_summary(io.BytesIO(th.data))
-    except Exception:
-        pass
-    return exif_summary("")
+def _raw_thumb(path: Path, paired: bool = False):
+    import rawpy
+    with rawpy.imread(str(path)) as r:
+        try:
+            return r.extract_thumb().data, r.sizes.flip
+        except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
+            if not paired:
+                raise
+            return None, 0  # 同名 JPG 可以提供预览
+
+
+def scan_exif(path: Path, paired: bool = False) -> dict:
+    """确认图片或 RAW 预览能解码，再读 EXIF。"""
+    source = path
+    if path.suffix.lower() in RAW_EXT:
+        data, flip = _raw_thumb(path, paired)
+        if data is None:
+            return {}
+        if not isinstance(data, (bytes, bytearray)):
+            w, h = Image.fromarray(data).size
+            return dict(width=h, height=w) if flip in (5, 6) else dict(width=w, height=h)
+        source = io.BytesIO(data)
+    with Image.open(source) as im:
+        ex = _exif_summary(im)
+        im.draft("RGB", (1024, 1024))
+        im.load()  # 只打开文件头查不出图像数据被截断的情况
+        return ex
 
 
 def load_preview(path: str | Path, size: int = 1024) -> Image.Image:
     """返回长边约为 size 的 sRGB 预览（已按 EXIF 方向转正）。"""
     p = Path(path)
     if p.suffix.lower() in RAW_EXT:
-        import rawpy
-        with rawpy.imread(str(p)) as r:
-            th = r.extract_thumb()
-            flip = r.sizes.flip
-        im = Image.open(io.BytesIO(th.data)) if isinstance(th.data, (bytes, bytearray)) else Image.fromarray(th.data)
+        data, flip = _raw_thumb(p)
+        im = Image.open(io.BytesIO(data)) if isinstance(data, (bytes, bytearray)) else Image.fromarray(data)
         if not im.getexif().get(0x0112) and flip in (3, 5, 6):
             im = im.rotate({3: 180, 5: 90, 6: -90}[flip], expand=True)
     else:

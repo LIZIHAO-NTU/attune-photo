@@ -5,8 +5,10 @@
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
+from contextlib import closing
 from pathlib import Path, PureWindowsPath
 
 from .catalog import Catalog
@@ -51,25 +53,41 @@ class ImportJob:
         self.app = app
         self.folder = check_folder(folder)
         self.by_shoot_date = by_shoot_date
-        self.state = dict(stage="排队中", done=0, total=0, project=None, error=None, started=time.time())
+        self.state = dict(stage="排队中", done=0, total=0, project=None, error=None, started=time.time(),
+                          skipped=[], skipped_total=0)
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
         self.thread.start()
         return self
 
+    def _skip(self, path: Path, why: str):
+        skipped = self.state["skipped"]
+        if len(skipped) < 50:
+            name = path.name.encode("utf-8", "replace").decode("utf-8")
+            skipped = [*skipped, dict(file=name, why=why)]
+        self.state.update(skipped=skipped, skipped_total=self.state["skipped_total"] + 1)
+
     def _run(self):
         cfg = self.app.cfg
         try:
-            cat = Catalog(cfg.catalog)            # 独立连接，不和界面线程抢
-            self.state.update(stage="读取照片信息")
-            scan(cat, self.folder, "import", tag_of=lambda p: f"导入:{self.folder}", log=lambda *a: None)
-            where, args = folder_where(self.folder)   # 只要这个文件夹（含子文件夹）
-            if cfg.model:
-                self.state.update(stage="分析画面")
-                extract(cat, _embedder(cfg), where, args, log=lambda *a: None,
-                        progress=lambda d, t: self.state.update(done=d, total=t))
-            cat.close()
+            keys = []
+            with closing(Catalog(cfg.catalog)) as cat, cat.db:  # 独立连接，不和界面线程抢
+                self.state.update(stage="读取照片信息")
+                scan(cat, self.folder, "import", tag_of=lambda p: f"导入:{self.folder}", log=lambda *a: None,
+                     on_skip=self._skip, readable_keys=keys)
+                # 只选本次读得出的照片，目录里的旧记录可能已经读不出来。
+                where, args = "s.key IN (SELECT value FROM json_each(?))", (json.dumps(keys),)
+                if cfg.model and keys:
+                    self.state.update(stage="分析画面")
+                    # 上次分析失败的照片只存了一个占位值，这次扫描成功后可以重试。
+                    cat.db.execute(f"DELETE FROM features WHERE length(emb)<=2 AND id IN "
+                                   f"(SELECT s.id FROM shots s WHERE {where})", args)
+                    extract(cat, _embedder(cfg), where, args, log=lambda *a: None,
+                            progress=lambda d, t: self.state.update(done=d, total=t))
+                    for row in cat.db.execute(f"SELECT s.jpg, s.raw FROM shots s JOIN features f ON f.id=s.id "
+                                              f"WHERE length(f.emb)<=2 AND {where}", args):
+                        self._skip(Path(row["jpg"] or row["raw"]), "分析时读不出图片，可能已损坏或被移走")
             self.state.update(stage="自动选片")
             name = None
             if self.by_shoot_date:
