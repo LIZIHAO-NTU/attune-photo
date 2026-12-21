@@ -16,6 +16,8 @@ import numpy as np
 from PIL import Image
 
 from .imageio import RAW_EXT, load_preview
+from .lens import correct
+from .lens import read as read_lens
 
 MID = 0.18
 
@@ -36,6 +38,16 @@ def luminance(rgb):
     return (rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)).astype(np.float32)
 
 
+def _camera_frame(z) -> tuple[float, float]:
+    """相机直出的画面占传感器的比例（宽、高）。直出比传感器略小一圈；差得多说明是机内裁切，不管它。"""
+    cw, ch = getattr(z, "crop_width", 0), getattr(z, "crop_height", 0)
+    if not cw or not ch:
+        return 1.0, 1.0
+    w, h = cw / z.width, ch / z.height
+    centered = abs(z.crop_left_margin + cw / 2 - z.width / 2) <= 2 and abs(z.crop_top_margin + ch / 2 - z.height / 2) <= 2
+    return (w, h) if centered and 0.97 < w <= 1 and 0.97 < h <= 1 else (1.0, 1.0)
+
+
 def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]:
     """返回 (线性 sRGB 浮点图, 是否 RAW)。
 
@@ -46,12 +58,25 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
     if p.suffix.lower() in RAW_EXT:
         import rawpy
         with rawpy.imread(str(p)) as r:
+            fw, fh = _camera_frame(r.sizes)           # 显影以后 sizes 会变，先记下来
+            r_width, r_height = r.sizes.width, r.sizes.height
             # 预览用半尺寸解码（快 4 倍）；导出大图时要的尺寸超过半尺寸，才完整解码
             half = size * 2 <= max(r.sizes.width, r.sizes.height) * 1.02
             rgb = r.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1),
                                 half_size=half, highlight_mode=rawpy.HighlightMode.Blend,
                                 output_color=rawpy.ColorSpace.sRGB)
         x = rgb.astype(np.float32) / 65535
+        del rgb
+        lens = read_lens(p)
+        h, w = x.shape[:2]
+        if (h > w) != (r_height > r_width):
+            fw, fh = fh, fw
+        w, h = round(w * fw), round(h * fh)
+        if lens is not None:
+            x = correct(x, lens, (w, h))
+        elif (h, w) != x.shape[:2]:
+            y0, x0 = (x.shape[0] - h) // 2, (x.shape[1] - w) // 2
+            x = np.ascontiguousarray(x[y0:y0 + h, x0:x0 + w])
         h, w = x.shape[:2]
         s = size / max(h, w)
         if s < 1:
