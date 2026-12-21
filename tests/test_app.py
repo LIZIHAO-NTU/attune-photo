@@ -5,10 +5,10 @@ from pathlib import Path
 
 import numpy as np
 
-from photoassist.benshe import analyze, render
-from photoassist.cull import cull
-from photoassist.learn import event_labels
-from photoassist.projects import Projects, default_name, shoot_date_name
+from attune.benshe import analyze, render
+from attune.cull import cull
+from attune.learn import event_labels
+from attune.projects import Projects, default_name, shoot_date_name
 
 
 def _tech(sharp, motion=0.2, clip=0.0):
@@ -58,8 +58,8 @@ def test_event_labels_last_action_wins():
 
 
 def test_scene_bias_learns_scene_dependent_warmth(tmp):
-    from photoassist.benshe import Bias
-    from photoassist.benshe_learn import SceneBias
+    from attune.benshe import Bias
+    from attune.benshe_learn import SceneBias
     rng = np.random.default_rng(0)
     E = rng.normal(size=(200, 8))
     E /= np.linalg.norm(E, axis=1, keepdims=True)

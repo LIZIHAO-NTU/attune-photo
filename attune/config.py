@@ -11,7 +11,7 @@ def default_data_dir() -> Path:
     if env:
         return Path(env)
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share")
-    return Path(base) / "photoassist"
+    return Path(base) / "AttunePhoto"
 
 
 @dataclass

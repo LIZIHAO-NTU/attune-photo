@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from photoassist.compose import ComposePref, candidates, crop_features, fit_pref, saliency, suggest_crop
+from attune.compose import ComposePref, candidates, crop_features, fit_pref, saliency, suggest_crop
 
 
 def _scene():

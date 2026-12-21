@@ -1,7 +1,7 @@
 """本地选片界面（只监听 127.0.0.1）。
 
-  photoassist serve [--profile 名字] [--port 8765]
-  photoassist new-project --tag <来源标签> [--day 2026-12-13]
+  attune serve [--profile 名字] [--port 8765]
+  attune new-project --tag <来源标签> [--day 2026-12-13]
 
 界面里的每一次增删都会写进当前用户的偏好档案（可在设置里关闭学习）。
 """
@@ -349,7 +349,7 @@ class App:
         return p.read_bytes()
 
 
-HTML = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>选片</title>
+HTML = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>同调 Attune Photo</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{--bg:#121212;--card:#1d1d1d;--fg:#eee;--mut:#999;--pick:#3fb36b;--near:#e0a43a;--rej:#d65151;--sel:#5aa7ff}
@@ -415,7 +415,7 @@ async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
 async function home(){
  const d=await api('/api/projects'); if(!d.experience){askExp();}
- $('#app').innerHTML=`<header><h1>项目</h1><button onclick="impOpen()">＋ 导入照片</button><button onclick="migOpen()" title="用你以前的原片和成片，直接学会你的选片和调色偏好">从老照片学习</button><span class="grow"></span><button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header><div class="home">`+
+ $('#app').innerHTML=`<header><h1>同调 <span class="mut" style="font-size:.7em;font-weight:400">Attune Photo</span></h1><button onclick="impOpen()">＋ 导入照片</button><button onclick="migOpen()" title="用你以前的原片和成片，直接学会你的选片和调色偏好">从老照片学习</button><span class="grow"></span><button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header><div class="home">`+
  (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${esc(p.id)}')"><b>${esc(p.name)}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
 function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
  <p>把照片文件夹的路径粘贴到这里（在资源管理器里选中文件夹，按 Ctrl+Shift+C 复制路径）。</p>

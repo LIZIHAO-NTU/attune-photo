@@ -3,8 +3,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from photoassist.catalog import Catalog
-from photoassist.scan import scan
+from attune.catalog import Catalog
+from attune.scan import scan
 
 
 def _src(cat, name):
@@ -12,7 +12,7 @@ def _src(cat, name):
 
 
 def test_folder_where_includes_subfolders_only(tmp):
-    from photoassist.importer import folder_where
+    from attune.importer import folder_where
     cat = Catalog(tmp / "c.sqlite")
     for i, f in enumerate([r"I:\卡 2025\103NZ_30", r"I:\卡 2025", r"I:\卡 2025x\a", r"I:\卡 2025\sub\deep", r"I:\other"]):
         cat.db.execute("INSERT INTO shots (key, source, folder, stem) VALUES (?, 'card', ?, ?)", (str(i), f, f"s{i}"))

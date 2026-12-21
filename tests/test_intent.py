@@ -1,7 +1,7 @@
 import numpy as np
 
-from photoassist.intent import explain, measure, sync
-from photoassist.styles import apply_ops
+from attune.intent import explain, measure, sync
+from attune.styles import apply_ops
 
 
 def _scene(gain=1.0, seed=0):

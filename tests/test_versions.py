@@ -1,4 +1,4 @@
-from photoassist import versions as V
+from attune import versions as V
 
 
 def test_versions_do_not_overwrite_each_other():

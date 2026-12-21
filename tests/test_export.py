@@ -1,13 +1,13 @@
 import numpy as np
 from PIL import Image
 
-from photoassist.exporter import _exif_without_gps
+from attune.exporter import _exif_without_gps
 
 
 def test_export_refuses_original_folder(tmp):
     import threading
     from types import SimpleNamespace
-    from photoassist.exporter import ExportJob
+    from attune.exporter import ExportJob
     orig = tmp / "card"
     orig.mkdir()
     (orig / "DSC_1.JPG").write_bytes(b"x")

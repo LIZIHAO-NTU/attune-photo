@@ -1,4 +1,4 @@
-from photoassist.review import shoot_review
+from attune.review import shoot_review
 
 
 def _data():

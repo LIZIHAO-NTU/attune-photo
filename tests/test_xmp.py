@@ -1,4 +1,4 @@
-from photoassist.xmp import read_rating, write_rating
+from attune.xmp import read_rating, write_rating
 
 LR = """<x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">

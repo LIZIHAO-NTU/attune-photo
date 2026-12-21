@@ -1,6 +1,6 @@
-# photoassist · 越用越懂你的 AI 摄影后期助手
+# 同调 Attune Photo · 越用越懂你的 AI 摄影后期助手
 
-> 项目名待定，`photoassist` 是临时名。当前状态：**早期开发（v0.0.x）**，还不能给普通用户使用。
+> 中文名「同调」，英文名 Attune Photo（正式公开前还要做商标检索）。当前状态：**早期开发（v0.0.x）**，还不能给普通用户使用。
 
 一款开源、完全在本地运行的选片和调色工具。它**不评判照片美不美**，也不给照片打统一的「美学分」，只学习**你自己**喜欢什么样的照片和调色。
 
@@ -23,7 +23,7 @@
 | 拍摄复盘 | 🧪 可试用 | 一次选片后的客观小结：留片率（和你以往比）、技术问题、手持安全快门提示、焦段光圈、时间、连拍习惯；不弹窗，想看再点 |
 | 一句话微调 | 🧪 可试用 | 「再暖一点」「天空更蓝」「别那么灰」：本地规则解析，听不懂的如实告诉你；微调随导出生效 |
 | 导入 / 导出 | 🧪 可试用 | 导入一个文件夹 → 后台分析并按日期自动建项目；导出已选照片（本色或所选风格）+ XMP 星级，导出的照片不带位置信息 |
-| 本地选片界面 | 🧪 可试用 | `photoassist serve`：项目、推荐理由、差一点入选、技术问题、主体放大对比、调色、快捷键、首次说明弹窗 |
+| 本地选片界面 | 🧪 可试用 | `attune serve`：项目、推荐理由、差一点入选、技术问题、主体放大对比、调色、快捷键、首次说明弹窗 |
 | 使用中学习 | 🧪 可试用 | 界面里的增删记录进档案，一键更新偏好；新版本不如旧版本时不启用 |
 | 构图 | 🧪 原型 | 构图小测（1 / 3 / 10 分钟），从「原片 → 成片」自动反推你的裁切和水平校正习惯 |
 | 桌面安装包 | ⏳ | 计划中（Tauri + Python） |
@@ -40,20 +40,20 @@
 ```bash
 pip install -e .
 # 1. 建目录：原片（存储卡备份）和成片分别扫描
-photoassist --data <数据目录> scan --root <存储卡备份文件夹> --source card --tag <名字>
-photoassist --data <数据目录> scan --root <成片文件夹> --source final
+attune --data <数据目录> scan --root <存储卡备份文件夹> --source card --tag <名字>
+attune --data <数据目录> scan --root <成片文件夹> --source final
 # 2. 提取特征（需要一个输出 [分数, 特征向量] 的 ONNX 模型，见下）
-photoassist --data <数据目录> --model <model.onnx> features
+attune --data <数据目录> --model <model.onnx> features
 # 3. 配对、评测、生成品味报告
-photoassist --data <数据目录> pair
-photoassist --data <数据目录> evaluate
-photoassist --data <数据目录> report
+attune --data <数据目录> pair
+attune --data <数据目录> evaluate
+attune --data <数据目录> report
 # 4. 用历史数据训练偏好、建项目、打开选片界面
-photoassist --data <数据目录> train
-photoassist --data <数据目录> new-project --tag <名字> --day 2026-12-13
-photoassist --data <数据目录> serve        # 浏览器打开 http://127.0.0.1:8765
+attune --data <数据目录> train
+attune --data <数据目录> new-project --tag <名字> --day 2026-12-13
+attune --data <数据目录> serve        # 浏览器打开 http://127.0.0.1:8765
 # 5.（可选）按画面学习「本色」的个人微调
-photoassist --data <数据目录> benshe-learn --scene --profile <名字>
+attune --data <数据目录> benshe-learn --scene --profile <名字>
 ```
 
 在界面里也可以直接「＋ 导入照片」：粘贴一个文件夹路径，只分析这个文件夹，完成后自动建好项目。
@@ -76,7 +76,7 @@ Apache-2.0（暂定）。
 
 ## English
 
-**photoassist** (working name) is an open-source, fully local photo culling and color-grading assistant that **learns your own taste**. It never scores photos for "beauty" on a universal scale — it only learns what *you* keep, cut, crop and grade.
+**Attune Photo** (同调) is an open-source, fully local photo culling and color-grading assistant that **learns your own taste**. It never scores photos for "beauty" on a universal scale — it only learns what *you* keep, cut, crop and grade.
 
 - **Culling**: groups bursts and similar scenes, flags objective technical problems (missed focus, shake, blown highlights), and ranks each group with a tiny per-user preference model. Every recommendation comes with a plain-language reason, and a "almost made it" lane shows the shots the model is least sure about.
 - **Learning in use**: every keep / remove you make is logged locally and can retrain your profile in seconds. A new model is only activated if it does no worse on your most recent choices.

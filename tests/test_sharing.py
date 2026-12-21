@@ -3,10 +3,10 @@ import zipfile
 
 import numpy as np
 
-from photoassist.prefs import Head, Profile, list_profiles
-from photoassist.sharing import (export_profile, import_profile, load_styles, save_style, style_code,
+from attune.prefs import Head, Profile, list_profiles
+from attune.sharing import (export_profile, import_profile, load_styles, save_style, style_code,
                                  style_from_code)
-from photoassist.styles import BUILTIN, Style
+from attune.styles import BUILTIN, Style
 
 
 def test_style_code_roundtrip_and_short():

@@ -4,10 +4,10 @@ import json
 import numpy as np
 from PIL import Image, ImageFilter
 
-from photoassist.evaluate import auc, group_top1, review_fraction
-from photoassist.group import scene_groups
-from photoassist.prefs import Head, Profile, assemble
-from photoassist.tech import measure
+from attune.evaluate import auc, group_top1, review_fraction
+from attune.group import scene_groups
+from attune.prefs import Head, Profile, assemble
+from attune.tech import measure
 
 
 def _checker(blur=0):

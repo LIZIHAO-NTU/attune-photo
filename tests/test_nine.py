@@ -1,6 +1,6 @@
 import numpy as np
 
-from photoassist.nine import arrange, captions, grid, select, tone, unify
+from attune.nine import arrange, captions, grid, select, tone, unify
 
 
 def test_select_diverse_one_per_group():

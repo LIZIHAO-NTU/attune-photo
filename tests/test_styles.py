@@ -1,6 +1,6 @@
 import numpy as np
 
-from photoassist.styles import BUILTIN, apply, load_cube, load_lightroom_preset
+from attune.styles import BUILTIN, apply, load_cube, load_lightroom_preset
 
 
 def _img():
@@ -50,7 +50,7 @@ def test_builtins_change_image_and_stay_in_range():
 
 
 def test_style_suggestion_by_scene():
-    from photoassist.style_pref import choices, suggest
+    from attune.style_pref import choices, suggest
     rng = np.random.default_rng(0)
     sea, forest = rng.normal(size=16), rng.normal(size=16)
     E, ev = [], []
@@ -71,7 +71,7 @@ def test_style_suggestion_by_scene():
 
 def test_reference_style():
     from PIL import Image
-    from photoassist.reference import style_from_reference
+    from attune.reference import style_from_reference
     g = np.linspace(0, 1, 256, dtype=np.float32)
     L = np.tile(g, (128, 1))
     # 阴影偏蓝、高光偏橙、黑位抬起的参考图

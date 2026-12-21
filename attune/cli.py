@@ -1,10 +1,10 @@
 """命令行入口。
 
-  photoassist scan     --root <文件夹> --source card|final|import [--tag-depth N]
-  photoassist features [--model aesthetic.onnx] [--accel dir]
-  photoassist pair                     # 把成片和原片配对，生成历史选片标签
-  photoassist evaluate                 # 在历史数据上评测选片排序
-  photoassist report                   # 生成品味报告
+  attune scan     --root <文件夹> --source card|final|import [--tag-depth N]
+  attune features [--model aesthetic.onnx] [--accel dir]
+  attune pair                     # 把成片和原片配对，生成历史选片标签
+  attune evaluate                 # 在历史数据上评测选片排序
+  attune report                   # 生成品味报告
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _tag_of(root: Path, depth: int):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser("photoassist")
+    ap = argparse.ArgumentParser("attune")
     ap.add_argument("--data", help="本地数据目录（照片派生数据只放这里）")
     ap.add_argument("--model")
     ap.add_argument("--accel")
