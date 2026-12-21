@@ -232,6 +232,13 @@ def crop_blank(x: np.ndarray) -> np.ndarray:
 
 # ---------------------------------------------------------------- 后台任务
 
+def _wide(r) -> bool:
+    """横拍？算上用户补转的 90°。"""
+    from . import orient
+    wide = (r["width"] or 0) > (r["height"] or 0)
+    return wide != bool(orient.get(r["raw"] or r["jpg"]) % 2)
+
+
 def suggest(app, pid: str) -> list[list[int]]:
     """项目里像是一组全景的照片。条件很严（至少三张、同一方向、一直往同一边转），宁可漏掉不乱推荐。"""
     from .imageio import load_preview
@@ -246,7 +253,7 @@ def suggest(app, pid: str) -> list[list[int]]:
     out = []
     for run in candidates(rows):
         frames = [r for r in rows if r["id"] in run]
-        if len(frames) < 3 or len({(r["width"] or 0) > (r["height"] or 0) for r in frames}) > 1:
+        if len(frames) < 3 or len({_wide(r) for r in frames}) > 1:
             continue
         try:
             small = [np.asarray(load_preview(r["jpg"] or r["raw"], 640)) for r in frames[:4]]
@@ -274,7 +281,7 @@ class PanoJob(Job):
             rows = {r["id"]: dict(r) for r in self.app.cat.db.execute(
                 f"SELECT * FROM shots WHERE id IN ({','.join(map(str, ids))})")}
         self.rows = sorted(rows.values(), key=lambda r: (r["shot_time"] or "", r["subsec"] or "", r["stem"]))
-        if len({(r["width"] or 0) > (r["height"] or 0) for r in self.rows}) > 1:
+        if len({_wide(r) for r in self.rows}) > 1:
             raise ValueError(t("横拍和竖拍的照片混在一起，没法拼。全景要用同一个方向拍的几张。"))
         self.pid = pid
         self.state = dict(stage=source("排队中"), done=0, total=len(ids) + 3, project=pid, error=None,
