@@ -69,7 +69,7 @@ attune --data <数据目录> benshe-learn --scene --profile <名字>
 
 ### 关于模型权重
 
-当前开发用的是第三方转换的 Aesthetic Predictor V2.5（SigLIP）ONNX 版本，它的再分发许可证还没核实，所以**不随仓库发布**。项目只用它的图像特征和一个仅供冷启动参考的通用分数，不把它当作审美标准。
+当前开发用的是第三方转换的 Aesthetic Predictor V2.5（SigLIP）ONNX 版本，已核实：打分部分是 AGPL-3.0，转换版没有写授权，所以**不会随仓库或安装包发布**；公开发布前会换成从谷歌官方 SigLIP（Apache-2.0）自己导出的模型。项目只用它的图像特征和一个仅供冷启动参考的通用分数，不把它当作审美标准。
 
 ## 隐私
 
@@ -81,7 +81,7 @@ Adobe、Lightroom、Photoshop、Camera Raw 是 Adobe 的商标；Capture One 是
 
 ## 许可证
 
-Apache-2.0（暂定）。
+Apache-2.0（暂定），正文见 [LICENSE](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ---
 

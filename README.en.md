@@ -69,7 +69,7 @@ Run the tests with `python tests/run.py`.
 
 ### Model weights
 
-Development currently uses a third-party ONNX conversion of Aesthetic Predictor V2.5 (SigLIP). The repository **doesn't include the weights** because redistribution rights haven't been verified. Attune Photo uses the model's image features and treats its generic score only as an initial reference before it has learned your preferences.
+Development currently uses a third-party ONNX conversion of Aesthetic Predictor V2.5 (SigLIP). **The weights won't ship with the repository or the installer**: the scoring head is AGPL-3.0 and the conversion states no license. Before public release they'll be replaced by our own export of Google's SigLIP (Apache-2.0). Attune Photo uses the model's image features and treats its generic score only as an initial reference before it has learned your preferences.
 
 ## Privacy
 
@@ -81,4 +81,4 @@ Adobe, Lightroom, Photoshop, and Camera Raw are trademarks of Adobe. Capture One
 
 ## License
 
-Apache-2.0 (tentative).
+Apache-2.0 (tentative); see [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
