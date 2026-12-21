@@ -27,7 +27,14 @@ def test_project_names():
         ps = Projects(Path(t))
         a = ps.create([1, 2])
         b = ps.create([3])
-        assert a["name"] != b["name"] or a["id"] != b["id"]
+        assert a["id"] != b["id"]                                   # 同一秒建的两个项目不能撞编号
+        assert ps.get(a["id"])["shots"] == [1, 2] and ps.get(b["id"])["shots"] == [3]
+        for bad in ("../x", "..\\x", "20261221-035310/../a", "abc", ""):
+            try:
+                ps.get(bad)
+                assert False, bad
+            except FileNotFoundError:
+                pass
 
 
 def test_cull_one_pick_per_group_and_flags_blur():

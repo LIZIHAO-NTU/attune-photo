@@ -561,7 +561,9 @@ function xSide(){const ids=P.selected,v=vOf(),E2=v.edits,item=i=>P.items.find(t=
   ...(X.originals==='raw'&&noraw?[['ok','✓',`${noraw} 张没有 RAW，会复制相机 JPG`]]:[]),
   ...(both?[['ok','✓','成片放进「成片」文件夹，原片放进「原片」文件夹']]:[]),
   ...(rej?[['warn','!',`${rej} 张被标为「技术问题」（例如模糊），确认一下是不是故意留下的`]]:[]),
-  ['ok','✓','不带位置信息（GPS 已去掉），只保留拍摄时间、相机和镜头'],['ok','✓','原图不会被改动或移动；原片是复制一份，复制完会核对']];
+  ...(X.fmt!=='none'?[['ok','✓','成片不带位置信息（GPS 已去掉），只保留拍摄时间、相机和镜头']]:[]),
+  ...(X.originals!=='none'?[['warn','!','原片副本和原文件一模一样：如果相机在原片里记了位置，副本里也会有']]:[]),
+  ['ok','✓','原图不会被改动或移动；原片是复制一份，复制完会核对']];
  const preset=SIZES.some(z=>z[0]===X.size&&z[0]>=0),lossy=['jpeg','webp','avif'].includes(X.fmt);
  const ask=!X.asked&&XP.last?`<section class="ask"><p><b>按上次的方案导出？</b></p><p class="small mut">${esc(xPlanText(XP.last))}</p><p style="display:flex;gap:8px"><button class="primary" onclick="xUse(XP.last)">按上次的来</button><button onclick="X.asked=true;xSide()">重新设置</button></p></section>`:'';
  $('#xside').innerHTML=ask+`<section><h3>导出方案</h3><div style="display:flex;gap:6px"><select aria-label="导出方案" style="flex:1" onchange="if(this.value){X.plan=this.value;xUse(XP.saved.find(s=>s.name===this.value).plan);X.plan=this.value;xSide()}">
