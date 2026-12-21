@@ -1,7 +1,7 @@
 # 第三方组件声明 / Third-party notices
 
-同调 Attune Photo 自己的代码使用 Apache-2.0。下面这些第三方组件各自保留原来的许可证。
-Attune Photo's own code is licensed under Apache-2.0. The components below keep their own licenses.
+同调 Attune Photo 自己的代码使用 GPL-3.0。下面这些第三方组件各自保留原来的许可证。
+Attune Photo's own code is licensed under GPL-3.0. The components below keep their own licenses.
 
 | 组件 / Component | 用途 / Purpose | 许可证 / License |
 |---|---|---|

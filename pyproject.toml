@@ -3,7 +3,8 @@ name = "attune-photo"
 version = "0.0.1"
 description = "越用越懂你的 AI 摄影后期助手：本地运行、学习个人偏好的选片与调色工具（项目名待定）"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = { text = "GPL-3.0-only" }
+authors = [{ name = "LIZIHAO-NTU" }]
 dependencies = [
     "numpy>=1.26",
     "pillow>=10",
