@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import struct
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -111,6 +112,18 @@ def _exif_strings(ex: Image.Exif | None) -> dict[int, str]:
     return out
 
 
+def _compress_strips(d, rps):
+    """每条独立压缩。按输入顺序收集结果，保持原来的条带偏移和文件内容。"""
+    def compress(row):
+        return zlib.compress(np.ascontiguousarray(d[row:row + rps]), 5)
+
+    rows = range(0, len(d), rps)
+    if len(rows) < 4:
+        return [compress(row) for row in rows]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(compress, rows))
+
+
 def _write_tiff(x: np.ndarray, path: Path, bits: int, ex, artist: str, copyright: str):
     h, w = x.shape[:2]
     if bits == 16:
@@ -122,7 +135,7 @@ def _write_tiff(x: np.ndarray, path: Path, bits: int, ex, artist: str, copyright
         d = a.copy()
         d[:, 1:] = a[:, 1:] - a[:, :-1]
     rps = max(1, (1 << 20) // (w * 3 * bits // 8))              # 每条约 1 MB
-    strips = [zlib.compress(np.ascontiguousarray(d[r:r + rps]).tobytes(), 5) for r in range(0, h, rps)]
+    strips = _compress_strips(d, rps)
 
     tags: list[tuple[int, int, int, bytes]] = []               # (tag, type, count, 数据)
 

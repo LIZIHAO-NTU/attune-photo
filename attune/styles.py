@@ -50,19 +50,35 @@ def _luma(x):
 
 
 def _hsv(x):
-    return cv2.cvtColor(x.astype(np.float32), cv2.COLOR_RGB2HSV)   # H 0..360, S 0..1, V 0..1
+    return cv2.cvtColor(x.astype(np.float32, copy=False), cv2.COLOR_RGB2HSV)   # H 0..360, S 0..1, V 0..1
 
 
 def _rgb(h):
-    return cv2.cvtColor(h.astype(np.float32), cv2.COLOR_HSV2RGB)
+    return cv2.cvtColor(h.astype(np.float32, copy=False), cv2.COLOR_HSV2RGB)
 
 
-def _band_weights(hue):
-    """每个像素属于 8 个色相区间的权重（相邻区间之间平滑过渡）。"""
+def _blocks(x):
+    """逐像素调色按整行分块，临时数组控制在约 6 万像素。"""
+    rows = max(1, 65536 // x.shape[1])
+    for start in range(0, len(x), rows):
+        yield x[start:start + rows]
+
+
+def _adjust_hsl(h, hsl):
+    """原地调整 HSV。权重在色相中心和中心 ±45° 之间分段线性，折点都是 15° 的倍数。"""
+    knots = np.arange(0, 361, 15, dtype=float)
     centers = np.array(list(HSL_BANDS.values()), float)
-    d = np.abs(((hue[..., None] - centers) + 180) % 360 - 180)
+    d = np.abs((knots[:, None] - centers + 180) % 360 - 180)
     w = np.clip(1 - d / 45.0, 0, 1)
-    return w / (w.sum(-1, keepdims=True) + 1e-6)
+    # 分子和分母分别插值，归一化后的权重不再是线性的。
+    total = w.sum(-1) + 1e-6
+    dh, ds, dl = (w @ np.array([hsl.get(k, [0, 0, 0]) for k in HSL_BANDS], float)).T
+    for block in _blocks(h):
+        hue = block[..., 0]
+        norm = np.interp(hue, knots, total)
+        block[..., 1] = np.clip(block[..., 1] * (1 + np.interp(hue, knots, ds) / norm), 0, 1)
+        block[..., 2] = np.clip(block[..., 2] * (1 + 0.5 * np.interp(hue, knots, dl) / norm * block[..., 1]), 0, 1)
+        hue[:] = (hue + np.interp(hue, knots, dh) / norm) % 360
 
 
 def curve_lut(points, n: int = 1024) -> np.ndarray:
@@ -145,20 +161,42 @@ def _sharpen(x, amount: float, radius: float = 1.0):
     return x * ((L2 + 1e-4) / (L + 1e-4))[..., None]
 
 
+def _split(x, sp: dict):
+    L = _luma(x)
+    bal = sp.get("balance", 0.0)
+    mh = np.clip((L - 0.5 + 0.25 * bal) * 2, 0, 1)
+    ms = np.clip((0.5 + 0.25 * bal - L) * 2, 0, 1)
+    falloff = 1 - np.abs(2 * L - 1) * 0.5
+    channels = cv2.split(x)
+    for key, m in (("shadow", ms), ("highlight", mh)):
+        if key in sp and sp[key][1] > 0:
+            hue, s = sp[key]
+            tint = _rgb(np.array([[[hue, 1.0, 1.0]]], np.float32))[0, 0]
+            # 高光用染过阴影后的均值，但两个区共用原亮度和衰减。
+            mean = (channels[0] + channels[1] + channels[2]) / 3
+            strength = m * s * 0.35
+            for channel, value in zip(channels, tint):
+                channel += strength * (value - mean) * falloff
+    return cv2.merge(channels)
+
+
 def _grade(x, g: dict):
     """三区着色：阴影 / 中间调 / 高光各自染一种颜色。g = {"shadow": [色相, 强度0..1], "mid": [...], "high": [...], "balance": -1..1}"""
-    L = _luma(x)[..., None]
+    L = _luma(x)
     bal = float(g.get("balance", 0.0))
     p = 0.5 - 0.25 * bal                              # balance 正 = 更多算作高光
     ms = np.clip((p - L) / p, 0, 1) ** 1.5
     mh = np.clip((L - p) / (1 - p), 0, 1) ** 1.5
     mm = np.clip(1 - ms - mh, 0, 1)
+    channels = cv2.split(x)
     for key, m in (("shadow", ms), ("mid", mm), ("high", mh)):
         v = g.get(key)
         if v and v[1] > 0:
             tint = _rgb(np.array([[[float(v[0]) % 360, 1.0, 1.0]]], np.float32))[0, 0]
-            x = x + m * float(v[1]) * 0.3 * (tint - tint.mean())
-    return np.clip(x, 0, 1)
+            strength = m * float(v[1]) * 0.3
+            for channel, offset in zip(channels, tint - tint.mean()):
+                channel += strength * offset
+    return np.clip(cv2.merge(channels), 0, 1)
 
 
 def wb_from_patch(rgb_mean) -> tuple[float, float]:
@@ -181,7 +219,8 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         x = _srgb(lin).astype(np.float32)
     if o.get("dehaze"):                                            # -1..1
         x = _dehaze(x, float(o["dehaze"])).astype(np.float32)
-    L = _luma(x)[..., None]
+    if o.get("highlights") or o.get("shadows"):
+        L = _luma(x)[..., None]
     for key, lo, hi, sign in (("highlights", 0.5, 1.0, 1), ("shadows", 0.0, 0.5, 1)):
         v = o.get(key, 0.0)                                       # -1..1
         if v:
@@ -204,7 +243,7 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         if key in o:
             lut = curve_lut(o[key])
             x[..., ch] = lut[np.rint(np.clip(x[..., ch], 0, 1) * 1023).astype(np.int32)]
-    x = np.clip(x, 0, 1)
+    np.clip(x, 0, 1, out=x)
     if o.get("texture"):                                           # -1..1：细小纹理（皮肤、树叶、石头）
         x = np.clip(_local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False), 0, 1)
     if o.get("clarity"):                                           # -1..1：中间调的大块反差
@@ -212,40 +251,33 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
     if any(k in o for k in ("hsl", "saturation", "vibrance", "split")):
         h = _hsv(x)
         if "hsl" in o:                                             # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
-            w = _band_weights(h[..., 0])
-            names = list(HSL_BANDS)
-            dh = sum(w[..., i] * o["hsl"].get(n, [0, 0, 0])[0] for i, n in enumerate(names))
-            ds = sum(w[..., i] * o["hsl"].get(n, [0, 0, 0])[1] for i, n in enumerate(names))
-            dl = sum(w[..., i] * o["hsl"].get(n, [0, 0, 0])[2] for i, n in enumerate(names))
-            h[..., 0] = (h[..., 0] + dh) % 360
-            h[..., 1] = np.clip(h[..., 1] * (1 + ds), 0, 1)
-            h[..., 2] = np.clip(h[..., 2] * (1 + 0.5 * dl * h[..., 1]), 0, 1)
+            _adjust_hsl(h, o["hsl"])
         if o.get("vibrance"):                                      # 低饱和的颜色加得多
             h[..., 1] = np.clip(h[..., 1] * (1 + o["vibrance"] * (1 - h[..., 1])), 0, 1)
         if o.get("saturation") is not None and o.get("saturation") != 0:
             h[..., 1] = np.clip(h[..., 1] * (1 + o["saturation"]), 0, 1)
         x = _rgb(h)
-        if "split" in o:                                           # 分离色调：{"shadow": [色相, 强度], "highlight": [...], "balance": -1..1}
-            sp = o["split"]
-            L = _luma(x)[..., None]
-            bal = sp.get("balance", 0.0)
-            mh = np.clip((L - 0.5 + 0.25 * bal) * 2, 0, 1)
-            ms = np.clip((0.5 + 0.25 * bal - L) * 2, 0, 1)
-            for key, m in (("shadow", ms), ("highlight", mh)):
-                if key in sp and sp[key][1] > 0:
-                    hue, s = sp[key]
-                    tint = _rgb(np.array([[[hue, 1.0, 1.0]]], np.float32))[0, 0]
-                    x = x + m * s * 0.35 * (tint - x.mean(-1, keepdims=True)) * (1 - np.abs(2 * L - 1) * 0.5)
-    if o.get("grade"):                                             # 三区着色
-        x = _grade(x, o["grade"])
+    if "split" in o or o.get("grade"):
+        for block in _blocks(x):
+            if "split" in o:                                       # 分离色调：{"shadow": [色相, 强度], "highlight": [...], "balance": -1..1}
+                block[:] = _split(block, o["split"])
+            if o.get("grade"):                                     # 三区着色
+                block[:] = _grade(block, o["grade"])
     if o.get("sharpen"):                                           # 0..1
         x = np.clip(_sharpen(x, max(0.0, float(o["sharpen"]))), 0, 1)
     if o.get("bw"):                                                # 黑白：按颜色加权混合（默认橙色滤镜）
         mix = np.array(o["bw"] if isinstance(o["bw"], list) else [0.35, 0.55, 0.10], np.float32)
-        x = np.repeat((x @ mix)[..., None], 3, -1)
+        x = x @ mix
     if o.get("glow"):                                              # 柔光 / 梦核
         b = cv2.GaussianBlur(x, (0, 0), max(x.shape[:2]) / 80)
-        x = 1 - (1 - x) * (1 - o["glow"] * b)
+        # x 是本次调整的私有副本。复用两块缓冲区，黑白图只模糊一次。
+        b *= o["glow"]
+        np.subtract(1, b, out=b)
+        np.subtract(1, x, out=x)
+        x *= b
+        np.subtract(1, x, out=x)
+    if o.get("bw"):
+        x = np.repeat(x[..., None], 3, -1)
     if o.get("vignette"):                                          # -1..1，负 = 压暗四角
         hh, ww = x.shape[:2]
         yy, xx = np.mgrid[0:hh, 0:ww]
@@ -256,7 +288,7 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         n = cv2.GaussianBlur(rng.normal(0, 1, x.shape[:2]).astype(np.float32), (0, 0), 0.7)
         L = _luma(x)[..., None]
         x = x + o["grain"] * 0.08 * n[..., None] * (1 - np.abs(2 * L - 1))
-    return np.clip(x, 0, 1).astype(np.float32)
+    return np.clip(x, 0, 1, out=x).astype(np.float32, copy=False)
 
 
 def apply_lut(x: np.ndarray, lut: np.ndarray) -> np.ndarray:
