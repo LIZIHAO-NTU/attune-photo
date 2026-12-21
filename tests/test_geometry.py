@@ -59,3 +59,17 @@ def test_level_angle_none_without_lines():
     rng = np.random.default_rng(0)
     im = Image.fromarray((rng.random((300, 400, 3)) * 40 + 100).astype(np.uint8))
     assert G.level_angle(im) is None
+
+def test_level_angle_low_angle_building():
+    """仰拍的楼：竖线向上汇聚成梯形，不能当成歪；整张再歪 1.5° 时要认出来。"""
+    def keystone(tilt):
+        im = Image.new("RGB", (900, 600), (190, 200, 210))
+        d = ImageDraw.Draw(im)
+        for xb in (100, 230, 360, 540, 670, 800):
+            k = (560 - 60) / (560 + 900)
+            xt, xt2 = xb + (450 - xb) * k, xb + 30 + (450 - xb - 30) * k
+            d.polygon([(xb, 560), (xb + 30, 560), (xt2, 60), (xt, 60)], fill=(50, 45, 40))
+        return im.rotate(-tilt, resample=Image.Resampling.BICUBIC, fillcolor=(190, 200, 210))
+    assert abs(G.level_angle(keystone(0)) or 0) < 0.3
+    a = G.level_angle(keystone(1.5))
+    assert a is not None and abs(a - 1.5) < 0.3

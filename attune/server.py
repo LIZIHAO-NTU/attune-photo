@@ -425,7 +425,8 @@ class App:
         from .compose import ComposePref, suggest_crop
         im = load_preview(self.path_of(sid), 1000)
         W, H = im.size
-        ang0, why = G.decide(G.find_lines(im))
+        _li = G.level_info(im)
+        ang0, why = _li["angle"], _li["why"]
         ang = ang0 or 0.0
         p = self.profile.dir / "compose.json"
         pref = ComposePref(**json.loads(p.read_text("utf-8"))) if p.exists() else ComposePref.neutral()
@@ -491,9 +492,9 @@ HTML = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>同
  --pick:#3fb36b;--near:#e0a43a;--rej:#d65151;--sel:#5aa7ff}
 [data-theme="film"]{--bg:#17140f;--card:#211d16;--panel:#1d1913;--hd:#1a1611ee;--btn:#2a241c;--line:#3a3228;--box:#1f1b15;--input:#120f0b;
  --fg:#efe6d8;--mut:#c2b6a3;--accent:#e8b46a;--on-acc:#17140f;--tab-on:#4a3a22;--tab-on-line:#8a6a3a;--strip:#0b0a08;--hole:#3a332a;--img:#0b0a08;--why:#e2d6c3;--sel:#e8b46a}
-[data-theme="light"]{--bg:#f6f5f2;--card:#ffffff;--panel:#efede8;--hd:#f6f5f2ee;--btn:#ffffff;--line:#d8d4cc;--box:#ffffff;--input:#ffffff;
- --fg:#1d1c1a;--mut:#5f5b55;--accent:#2f5bd3;--on-acc:#ffffff;--tab-on:#dfe6fb;--tab-on-line:#9fb3ee;--strip:#2a2723;--hole:#5a554d;--img:#e9e6e0;--why:#3d3a36;
- --pick:#1f8a4c;--near:#b8790f;--rej:#c03b3b;--sel:#2f5bd3}
+[data-theme="light"]{--bg:#f3eee4;--card:#fbf8f2;--panel:#ebe4d7;--hd:#f3eee4ee;--btn:#fbf8f2;--line:#dcd3c3;--box:#fbf8f2;--input:#fdfbf7;
+ --fg:#1f1b16;--mut:#6b6358;--accent:#7a4b2a;--on-acc:#fbf8f2;--tab-on:#eadcc8;--tab-on-line:#b8987a;--strip:#2a241e;--hole:#5a5045;--img:#e6dece;--why:#3d3730;
+ --pick:#3d7a4a;--near:#a8701a;--rej:#a8402f;--sel:#7a4b2a}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;transition:background .2s,color .2s}
 header{position:sticky;top:0;z-index:5;background:var(--hd);backdrop-filter:blur(6px);padding:10px 16px;display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line)}
 header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
@@ -503,11 +504,19 @@ input,select{background:var(--input);color:var(--fg);border:1px solid var(--line
 /* 系统控件跟着主题走：滚动条细、半透明，鼠标放上去才明显；单选、复选、下拉都用主题色 */
 :root,[data-theme="dark"]{color-scheme:dark;--sb:#ffffff1f;--sb-h:#ffffff55}
 [data-theme="film"]{color-scheme:dark;--sb:#e8d8be22;--sb-h:#e8d8be5c}
-[data-theme="light"]{color-scheme:light;--sb:#0000001f;--sb-h:#00000052}
+[data-theme="light"]{color-scheme:light;--sb:#5a40282a;--sb-h:#5a402866}
 *{scrollbar-width:thin;scrollbar-color:var(--sb) transparent}
 *:hover{scrollbar-color:var(--sb-h) transparent}
 input[type=radio],input[type=checkbox],input[type=range],progress{accent-color:var(--accent)}
-input[type=radio],input[type=checkbox]{width:14px;height:14px;vertical-align:-2px;margin:0 4px 0 0;cursor:pointer}
+/* 单选、复选都画成方框：不用浏览器自带的蓝色圆点 */
+input[type=radio],input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:15px;height:15px;margin:0 4px 0 0;vertical-align:-3px;cursor:pointer;
+ border:1.5px solid var(--mut);border-radius:3px;background:var(--input);display:inline-grid;place-content:center;transition:border-color .15s,background .15s}
+input[type=radio]:hover,input[type=checkbox]:hover{border-color:var(--fg)}
+input[type=radio]:checked{border-color:var(--accent)}
+input[type=radio]:checked::after{content:"";width:7px;height:7px;border-radius:1px;background:var(--accent)}
+input[type=checkbox]:checked{border-color:var(--accent);background:var(--accent)}
+input[type=checkbox]:checked::after{content:"";width:4px;height:8px;margin-top:-2px;border:solid var(--on-acc);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.opt label:has(input:checked){color:var(--fg);font-weight:600}
 select{padding:5px 8px;cursor:pointer}select option{background:var(--panel);color:var(--fg)}
 input:where(:not([type=range],[type=radio],[type=checkbox])){padding:5px 8px}
 input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -557,7 +566,7 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .fs{position:sticky;bottom:-20px;z-index:2;display:flex;gap:4px;overflow-x:auto;padding:8px 6px;margin-top:10px;background:var(--strip);border-radius:4px;border-top:4px dotted var(--hole);border-bottom:4px dotted var(--hole);max-width:min(86vw,1200px)}
 .fs img{width:84px;height:56px;object-fit:cover;flex:none;cursor:pointer;opacity:.6;border:2px solid transparent;border-radius:2px}
 .fs img.sel{opacity:.85}.fs img:hover{opacity:1}.fs img.cur{opacity:1;border-color:var(--accent)}
-:root,[data-theme="dark"]{--stage:#202125}[data-theme="film"]{--stage:#100e0b}[data-theme="light"]{--stage:#cfcbc4}
+:root,[data-theme="dark"]{--stage:#202125}[data-theme="film"]{--stage:#100e0b}[data-theme="light"]{--stage:#e2d9c9}
 
 .hrow{flex-basis:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 /* ---- 调整 / 导出：左边照片，右边一竖栏功能 ---- */
@@ -622,11 +631,13 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .chk2{list-style:none;padding:0;margin:0;font-size:12px}.chk2 li{display:flex;gap:8px;margin:5px 0}.chk2 .i{flex:none;width:16px;text-align:center}
 .chk2 .ok{color:var(--pick)}.chk2 .warn{color:var(--near)}.chk2 .bad{color:var(--rej)}
 .bar{height:6px;border-radius:3px;background:var(--input);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
-.opt{display:flex;flex-direction:column;gap:4px;font-size:12px}.opt label{display:flex;gap:8px;align-items:baseline}
+.opt{display:flex;flex-direction:column;gap:4px;font-size:12px}.opt label{display:flex;gap:8px;align-items:flex-start;cursor:pointer;padding:3px 6px;border-radius:6px}.opt label:hover{background:var(--btn)}
+.opt label input{margin-top:2px}
 </style></head><body>
 <div id="app"></div>
 <div class="modal" id="m"><div class="box" id="mb"></div></div>
 <script>
+{const t=new URLSearchParams(location.search).get('theme');if(['film','dark','light'].includes(t))localStorage.setItem('theme',t)}
 document.documentElement.dataset.theme=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'film');
 const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -658,7 +669,7 @@ function modal(html){$('#mb').innerHTML=html+'<p style="text-align:right"><butto
 function closeM(){$('#m').classList.remove('on')}
 async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
-const THEMES=[['film','胶片','#e8b46a'],['dark','暗色','#3a3d48'],['light','亮色','#ffffff']];
+const THEMES=[['film','胶片','#e8b46a'],['dark','暗色','#3a3d48'],['light','亮色','#efe6d6']];
 function curTheme(){return localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'film')}
 const SEGPOS={};
 function segS(id,items,cur,label,click){const k=Math.max(0,items.findIndex(x=>x[0]===cur)),from=SEGPOS[id]??k;SEGPOS[id]=k;
@@ -818,7 +829,7 @@ let PAGE='home',E=null;const Z={s:1,x:0,y:0,W:0,H:0,nat:0,hi:false,fit:true};
 const enc=encodeURIComponent;
 Object.assign(HELP,{
  crop:`<h2>裁剪与拉直</h2><p>拖动框的边和角调整裁剪；选一个比例后框会锁定比例。角度滑块用来拉直，转动后框会自动缩小，保证四角没有空白。</p><p>原图不会被改动：裁剪只在预览和导出时生效，随时可以回来改。Enter 完成，Esc 取消。</p>`,
- aicrop:`<h2>按你的习惯裁剪</h2><p>先试着自动拉直（看楼边、柱子这类竖直的线；把握不够就不转，交给你手动拉），再按<b>你自己</b>的构图习惯给出几种裁法：比如你喜欢主体更紧、放在三分线、地平线偏低……</p><p>这些习惯来自你的构图小测，不是别人的审美。还没学到的时候，它只帮你拉直，不替你决定怎么裁。全部在你的电脑上计算。</p>`,
+ aicrop:`<h2>按你的习惯裁剪</h2><p>先试着自动拉直（找楼边、柱子这类竖直线共同的「消失点」，仰拍造成的梯形不会被当成歪；把握不够就不转，交给你手动拉），再按<b>你自己</b>的构图习惯给出几种裁法：比如你喜欢主体更紧、放在三分线、地平线偏低……</p><p>这些习惯来自你的构图小测，不是别人的审美。还没学到的时候，它只帮你拉直，不替你决定怎么裁。全部在你的电脑上计算。</p>`,
  editkeys:`<h2>调整页快捷键</h2><p>← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Esc 回到选片</p><p>滚轮缩放，按住拖动照片；双击滑块的名字复位。</p>`,
  outsharp:`<h2>输出锐化</h2><p>照片缩小以后会显得有点软，导出时补一点锐化可以抵消。</p><p><b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。</p><p>调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。</p>`,
  origcopy:`<h2>复制原片</h2><p>把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。</p><p>原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。</p><p>同时导出成片和原片时，会分成「成片」「原片」两个文件夹。</p>`,

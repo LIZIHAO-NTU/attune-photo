@@ -186,13 +186,150 @@ def decide(L: dict, r: dict = RULES) -> tuple[float | None, str]:
 
 
 def level_info(im: Image.Image) -> dict:
-    a, why = decide(find_lines(im))
+    a, why = decide_vp(vp_stats(im))
     return dict(angle=a, why=why)
 
 
 def level_angle(im: Image.Image) -> float | None:
     """自动拉直要逆时针转的角度；把握不够返回 None（界面提示「这张不可用，请手动拉直」）。"""
-    return decide(find_lines(im))[0]
+    return level_info(im)["angle"]
+
+
+# ---------- 自动拉直（第二版）：竖直方向的消失点 ----------
+# 思路来自公开的做法：ShiftN / darktable「旋转与透视」模块、Lee 等人的 Automatic Upright Adjustment（CVPR 2012）。
+# 现实里竖直的线（楼边、柱子、门框）拍出来会汇聚到同一个「消失点」。仰拍、俯拍只会让它们汇聚，
+# 不会让画面「歪」；只有相机横向歪了，消失点才会偏离画面正中的竖直线。所以：
+#   1. 找出所有接近竖直的线段；
+#   2. 用随机抽样（RANSAC）找出它们共同的消失点，不汇聚到那里的线（树枝、斜的招牌）当作杂线丢掉；
+#   3. 画面中心指向消失点的方向和正上方的夹角，就是要转的角度。
+# 这里是按论文和公开说明自己写的，没有复制任何代码。
+
+# 在开发者 1164 张原片上检验（2026-12-21）：开发者自己拉直过的照片里，给出建议的约四分之一，方向对 98%；
+# 抽查「开发者没转、这里却建议转」的照片，多数确实有一点歪；明显错的是大角度仰拍和近距离的物件，所以加了下面两条限制。
+VP_RULES = dict(min_inliers=10, min_len=0.9, min_spread=0.5, min_frac=0.7, max_std=0.35, max_angle=3.0, tol_deg=0.8,
+                steep_conv=0.5, steep_max=2.0)
+
+
+def _segments(im: Image.Image):
+    import cv2
+    g = cv2.cvtColor(np.asarray(im.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    s = 1000 / max(g.shape)
+    if s < 1:
+        g = cv2.resize(g, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    H, W = g.shape
+    seg = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD).detect(g)[0]
+    return (np.zeros((0, 4), np.float64) if seg is None else seg[:, 0].astype(np.float64)), W, H
+
+
+def _vp_fit(P1, P2, w, iters=400, tol=0.8, rng=None):
+    """P1/P2：线段两端（已居中、按长边归一）。返回 (消失点齐次坐标, 内点掩码)。"""
+    rng = rng or np.random.default_rng(0)
+    n = len(w)
+    ones = np.ones((n, 1))
+    L = np.cross(np.hstack([P1, ones]), np.hstack([P2, ones]))
+    L /= np.linalg.norm(L[:, :2], axis=1, keepdims=True) + 1e-12
+    mid, d = (P1 + P2) / 2, P2 - P1
+    d /= np.linalg.norm(d, axis=1, keepdims=True) + 1e-12
+    ct = math.cos(math.radians(tol))
+
+    def inl(v):
+        # 中点指向消失点的方向和线段方向的夹角
+        if abs(v[2]) < 1e-9:
+            t = np.tile(v[:2] / (np.linalg.norm(v[:2]) + 1e-12), (n, 1))
+        else:
+            t = v[:2] / v[2] - mid
+            t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-12
+        return np.abs((t * d).sum(1)) >= ct
+
+    p = w / w.sum()
+    best, bm = None, None
+    for _ in range(iters):
+        i, j = rng.choice(n, 2, replace=False, p=p)
+        v = np.cross(L[i], L[j])
+        if np.linalg.norm(v) < 1e-12:
+            continue
+        m = inl(v)
+        sc = w[m].sum()
+        if bm is None or sc > w[bm].sum():
+            best, bm = v, m
+    if best is None:
+        return None, np.zeros(n, bool)
+    for _ in range(2):                                   # 用所有内点做最小二乘，再重新找内点
+        A = L[bm] * np.sqrt(w[bm])[:, None]
+        v = np.linalg.svd(A.T @ A)[2][-1]
+        m = inl(v)
+        if m.sum() < 2:
+            break
+        best, bm = v, m
+    return best, bm
+
+
+def _roll_of(v) -> float:
+    """画面中心指向（上方的）消失点的方向偏离正上方多少度：顶端向右偏为正。"""
+    if abs(v[2]) < 1e-9:
+        dx, dy = v[0], v[1]
+    else:
+        dx, dy = v[0] / v[2], v[1] / v[2]
+    if dy > 0:                                           # 消失点在下方（俯拍）：方向反过来看
+        dx, dy = -dx, -dy
+    return math.degrees(math.atan2(dx, -dy))
+
+
+def vp_stats(im: Image.Image) -> dict:
+    seg, W, H = _segments(im)
+    S = max(W, H)
+    out = dict(W=W, H=H, n=0)
+    if len(seg) == 0:
+        return out
+    x1, y1, x2, y2 = seg.T
+    dx, dy = x2 - x1, y2 - y1
+    ln = np.hypot(dx, dy)
+    ang = np.degrees(np.arctan2(np.abs(dx), np.abs(dy)))   # 偏离竖直多少度
+    k = (ang <= 25) & (ln >= 0.04 * S)
+    out["n"] = int(k.sum())
+    if k.sum() < 4:
+        return out
+    c = np.array([W / 2, H / 2])
+    P1 = (np.stack([x1[k], y1[k]], 1) - c) / S
+    P2 = (np.stack([x2[k], y2[k]], 1) - c) / S
+    w = ln[k] / S
+    v, m = _vp_fit(P1, P2, w)
+    if v is None:
+        return out
+    roll = _roll_of(v)
+    # 稳不稳：随机去掉三成内点重新拟合 12 次，看角度抖多少
+    rng = np.random.default_rng(1)
+    idx = np.flatnonzero(m)
+    rolls = []
+    for _ in range(12):
+        sub = rng.choice(idx, max(2, int(len(idx) * 0.7)), replace=False)
+        A = np.cross(np.hstack([P1[sub], np.ones((len(sub), 1))]), np.hstack([P2[sub], np.ones((len(sub), 1))]))
+        A /= np.linalg.norm(A[:, :2], axis=1, keepdims=True) + 1e-12
+        A = A * np.sqrt(w[sub])[:, None]
+        rolls.append(_roll_of(np.linalg.svd(A.T @ A)[2][-1]))
+    mx = ((P1[m, 0] + P2[m, 0]) / 2) * S / W + 0.5         # 内点在画面横向的位置 0..1
+    out.update(roll=round(roll, 3), inl=int(m.sum()), inl_len=round(float(w[m].sum() * S / H), 3),
+               frac=round(float(w[m].sum() / w.sum()), 3), spread=round(float(mx.max() - mx.min()), 3),
+               std=round(float(np.std(rolls)), 3),
+               conv=round(float(0 if abs(v[2]) < 1e-9 else 1 / (abs(v[1] / v[2]) + 1e-9)), 3))   # 汇聚程度（仰拍越多越大）
+    return out
+
+
+def decide_vp(st: dict, r: dict = VP_RULES) -> tuple[float | None, str]:
+    if st.get("roll") is None or st.get("inl", 0) < r["min_inliers"]:
+        return None, "画面里没有足够的竖直线（楼边、柱子、门框），没法判断哪边是正的"
+    if st["inl_len"] < r["min_len"] or st["spread"] < r["min_spread"]:
+        return None, "竖直的线太少或者都挤在一处，判断不可靠"
+    if st["frac"] < r["min_frac"]:
+        return None, "竖直方向的线互相矛盾（多半是树枝、斜的招牌），判断不可靠"
+    if st["std"] > r["max_std"]:
+        return None, "竖直的线算出来的角度不稳定，判断不可靠"
+    a = st["roll"]
+    if st.get("conv", 0) > r["steep_conv"] and abs(a) > r["steep_max"]:
+        return None, "仰拍或俯拍得比较厉害，竖线本来就是斜的，判断不可靠"
+    if abs(a) > r["max_angle"]:
+        return None, f"算出来要转 {abs(a):.1f}°，超过 {r['max_angle']:g}°，多半是故意斜拍的"
+    return (round(a, 2) if abs(a) >= 0.15 else 0.0), "竖直的线（楼边、柱子）汇聚的方向"
 
 
 ASPECTS = {"原比例": None, "自由": 0, "1:1": 1.0, "4:5": 0.8, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}
