@@ -802,7 +802,7 @@
   "这一类要先安装识别模型": "This kind needs a recognition model that isn't installed yet",
   "<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。": "<b>Several masks</b> apply from top to bottom, and their effects add up where they overlap. When you sync to other photos, selections such as sky and subject are found again in each photo.",
   "<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。": "<b>Add, subtract, intersect</b>: a mask can be built from several parts. For example, subtract a spire you brushed from Sky, or intersect Sky with a linear gradient to darken only its upper half.",
-  "M 打开或关闭 · O 显示选区 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分": "M open or close · O show selection · [ ] brush size · X paint or erase · hold Alt to erase · hold Space to pan · Delete remove this part",
+  "M 打开或关闭 · O 显示选区 · Shift+O 换选区颜色 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分": "M open or close · O show selection · Shift+O change overlay colour · [ ] brush size · X paint or erase · hold Alt to erase · hold Space to pan · Delete remove this part",
   "{name}的组合方式": "How {name} combines",
   "一个蒙版最多 20 个部分。": "A mask can have up to 20 parts.",
   "一张照片最多 20 个蒙版。": "A photo can have up to 20 masks.",
@@ -1032,5 +1032,6 @@
   "（反选）": " (inverted)",
   "复制并反选": "Duplicate and invert",
   "复制一份并反选，例如选了天空，反过来就是地面": "Duplicate and invert: select the sky, and the copy covers the ground",
-  "你调这类蒙版通常是：{ops}（{n} 张）。": "You usually set this kind of mask to: {ops} ({n} photo[s:n])."
+  "你调这类蒙版通常是：{ops}（{n} 张）。": "You usually set this kind of mask to: {ops} ({n} photo[s:n]).",
+  "换一种选区颜色（Shift+O）": "Change overlay colour (Shift+O)"
 }

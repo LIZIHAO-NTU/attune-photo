@@ -200,3 +200,4 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 .pano-pick img{height:80px;border-radius:3px;display:block;outline:2px solid transparent}
 .pano-pick input{position:absolute;left:4px;top:4px}
 .pano-pick input:checked+img{outline-color:var(--acc,#d88a3a)}
+.mi.movc{width:18px;height:18px;min-width:18px;padding:0;border-radius:3px;background:var(--c);opacity:.8;border:1px solid var(--line,#888);margin-left:4px;vertical-align:middle}

@@ -42,7 +42,11 @@ const shapeOf=()=>JSON.stringify(E.m.map(m=>[m.id,m.parts.map(p=>({...p,mode:0,o
 async function maskCheck(){const e=E,key=shapeOf();if(!e.m.length||!e.mt||e.mck===key)return;e.mck=key;
  let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt,t:noiseOps(e)})}catch{return}
  if(E!==e||!r.parts)return;e.mc={};for(const p of r.parts)e.mc[p.part]=p;if(e.tool==='mask'&&!MDRAG)edPanel()}
-function maskOverlay(){const o=$('#mov');if(!o||!E)return;const m=curM(),on=E.tool==='mask'&&E.ov&&m&&m.parts.length&&E.mt;
+// 选区叠加色：拍红墙、红花时红色看不清，可以换成绿、蓝、白（Shift+O），记在本机
+const MOVC=['#f03c32','#2ed06e','#3c8cff','#ffffff'];
+function movColor(){return MOVC[(+localStorage.getItem('movc')||0)%MOVC.length]}
+function movNext(){localStorage.setItem('movc',((+localStorage.getItem('movc')||0)+1)%MOVC.length);const o=$('#mov');if(o)o.style.background=movColor();if(E&&E.tool==='mask')edPanel()}
+function maskOverlay(){const o=$('#mov');if(!o||!E)return;o.style.background=movColor();const m=curM(),on=E.tool==='mask'&&E.ov&&m&&m.parts.length&&E.mt;
  maskHandles();if(!on){o.style.display='none';E.mou='';return}
  const n=noiseOps(E),u=`/mask/${E.id}?m=${E.mt}&k=${enc(m.id)}`+(Object.keys(n).length?'&t='+enc(JSON.stringify(n)):'')+geoQ();if(E.mou===u){o.style.display='block';mcanClear();return}
  E.mou=u;const im=new Image();im.onload=()=>{if(!E||E.mou!==u)return;o.style.maskImage=o.style.webkitMaskImage=`url("${u}")`;o.style.display='block';mcanClear()};im.src=u}
@@ -80,7 +84,7 @@ function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
  const grid=fn=>`<p class="small mut">${t("自动识别")}</p><div class="mgrid">${AUTO_KINDS.map(k=>`<button ${ok(k)?'':'disabled'} title="${ok(k)?'':t("要先安装识别模型")}" onclick="${fn}('${k}')">${K[k]}</button>`).join('')}</div>
   <p class="small mut">${t("自己选")}</p><div class="mgrid">${HAND_KINDS.map(k=>`<button onclick="${fn}('${k}')">${K[k]}</button>`).join('')}</div>`;
  const eye=(on,call,name)=>`<button class="mi" ${pressed(on)} aria-label="${t("显示或隐藏：{name}",{name:esc(name)})}" title="${t("显示或隐藏")}" onclick="${call}">${on?'●':'○'}</button>`;
- let h=`<section><h3>${t("蒙版")} <span class="q" ${action(t("蒙版说明"))} onclick="event.stopPropagation();helpM('mask')">?</span><span class="grow"></span>${m?`<button class="${E.ov?'on':''}" ${pressed(E.ov)} title="${t("用红色显示选中的地方（O）")}" onclick="E.ov=!E.ov;edPanel();maskOverlay()">${t("显示选区")}</button>`:''}</h3>
+ let h=`<section><h3>${t("蒙版")} <span class="q" ${action(t("蒙版说明"))} onclick="event.stopPropagation();helpM('mask')">?</span><span class="grow"></span>${m?`<button class="${E.ov?'on':''}" ${pressed(E.ov)} title="${t("用红色显示选中的地方（O）")}" onclick="E.ov=!E.ov;edPanel();maskOverlay()">${t("显示选区")}</button><button class="mi movc" style="--c:${movColor()}" title="${t("换一种选区颜色（Shift+O）")}" aria-label="${t("换一种选区颜色（Shift+O）")}" onclick="movNext()"></button>`:''}</h3>
   ${E.m.map(x=>{const n=maskName(x);return `<div class="mrow ${x.id===E.mk?'on':''}">${eye(x.on,`maskSet(E.m.find(m=>m.id==='${x.id}'),'on',${!x.on})`,n)}<button class="mname" aria-expanded="${x.id===E.mk}" data-focus="mask-${x.id}" onclick="maskPick('${x.id}')">${esc(n)}</button><button class="mi" aria-label="${t("删除：{name}",{name:esc(n)})}" title="${t("删除")}" onclick="maskDel('${x.id}')">✕</button></div>`}).join('')}
   ${m?`<p><button onclick="E.mk='';E.mp='';edPanel();maskOverlay()">${t("＋ 新建蒙版")}</button></p>`:grid('maskNew')+`<p class="small mut">${t("常用搭配")}</p><div class="mgrid two">${RECIPES().map(([n,k],i)=>`<button ${ok(k)?'':'disabled'} onclick="const r=RECIPES()[${i}];E.ov=false;maskNew(r[1],r[2],r[3])">${n}</button>`).join('')}</div>`}</section>`;
  if(!m)return h;
@@ -162,6 +166,7 @@ async function maskSample(p,x,y){if(x<0||y<0||x>1||y>1)return;const e=E,r=await 
 function maskKey(e){const k=e.key,p=curP();
  if(k==='Escape'){if(E.mdraw){E.mdraw='';maskHandles()}else setTool('tone');return true}
  if(k==='m'||k==='M'){setTool('tone');return true}
+ if(k==='O'&&e.shiftKey){movNext();return true}
  if((k==='o'||k==='O')&&curM()){E.ov=!E.ov;edPanel();maskOverlay();return true}
  if(k==='['||k===']'){BR.r=Math.min(.2,Math.max(.002,BR.r*(k==='['?.85:1.18)));edPanel();return true}
  if((k==='x'||k==='X')&&isStroke(p)){BR.e=BR.e?0:1;edPanel();return true}
