@@ -112,9 +112,13 @@ class App:
         self.jobs[jid] = job
         return jid
 
-    def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None, version: str | None = None) -> str:
+    def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None, version: str | None = None,
+                     size: int = 3000, quality: int = 95, naming: str = "stem", ids: list | None = None) -> str:
         from .exporter import ExportJob
-        ids = overrides = None
+        overrides = None
+        if ids is not None:
+            rec = self.projects.get(pid)
+            ids = [int(i) for i in ids if int(i) in set(rec["shots"])]
         if nine:
             nj = self.jobs[nine]
             st = nj.state
@@ -122,7 +126,8 @@ class App:
             overrides = {sid: dict(style=nj.style, strength=nj.strength, delta=st["deltas"][str(sid)],
                                    name=f"{k + 1:02d}") for k, sid in enumerate(ids)}
             self.profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
-        job = ExportJob(self, pid, folder, xmp=xmp, ids=ids, overrides=overrides, version=version).start()
+        job = ExportJob(self, pid, folder, size=size, xmp=xmp, ids=ids, overrides=overrides, version=version,
+                        quality=quality, naming=naming).start()
         jid = "e" + str(int(time.time() * 1000))
         self.jobs[jid] = job
         return jid
@@ -174,7 +179,9 @@ class App:
                     versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
                     active_version=rec["active_version"],
                     edited=sorted(int(k) for k in V.get(rec)["edits"]),
-                    edits=V.get(rec)["edits"], version_default=V.get(rec)["default"])
+                    edits=V.get(rec)["edits"], version_default=V.get(rec)["default"],
+                    vedits={v["id"]: dict(edits=v["edits"], default=v["default"]) for v in rec["versions"]},
+                    export_dir=str(Path.home() / "Pictures" / "同调导出" / rec["name"]))
 
     def project_summary(self, p: dict, events: list | None = None) -> dict:
         """主页「胶片时间线」用：拍摄日期、拍摄参数范围、6 张代表缩略图。"""
@@ -325,9 +332,11 @@ class App:
             e, _, _ = self.cat.features([sid])
         return suggest(e[0], Ep, past)
 
-    def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None) -> bytes:
+    def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
+             crop: dict | None = None) -> bytes:
+        from . import geometry as G
         from .styles import apply, apply_ops
-        x = self.base_render(sid, size)
+        x = G.apply(self.base_render(sid, size), crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
         if style and style != "本色":
             x = apply(x, self.find_style(style), strength)
         if tweak:
@@ -335,6 +344,34 @@ class App:
         buf = io.BytesIO()
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
         return buf.getvalue()
+
+    def original(self, sid: int, size: int = 1400, crop: dict | None = None) -> bytes:
+        """相机直出（内嵌预览），套上和调整后一样的裁剪，方便左右对比。"""
+        from . import geometry as G
+        im = G.apply_pil(load_preview(self.path_of(sid), size), crop)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=90)
+        return buf.getvalue()
+
+    def crop_suggest(self, sid: int, aspect: float | None) -> dict:
+        """「按你的习惯裁剪」：先自动拉直，再按你学到的构图偏好给 3 个裁法。
+        没学到偏好时只拉直、不替你做主（如实告诉你需要先做构图小测）。"""
+        from . import geometry as G
+        from .compose import ComposePref, suggest_crop
+        im = load_preview(self.path_of(sid), 1000)
+        W, H = im.size
+        ang0 = G.level_angle(im)
+        ang = ang0 or 0.0
+        p = self.profile.dir / "compose.json"
+        pref = ComposePref(**json.loads(p.read_text("utf-8"))) if p.exists() else ComposePref.neutral()
+        rot = G.apply_pil(im, dict(x=0, y=0, w=1, h=1, angle=ang)) if ang else im
+        out = []
+        for c, score in suggest_crop(rot, pref, aspect or W / H):
+            f = G.fit(dict(x=c.x, y=c.y, w=c.w, h=c.h, angle=ang), W, H)
+            if not any(abs(f["x"] - o["x"]) < 0.02 and abs(f["w"] - o["w"]) < 0.02 for o in out):
+                out.append(dict(f, label=c.label))
+        return dict(angle=ang0, crops=out, learned=pref.n > 0,
+                    describe=pref.describe() if pref.n else [], aspect=W / H)
 
     # ---------- 图片 ----------
     def path_of(self, sid: int) -> str:
@@ -438,6 +475,72 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .fs{position:sticky;bottom:-20px;z-index:2;display:flex;gap:4px;overflow-x:auto;padding:8px 6px;margin-top:10px;background:var(--strip);border-radius:4px;border-top:4px dotted var(--hole);border-bottom:4px dotted var(--hole);max-width:min(86vw,1200px)}
 .fs img{width:84px;height:56px;object-fit:cover;flex:none;cursor:pointer;opacity:.6;border:2px solid transparent;border-radius:2px}
 .fs img.sel{opacity:.85}.fs img:hover{opacity:1}.fs img.cur{opacity:1;border-color:var(--accent)}
+:root,[data-theme="dark"]{--stage:#202125}[data-theme="film"]{--stage:#100e0b}[data-theme="light"]{--stage:#cfcbc4}
+.pages{display:flex;gap:4px;align-items:center}.pages .tab{font-weight:600}
+.hrow{flex-basis:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+/* ---- 调整 / 导出：左边照片，右边一竖栏功能 ---- */
+.ed{height:100vh;display:flex;flex-direction:column}.ed header{position:static}
+.edmain{flex:1;display:flex;min-height:0}
+.left{flex:1;min-width:0;display:flex;flex-direction:column}
+.stage{flex:1;position:relative;overflow:hidden;background:var(--stage);cursor:grab;touch-action:none;user-select:none}
+.stage.drag{cursor:grabbing}.stage.cropping{cursor:default}
+.view{position:absolute;left:0;top:0;transform-origin:0 0}
+.view img{position:absolute;left:0;top:0;display:block;-webkit-user-drag:none;transform-origin:50% 50%}
+#oimg{display:none}.stage.cmp #oimg,.stage.hold #oimg{display:block}.stage.hold #oimg{clip-path:none!important}
+.split{position:absolute;top:0;bottom:0;width:0;border-left:2px solid #fffd;display:none;cursor:ew-resize;z-index:2}
+.split:before{content:"";position:absolute;left:-12px;top:0;bottom:0;width:22px}
+.stage.cmp .split{display:block}.stage.hold .split{display:none}
+.split span{position:absolute;top:10px;font-size:12px;padding:2px 8px;border-radius:10px;background:#000a;color:#fff;white-space:nowrap}
+.split span:first-child{right:10px}.split span:last-child{left:10px}
+.olabel{position:absolute;top:10px;left:10px;font-size:12px;padding:2px 10px;border-radius:10px;background:#000a;color:#fff;display:none}
+.stage.hold .olabel{display:block}
+.busy{position:absolute;top:10px;right:10px;width:16px;height:16px;border-radius:50%;border:2px solid #fff6;border-top-color:#fff;opacity:0;transition:opacity .2s;animation:spin .8s linear infinite}
+.busy.on{opacity:1}@keyframes spin{to{transform:rotate(360deg)}}
+.sbar{display:flex;align-items:center;gap:6px;padding:5px 10px;border-top:1px solid var(--line);background:var(--panel);font-size:12px;min-height:40px}
+.sbar button{font-size:12px;padding:3px 9px}.sbar .zp{min-width:44px;color:var(--mut)}
+.ico{width:34px;height:28px;padding:0!important;display:inline-grid;place-items:center}.ico.on{background:var(--tab-on);border-color:var(--tab-on-line)}
+.ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6}
+.left .fs{position:static;margin:0;max-width:none;border-radius:0;min-height:76px}
+.side{width:330px;flex:none;overflow-y:auto;background:var(--panel);border-left:1px solid var(--line)}
+.rail{width:48px;flex:none;display:flex;flex-direction:column;gap:6px;padding:10px 6px;background:var(--panel);border-left:1px solid var(--line);align-items:center}
+.rail button{width:36px;height:36px;padding:0;display:grid;place-items:center}.rail button.on{background:var(--tab-on);border-color:var(--tab-on-line)}
+.rail svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6}
+.histo{padding:10px 12px 6px;border-bottom:1px solid var(--line)}.histo canvas{width:100%;height:84px;display:block;background:var(--input);border-radius:4px}
+.histo .ex{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:5px;gap:6px}
+.side section{padding:10px 14px;border-bottom:1px solid var(--line)}
+.side h3{margin:0 0 8px;font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer;user-select:none}
+.side h3 .car{display:inline-block;transition:transform .15s;font-size:10px;color:var(--mut)}.side section.shut h3 .car{transform:rotate(-90deg)}
+.side section.shut .body{display:none}
+.sl{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:3px 0 7px;font-size:12px;align-items:center}
+.sl label{cursor:default}.sl output{min-width:48px;text-align:right;background:var(--input);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-variant-numeric:tabular-nums}
+.sl input[type=range]{grid-column:1/3;width:100%;margin:2px 0 0;-webkit-appearance:none;appearance:none;height:16px;background:transparent;border:none}
+.sl input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--track,var(--line))}
+.sl input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:var(--track,var(--line))}
+.sl input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:var(--fg);margin-top:-5px;border:2px solid var(--panel)}
+.sl input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--fg);border:2px solid var(--panel)}
+.sl.changed label{color:var(--accent)}
+.styles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.sty{padding:6px 2px;font-size:12px}
+.sty.on{background:var(--tab-on);border-color:var(--tab-on-line)}
+.small{font-size:12px}.side p{margin:.4em 0}.side .full{width:100%}.side input[type=text],.side input:not([type]){width:100%;padding:5px 7px}
+.seg{display:flex;flex-wrap:wrap;gap:4px}.seg button{font-size:12px;padding:3px 8px}.seg button.on{background:var(--tab-on);border-color:var(--tab-on-line)}
+.ai{display:flex;gap:8px;align-items:center;width:100%;justify-content:center;padding:8px;font-weight:600}
+.ai svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6}
+.cbox{position:absolute;outline:calc(1.5px*var(--inv,1)) solid #fff;box-shadow:0 0 0 99999px #000b;cursor:move;
+ background-image:linear-gradient(#fff6,#fff6),linear-gradient(#fff6,#fff6),linear-gradient(90deg,#fff6,#fff6),linear-gradient(90deg,#fff6,#fff6);
+ background-size:100% calc(1px*var(--inv,1)),100% calc(1px*var(--inv,1)),calc(1px*var(--inv,1)) 100%,calc(1px*var(--inv,1)) 100%;
+ background-position:0 33.33%,0 66.67%,33.33% 0,66.67% 0;background-repeat:no-repeat}
+.cbox b{position:absolute;width:calc(14px*var(--inv,1));height:calc(14px*var(--inv,1));background:#fff;border:calc(1px*var(--inv,1)) solid #000;margin:calc(-7px*var(--inv,1)) 0 0 calc(-7px*var(--inv,1))}
+.cbox b[data-h=nw]{left:0;top:0;cursor:nwse-resize}.cbox b[data-h=n]{left:50%;top:0;cursor:ns-resize}.cbox b[data-h=ne]{left:100%;top:0;cursor:nesw-resize}
+.cbox b[data-h=e]{left:100%;top:50%;cursor:ew-resize}.cbox b[data-h=se]{left:100%;top:100%;cursor:nwse-resize}.cbox b[data-h=s]{left:50%;top:100%;cursor:ns-resize}
+.cbox b[data-h=sw]{left:0;top:100%;cursor:nesw-resize}.cbox b[data-h=w]{left:0;top:50%;cursor:ew-resize}
+.xgrid{flex:1;overflow:auto;padding:16px;display:flex;flex-wrap:wrap;gap:10px;align-content:flex-start}
+.xc{width:200px;background:var(--card);border-radius:8px;overflow:hidden;font-size:11px;color:var(--mut)}
+.xc img{width:100%;height:134px;object-fit:contain;background:var(--img);display:block}.xc div{padding:4px 8px;display:flex;gap:4px;flex-wrap:wrap}
+.pill{border-radius:8px;padding:0 6px;border:1px solid var(--line)}.pill.warn{border-color:var(--near);color:var(--near)}
+.chk2{list-style:none;padding:0;margin:0;font-size:12px}.chk2 li{display:flex;gap:8px;margin:5px 0}.chk2 .i{flex:none;width:16px;text-align:center}
+.chk2 .ok{color:var(--pick)}.chk2 .warn{color:var(--near)}.chk2 .bad{color:var(--rej)}
+.bar{height:6px;border-radius:3px;background:var(--input);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.opt{display:flex;flex-direction:column;gap:4px;font-size:12px}.opt label{display:flex;gap:8px;align-items:baseline}
 </style></head><body>
 <div id="app"></div>
 <div class="modal" id="m"><div class="box" id="mb"></div></div>
@@ -455,7 +558,7 @@ const HELP={
  <p>点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（设置里可以关闭学习。）</p>
  <p class="mut">我们不评判照片美不美，只学习你喜欢什么。</p>`,
  compare:`<h2>主体放大对比</h2><p>把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。</p>`,
- keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 调色 · ? 帮助</p>`,
+ keys:`<h2>快捷键</h2><p>← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 打开「调整」 · ? 帮助</p><p>「调整」页里还有更多快捷键，点那里的 ⌨ 查看。</p>`,
  migrate:`<h2>从老照片学习</h2><p>你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。</p>
  <p>学到的只是你自己的习惯，存在你的档案里；不会上传，也不会给别人用。之后你在界面里的每次增删还会继续更新它，新的不如旧的就不启用。</p>`,
  nine:`<h2>九图</h2><p>从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。</p>
@@ -478,7 +581,7 @@ function curTheme(){return localStorage.getItem('theme')||(matchMedia('(prefers-
 function setTheme(t){localStorage.setItem('theme',t);document.documentElement.dataset.theme=t;document.querySelectorAll('.theme button').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);b.setAttribute('aria-pressed',b.dataset.t===t)})}
 const themeBar=()=>`<span class="theme" role="group" aria-label="界面配色" title="界面配色">${THEMES.map(([k,n,c])=>`<button data-t="${k}" class="${curTheme()===k?'on':''}" aria-pressed="${curTheme()===k}" onclick="setTheme('${k}')"><i style="background:${c}"></i>${n}</button>`).join('')}</span>`;
 let HOME=null, HQ='';
-async function home(){
+async function home(){PAGE='home';route('');
  HOME=await api('/api/projects'); if(!HOME.experience){askExp();}
  const d=HOME;
  $('#app').innerHTML=`<header><h1>同调 <span class="mut" style="font-size:.7em;font-weight:400">Attune Photo</span></h1>
@@ -516,19 +619,6 @@ async function impGo(){const r=await api('/api/import',{folder:$('#impP').value,
   if(s.stage==='完成'){closeM();openP(s.project);return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导入没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导入…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">第一次分析每张照片要一点时间，之后会很快。</p>`;setTimeout(poll,800)};poll()}
-function expOpen(){$('#mb').innerHTML=`<h2>导出已选的 ${P.selected.length} 张</h2>
- <p>导出到这个文件夹（没有会自动新建）：</p>
- <p><input id="expP" style="width:min(70vw,640px);padding:6px;border-radius:6px" placeholder="例如 D:\\导出\\${esc(P.name)}"></p>
- <p><label><input type="checkbox" id="expX" checked> 同时写 .xmp 星级文件（Lightroom 可以直接读）</label></p>
- ${P.versions.length>1?`<p>导出哪组调色：<select id="expV" style="border-radius:6px;padding:4px">${P.versions.map(v=>`<option value="${v.id}" ${v.id===P.active_version?'selected':''}>${esc(v.name)}</option>`).join('')}</select></p>`:''}
- <p class="mut">按这组调色导出：调过的照片按你的调整，没调过的按这组的默认（「本色」）。导出的照片不带位置信息，原图不会被改动。</p>
- <p id="expMsg" class="mut"></p><p><button onclick="expGo()">开始导出</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on')}
-async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#expP').value,xmp:$('#expX').checked,version:$('#expV')?$('#expV').value:null});
- if(r.error){$('#expMsg').textContent=r.error;return}
- const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
-  if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
-  if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导出没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
-  $('#mb').innerHTML=`<h2>正在导出…</h2><p>${s.done} / ${s.total}</p>`;setTimeout(poll,800)};poll()}
 function migOpen(){$('#mb').innerHTML=`<h2>从老照片学习 <span class="q" onclick="modal(HELP.migrate)">?</span></h2>
  <p>如果你以前就有「相机原片」和「修好的成片」，指给我这两个文件夹，就能直接学到你的选片和调色习惯，不用从零做题。</p>
  <p>原片文件夹（存储卡备份，RAW 或 JPG）：<br>${inp('mgC','例如 D:\\\\相机备份\\\\2025')}</p>
@@ -597,29 +687,32 @@ async function openP(id){P=await api('/api/project?id='+id);render();firstTime('
 function groups(){const g=new Map();for(const it of P.items){if(!g.has(it.group))g.set(it.group,[]);g.get(it.group).push(it)}return [...g.values()]}
 function visible(it){return filter==='all'||it.status===filter||(filter==='sel'&&P.selected.includes(it.id))}
 function render(){
+ PAGE='cull';route('cull/'+P.id);
  const sel=new Set(P.selected),G=groups();
  const cnt=k=>P.items.filter(i=>i.status===k).length;
- let h=`<header><button onclick="home()">← 项目</button><h1>${esc(P.name)}</h1>
+ let h=`<header><button onclick="home()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('cull')}<span class="grow"></span>${themeBar()}<div class="hrow">
  <span class="tab ${filter==='all'?'on':''}" onclick="setF('all')">全部 ${P.items.length}</span>
  <span class="tab ${filter==='pick'?'on':''}" onclick="setF('pick')">推荐 ${cnt('pick')}</span>
  <span class="tab ${filter==='near'?'on':''}" onclick="setF('near')">差一点入选 ${cnt('near')}</span>
  <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
- <span class="mut" title="同一个项目可以有好几组调色，互不覆盖">调色版本</span>${P.versions.map(v=>`<span class="tab ${v.id===P.active_version?'on':''}" onclick="verAct('switch',{id:'${v.id}'})" ondblclick="verRen('${v.id}',${esc(JSON.stringify(v.name))})">${esc(v.name)}</span>`).join('')}<span class="tab" title="新建一组调色（不会覆盖现在这组）" onclick="verNew()">＋</span><span class="q" onclick="modal(HELP.versions)">?</span>
- <button onclick="reviewOpen()" title="这次拍摄的客观小结，想看再点">拍摄复盘</button><button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span>${themeBar()}</header>`;
+ ${verTabs()}
+ <button onclick="reviewOpen()" title="这次拍摄的客观小结，想看再点">拍摄复盘</button><button onclick="nineOpen()">九图</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></div></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
   ${g.length>1?`<button onclick="cmp(${g[0].group})">放大对比</button><span class="q" onclick="modal(HELP.compare)">?</span>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:'推荐',near:'差一点入选',reject:'技术问题'}[it.status];
    h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" onclick="tog(${it.id})" title="${it.name}">
-   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk${P.edited.includes(it.id)?' on':''}" title="${P.edited.includes(it.id)?'这组里已调过':'调色'}（G）" onclick="event.stopPropagation();lookOpen(${it.id})">调色</span>
+   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk${P.edited.includes(it.id)?' on':''}" title="${P.edited.includes(it.id)?'这组调色里已调过':'打开「调整」'}（G）" onclick="event.stopPropagation();lookOpen(${it.id})">调整</span>
    <div class="info">${it.name} · ${it.exif}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).join('；')}</div></div></div>`}
   h+='</div></div>'}
  $('#app').innerHTML=h; mark()}
 function setF(f){filter=f;render()}
-async function verAct(act,body){const r=await api('/api/version/'+act,Object.assign({project:P.id},body));if(r.error)return modal(`<p>${esc(r.error)}</p>`);openP(P.id)}
+const verTabs=()=>`<span class="mut" title="同一个项目可以有好几组调色，互不覆盖">调色版本</span>${P.versions.map(v=>`<span class="tab ${v.id===P.active_version?'on':''}" onclick="verAct('switch',{id:'${v.id}'})" ondblclick="verRen('${v.id}',${esc(JSON.stringify(v.name))})">${esc(v.name)}</span>`).join('')}<span class="tab" title="新建一组调色（不会覆盖现在这组）" onclick="verNew()">＋</span><span class="q" onclick="modal(HELP.versions)">?</span>`;
+async function verAct(act,body){if(PAGE==='edit')await edLeave();const r=await api('/api/version/'+act,Object.assign({project:P.id},body));if(r.error)return modal(`<p>${esc(r.error)}</p>`);
+ P=await api('/api/project?id='+P.id);if(PAGE==='edit'&&E)lookOpen(E.id,true);else render()}
 function verNew(){modal(`<h2>新建调色版本</h2><p class="mut">在同一组照片上再调一套颜色，例如一套「本色」、一套「电影感」。现在这组不会被覆盖，导出时可以选导出哪一组。</p>
  <p>名字 ${inp('vN','例如 电影感')}</p><p><label><input type="checkbox" id="vC"> 在现在这组的基础上改（复制每张已做的调整）</label></p>
  <p><button onclick="verAct('create',{name:$('#vN').value,copy_from:$('#vC').checked?P.active_version:null});closeM()">新建</button> <button onclick="closeM()">取消</button></p>`)}
@@ -632,47 +725,296 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
  localStorage.setItem('seen_compare',1);
  modal(`<h2>主体放大对比</h2>${tip}<div class="cmp">`+its.map(i=>`<div onclick="tog(${i.id}).then(()=>cmp(${g}))" style="cursor:pointer;outline:${P.selected.includes(i.id)?'2px solid var(--sel)':'none'}"><img src="/crop/${i.id}?ref=${ref}"><span>${i.name} ${{pick:'· 推荐',near:'· 差一点',reject:'· 技术问题'}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
-let L=null;
-async function lookOpen(id){if(!window.STY)window.STY=await api('/api/styles');
- const s=P.settings||{};const e=(P.edits||{})[id]||P.version_default||{};
- L={id,style:e.style||'本色',s:e.strength??1,t:e.tweak||{},said:[],unk:[],tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);
- L.hint=await api('/api/style_hint?id='+id);lookShow()}
-function lookShow(){const it=P.items.find(i=>i.id===L.id);
- $('#mb').innerHTML=`<h2>调色 · ${esc(it.name)} <span class="q" onclick="L.tip=!L.tip;lookShow()">?</span></h2>
- ${L.tip?`<div class="mut" style="max-width:820px">${HELP.look.replace(/<h2>.*?<\/h2>/,'')}</div>`:''}
- <img id="limg" style="max-width:min(86vw,1200px);max-height:${L.tip?46:60}vh;display:block;margin:auto;border-radius:6px" src="/look/${L.id}?style=${encodeURIComponent(L.style)}&s=${L.s}${Object.keys(L.t).length?'&t='+encodeURIComponent(JSON.stringify(L.t)):''}">
- <p style="text-align:center;margin:.5em 0"><button id="lorig" title="按住看原片（相机直出），松开回到现在的效果；也可以按住 \\ 键" onpointerdown="origShow(true)" onpointerup="origShow(false)" onpointerleave="origShow(false)">按住看原片</button> <span class="mut" id="lstate" style="font-size:12px"></span></p>
- <p style="max-width:none">${STY.map(s=>`<span class="tab ${s.name===L.style?'on':''}" title="${esc(s.note)}" onclick="L.style=${esc(JSON.stringify(s.name))};lookShow()">${esc(s.name)}</span>`).join(' ')}</p>
- <p><input id="ltw" style="width:min(50vw,420px);padding:5px;border-radius:6px" placeholder="用一句话微调，例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()">
-  <button onclick="lookTweak()">试试</button>${L.said.length?` <button onclick="L.t={};L.said=[];L.unk=[];lookShow()">撤销微调</button>`:''}</p>
- ${L.said.length||L.unk.length?`<p class="mut">${L.said.length?'已调整：'+esc(L.said.join('、')):''}${L.unk.length?`　没听懂：${esc(L.unk.join('、'))}（可以换个说法，比如「更亮」「更冷」「反差大一点」）`:''}</p>`:''}
- ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
- <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
- ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style=${esc(JSON.stringify(h.style))};L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
- <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="把这张的风格、强度和微调同步到其他已选照片">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张</button> <label class="mut" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>
- ${filmstrip()}`;$('#m').classList.add('on');const c=document.querySelector('.fs .cur');c&&c.scrollIntoView({block:'nearest',inline:'center'})}
-function lookList(){return P.items.filter(visible)}
-function filmstrip(){const its=lookList();if(its.length<2)return '';
- return `<div class="fs" aria-label="胶片条：点一张换过去，也可以按 ← →">${its.map(i=>`<img loading="lazy" src="/thumb/${i.id}?s=200" title="${esc(i.name)}" class="${i.id===L.id?'cur':''} ${P.selected.includes(i.id)?'sel':''}" onclick="lookOpen(${i.id})">`).join('')}</div>`}
-function lookStep(d){const its=lookList();const k=its.findIndex(i=>i.id===L.id);const n=its[k+d];if(n)lookOpen(n.id)}
-function origShow(on){const im=$('#limg');if(!im||!L)return;
- if(on){if(!im.dataset.cur)im.dataset.cur=im.src;im.src='/thumb/'+L.id+'?s=1400';$('#lstate').textContent='正在看：原片（相机直出）'}
- else if(im.dataset.cur){im.src=im.dataset.cur;delete im.dataset.cur;$('#lstate').textContent=''}}
-document.addEventListener('keydown',e=>{if(e.key==='\\'&&L&&$('#limg')&&$('#m').classList.contains('on')&&e.target.tagName!=='INPUT'){e.preventDefault();origShow(true)}});
-document.addEventListener('keyup',e=>{if(e.key==='\\')origShow(false)});
-document.addEventListener('keydown',e=>{if(!(L&&$('#limg')&&$('#m').classList.contains('on'))||e.target.tagName==='INPUT')return;
- if(e.key==='ArrowRight'){e.preventDefault();lookStep(1)}else if(e.key==='ArrowLeft'){e.preventDefault();lookStep(-1)}});
-async function lookChoose(){await api('/api/look/choose',{project:P&&P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM();openP(P.id)}
-async function lookSync(){const tg=P.selected.filter(i=>i!==L.id);if(!tg.length)return modal('<p>先在总览里选中要同步的照片。</p>');
- await api('/api/look/choose',{project:P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});
- const r=await api('/api/sync',{project:P.id,src:L.id,targets:tg,adapt:!!($('#lad')&&$('#lad').checked)});
+// ================= 第 2 步「调整」：左边照片（可缩放拖动），右边一竖栏功能 =================
+let PAGE='home',E=null;const Z={s:1,x:0,y:0,W:0,H:0,nat:0,hi:false,fit:true};
+const enc=encodeURIComponent;
+Object.assign(HELP,{
+ crop:`<h2>裁剪与拉直</h2><p>拖动框的边和角调整裁剪；选一个比例后框会锁定比例。角度滑块用来拉直，转动后框会自动缩小，保证四角没有空白。</p><p>原图不会被改动：裁剪只在预览和导出时生效，随时可以回来改。Enter 完成，Esc 取消。</p>`,
+ aicrop:`<h2>按你的习惯裁剪</h2><p>先自动拉直（找海平线、屋檐这类长直线），再按<b>你自己</b>的构图习惯给出几种裁法：比如你喜欢主体更紧、放在三分线、地平线偏低……</p><p>这些习惯来自你的构图小测，不是别人的审美。还没学到的时候，它只帮你拉直，不替你决定怎么裁。全部在你的电脑上计算。</p>`,
+ editkeys:`<h2>调整页快捷键</h2><p>← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Esc 回到选片</p><p>滚轮缩放，按住拖动照片；双击滑块的名字复位。</p>`});
+function pagesNav(cur){return `<nav class="pages" aria-label="步骤">${[['cull','1 选片'],['edit','2 调整'],['export','3 导出']].map(([k,t])=>`<span class="tab ${cur===k?'on':''}" onclick="goPage('${k}')">${t}</span>`).join('<span class="mut">›</span>')}</nav>`}
+async function goPage(k){if(PAGE==='edit')await edLeave();
+ if(k==='cull'){render();return}
+ if(k==='export'){expPage();return}
+ const its=lookList();const id=(E&&P.items.some(i=>i.id===E.id))?E.id:(P.selected[0]||(its[0]&&its[0].id));
+ if(id)lookOpen(id);else modal('<p>这个项目里还没有照片。</p>')}
+async function goHome(){if(PAGE==='edit')await edLeave();home()}
+const SATG='linear-gradient(90deg,#888,#e84c4c,#e8c23a,#4cc96b,#4c8de8)';
+const SL=[['亮',[['exposure','曝光',-2,2,.05,1],['contrast','对比度',-100,100,1,.01],['highlights','高光',-100,100,1,.01],['shadows','阴影',-100,100,1,.01],['whites','白色',-100,100,1,.02],['blacks','黑色',-100,100,1,.02]]],
+ ['颜色',[['temp','色温',-100,100,1,.01,'linear-gradient(90deg,#3d6bd8,#bbb,#e8c23a)'],['tint','色调',-100,100,1,.01,'linear-gradient(90deg,#3cae4a,#bbb,#c94fc9)'],['vibrance','自然饱和度',-100,100,1,.01,SATG],['saturation','饱和度',-100,100,1,.01,SATG]]],
+ ['效果',[['fade','褪色',0,100,1,.002],['grain','颗粒',0,100,1,.01],['vignette','暗角',-100,100,1,.01]]]];
+const ICON={
+ tone:'<svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+ crop:'<svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/></svg>',
+ hold:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><rect x="3" y="5" width="9" height="14" fill="currentColor" opacity=".45" stroke="none"/><path d="M12 5v14"/></svg>',
+ cmp:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><rect x="7.5" y="9" width="9" height="6"/></svg>',
+ ai:'<svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/><path d="M15 1.5l1.1 2.4 2.4 1.1-2.4 1.1L15 8.5l-1.1-2.4L11.5 5l2.4-1.1z" fill="currentColor" stroke="none"/></svg>',
+ undo:'<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>'};
+function lookList(){return P.items.filter(i=>visible(i)||(E&&i.id===E.id))}
+async function lookOpen(id,rebuild){
+ if(PAGE==='edit'&&E&&E.id!==id)await edLeave();
+ if(!window.STY)window.STY=await api('/api/styles');
+ const e=(P.edits||{})[id]||P.version_default||{};const was=(PAGE==='edit'&&E)?E:null;
+ E={id,style:e.style||'本色',s:e.strength??1,t:JSON.parse(JSON.stringify(e.tweak||{})),crop:e.crop?Object.assign({},e.crop):null,
+  said:[],unk:[],hist:[],redo:[],dirty:false,tool:'tone',cmp:was?was.cmp:'single',sx:was?was.sx:.5,shut:was?was.shut:{},ratio:'orig',hint:[]};
+ E.hist=[snap()];
+ if(PAGE!=='edit'||rebuild){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
+ edPanel();edStrip();Z.W=0;edLoad(true);firstTime('look');
+ api('/api/style_hint?id='+id).then(h=>{if(E&&E.id===id&&Array.isArray(h)){E.hint=h;if(E.tool==='tone')edPanel()}})}
+function edFrame(){
+ $('#app').innerHTML=`<div class="ed"><header><button onclick="goHome()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}<span class="grow"></span>${verTabs()}<span class="q" title="快捷键" onclick="modal(HELP.editkeys)">⌨</span>${themeBar()}</header>
+ <div class="edmain"><div class="left">
+  <div class="stage" id="stage"><div class="view" id="view"><img id="eimg" alt="调整后的照片" draggable="false"><img id="oimg" alt="原片" draggable="false"><div id="cbox" class="cbox" style="display:none">${['nw','n','ne','e','se','s','sw','w'].map(h=>`<b data-h="${h}"></b>`).join('')}</div></div>
+   <div class="split" id="split"><span>原片</span><span>调整后</span></div><div class="olabel">原片（相机直出）</div><div class="busy" id="busy"></div></div>
+  <div class="sbar"><button onclick="zoomFit()" title="整张放进窗口（Z 键切换）">适应</button><button onclick="zoom100()" title="按实际像素看细节（Z 键切换）">100%</button><span class="zp" id="zp"></span>
+   <span class="grow"></span><span id="ename" class="mut"></span><button id="esel" onclick="edSel()" title="选中 / 取消（空格）"></button><span class="grow"></span>
+   <button class="ico" title="撤销（Ctrl+Z）" aria-label="撤销" onclick="undo()">${ICON.undo}</button>
+   <button class="ico" id="bcmp" title="对比视图：左边原片、右边调整后，拖中间的线（Y）" aria-label="左右对比" onclick="cmpToggle()">${ICON.cmp}</button>
+   <button class="ico" id="bhold" title="按住看原片（相机直出），松开回到调整后；也可以按住 \\ 键" aria-label="按住看原片" onpointerdown="hold(true)" onpointerup="hold(false)" onpointerleave="hold(false)">${ICON.hold}</button></div>
+  <div class="fs" id="fs" aria-label="胶片条：点一张换过去，也可以按 ← →"></div></div>
+  <aside class="side"><div class="histo"><canvas id="hist" width="300" height="84" aria-label="直方图"></canvas><div class="ex" id="hex"></div></div><div id="panel"></div></aside>
+  <nav class="rail" aria-label="工具"><button id="r_tone" title="调色" aria-label="调色" onclick="setTool('tone')">${ICON.tone}</button><button id="r_crop" title="裁剪与拉直（R）" aria-label="裁剪与拉直" onclick="setTool('crop')">${ICON.crop}</button></nav></div></div>`;
+ const st=$('#stage');
+ st.addEventListener('wheel',e=>{e.preventDefault();const r=st.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top)},{passive:false});
+ st.addEventListener('pointerdown',panStart);
+ st.addEventListener('dblclick',e=>{if(E.tool==='crop')return;const r=st.getBoundingClientRect();Z.fit?zoom100(e.clientX-r.left,e.clientY-r.top):zoomFit()});
+ $('#split').addEventListener('pointerdown',splitDrag);
+ $('#cbox').addEventListener('pointerdown',e=>cropDrag(e,e.target.dataset.h||'move'))}
+// ---- 缩放、拖动 ----
+function applyZ(){const v=$('#view');if(!v)return;v.style.width=Z.W+'px';v.style.height=Z.H+'px';
+ v.style.transform=`translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;v.style.setProperty('--inv',1/Z.s);
+ const zp=$('#zp');if(zp)zp.textContent=Z.W&&Z.nat?Math.round(Z.s*Z.W/Z.nat*100)+'%':'';splitPos()}
+function fitS(){const r=$('#stage').getBoundingClientRect();return Math.max(.01,Math.min((r.width-32)/Z.W,(r.height-32)/Z.H))}
+function zoomFit(){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();Z.s=fitS();Z.x=(r.width-Z.W*Z.s)/2;Z.y=(r.height-Z.H*Z.s)/2;Z.fit=true;applyZ()}
+function zoomAt(f,mx,my){if(!Z.W)return;const lo=fitS()*.5,hi=Math.max(fitS()*1.5,4*3200/Math.max(Z.W,Z.H));
+ const s=Math.max(lo,Math.min(hi,Z.s*f));Z.x=mx-(mx-Z.x)*s/Z.s;Z.y=my-(my-Z.y)*s/Z.s;Z.s=s;Z.fit=false;applyZ();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,250)}
+function zoom100(mx,my){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();if(mx===undefined){mx=r.width/2;my=r.height/2}
+ const go=()=>zoomAt((Z.nat/Z.W)/Z.s,mx,my);if(Z.hi)go();else{go();loadHi(go)}}
+function maybeHi(){if(E&&Z.W&&!Z.hi&&Z.s*Z.W>Z.nat*1.1)loadHi()}
+function loadHi(cb){if(Z.hi||Z.hiBusy||!E)return;Z.hiBusy=true;const id=E.id,key=snap()+E.tool,u=edURL(true),im=new Image();$('#busy').classList.add('on');
+ im.onload=()=>{Z.hiBusy=false;$('#busy').classList.remove('on');if(!E||E.id!==id||snap()+E.tool!==key||!$('#eimg'))return;
+  Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);applyZ();cb&&cb()};
+ im.onerror=()=>{Z.hiBusy=false;$('#busy').classList.remove('on')};im.src=u}
+function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
+ const st=$('#stage');st.classList.add('drag');const x0=e.clientX-Z.x,y0=e.clientY-Z.y;
+ const mv=ev=>{Z.x=ev.clientX-x0;Z.y=ev.clientY-y0;Z.fit=false;applyZ()};
+ const up=()=>{st.classList.remove('drag');removeEventListener('pointermove',mv);removeEventListener('pointerup',up);maybeHi()};
+ addEventListener('pointermove',mv);addEventListener('pointerup',up)}
+addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE==='edit')applyZ()});
+// ---- 出图 ----
+function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
+function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+geoQ()+`&w=${hi?3200:1400}`}
+function origURL(hi){return `/orig/${E.id}?w=${hi?3200:1400}`+geoQ()}
+const LD={busy:0,pend:0};
+function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
+ LD.busy=1;const id=E.id,u=edURL(false),im=new Image();$('#busy')&&$('#busy').classList.add('on');
+ const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
+ im.onload=()=>{const ei=$('#eimg');
+  if(E&&E.id===id&&ei){
+   if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
+    for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
+   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);cropDraw();applyZ();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
+  next()};
+ im.onerror=next;im.src=u}
+function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.round(160*im.naturalHeight/im.naturalWidth));
+ const o=document.createElement('canvas');o.width=w;o.height=h;const g=o.getContext('2d');g.drawImage(im,0,0,w,h);
+ const d=g.getImageData(0,0,w,h).data,B=[0,1,2].map(()=>new Array(64).fill(0));
+ for(let i=0;i<d.length;i+=4){B[0][d[i]>>2]++;B[1][d[i+1]>>2]++;B[2][d[i+2]>>2]++}
+ const mx=Math.max(1,...B.flatMap(b=>b.slice(1,63)))*1.1,x=c.getContext('2d'),W=c.width,H=c.height;
+ x.globalCompositeOperation='source-over';x.fillStyle='#111';x.fillRect(0,0,W,H);x.globalCompositeOperation='lighter';
+ ['rgba(235,70,70,.8)','rgba(70,200,90,.8)','rgba(80,130,240,.8)'].forEach((col,k)=>{x.fillStyle=col;x.beginPath();x.moveTo(0,H);
+  B[k].forEach((v,i)=>x.lineTo(i*W/63,H-Math.min(1,v/mx)*(H-4)));x.lineTo(W,H);x.closePath();x.fill()});
+ x.globalCompositeOperation='source-over'}
+// ---- 面板 ----
+function edBar(){const it=P.items.find(i=>i.id===E.id),its=lookList(),k=its.findIndex(i=>i.id===E.id);
+ $('#ename').textContent=`${it.name} · ${k+1} / ${its.length}`;const on=P.selected.includes(E.id);
+ const b=$('#esel');b.textContent=on?'✓ 已选':'选中';b.classList.toggle('primary',on);
+ $('#hex').innerHTML=esc(it.exif).split(' ').map(s=>`<span>${s}</span>`).join('');
+ $('#bcmp').classList.toggle('on',E.cmp==='split');['tone','crop'].forEach(t=>$('#r_'+t).classList.toggle('on',E.tool===t));
+ const st=$('#stage');st.classList.toggle('cmp',E.cmp==='split'&&E.tool!=='crop');st.classList.toggle('cropping',E.tool==='crop')}
+async function edSel(){const on=!P.selected.includes(E.id);const r=await api('/api/toggle',{project:P.id,id:E.id,on});P.selected=r.selected;edBar();edStrip();if(E.tool==='tone')edPanel()}
+function edStrip(){const its=lookList();$('#fs').innerHTML=its.map(i=>`<img loading="lazy" src="/thumb/${i.id}?s=200" title="${esc(i.name)}" alt="" class="${i.id===E.id?'cur':''} ${P.selected.includes(i.id)?'sel':''}" onclick="lookOpen(${i.id})">`).join('');
+ const c=$('#fs .cur');c&&c.scrollIntoView({block:'nearest',inline:'center'})}
+function lookStep(d){const its=lookList();const k=its.findIndex(i=>i.id===E.id);const n=its[k+d];if(n)lookOpen(n.id)}
+function sec(key,title,body,extra=''){return `<section class="${E.shut[key]?'shut':''}"><h3 onclick="E.shut['${key}']=!E.shut['${key}'];this.parentNode.classList.toggle('shut')"><span class="car">▼</span>${title}${extra}</h3><div class="body">${body}</div></section>`}
+function edPanel(){const p=$('#panel');if(!p)return;edBar();p.innerHTML=E.tool==='crop'?cropPanel():tonePanel();cropDraw()}
+const fmt=(v,st)=>st<1?(v>0?'+':'')+(+v).toFixed(2):(v>0?'+':'')+Math.round(v);
+function slRow([k,label,mn,mx,st,sc,tr]){const v=(E.t[k]||0)/sc;
+ return `<div class="sl ${E.t[k]?'changed':''}" id="sl_${k}"><label title="双击复位" ondblclick="setT('${k}',0)">${label}</label><output id="o_${k}">${fmt(v,st)}</output>
+ <input type="range" min="${mn}" max="${mx}" step="${st}" value="${v}" aria-label="${label}" ${tr?`style="--track:${tr}"`:''} oninput="setT('${k}',this.value*${sc},1)" onchange="commit()" ondblclick="setT('${k}',0)"></div>`}
+function setT(k,v,live){v=+v;if(Math.abs(v)<1e-6)delete E.t[k];else E.t[k]=+v.toFixed(4);
+ const row=SL.flatMap(s=>s[1]).find(r=>r[0]===k),o=$('#o_'+k);if(o)o.textContent=fmt((E.t[k]||0)/row[5],row[4]);
+ const el=$('#sl_'+k);if(el)el.classList.toggle('changed',!!E.t[k]);
+ if(!live){const inp=$('#sl_'+k+' input');if(inp)inp.value=(E.t[k]||0)/row[5];commit()}changed()}
+function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';const others=P.selected.filter(i=>i!==E.id).length;
+ return sec('style','风格',`<div class="styles">${STY.map(s=>`<button class="sty ${s.name===E.style?'on':''}" title="${esc(s.note)}" onclick="setStyle(${esc(JSON.stringify(s.name))})">${esc(s.name)}</button>`).join('')}</div>
+  ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>强度</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="风格强度" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed()" onchange="commit()"></div>`:''}
+  <p class="mut small">${esc(note)}</p>
+  ${E.hint&&E.hint.length?`<p class="mut small">类似的画面你常用：${E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${esc(h.style)}（${Math.round(h.share*100)}%）</a>`).join('、')}</p>`:''}`,
+  ` <span class="q" onclick="event.stopPropagation();modal(HELP.look)">?</span>`)
+ +sec('say','一句话微调',`<input id="ltw" placeholder="例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()"><p><button onclick="lookTweak()">试试</button></p>
+  ${E.said.length||E.unk.length?`<p class="mut small">${E.said.length?'已调整：'+esc(E.said.join('、')):''}${E.unk.length?`　没听懂：${esc(E.unk.join('、'))}（可以换个说法，比如「更亮」「更冷」）`:''}</p>`:''}<p class="mut small">听懂的话会直接改下面的滑块。</p>`)
+ +SL.map(([t,rows])=>sec(t,t,rows.map(slRow).join(''))).join('')
+ +sec('sync','同步',`<p><button class="full" onclick="lookSync()" ${others?'':'disabled'} title="把这张的风格、强度和滑块同步到其他已选照片（裁剪不同步）">同步到已选的 ${others} 张</button></p>
+  <p><label class="mut small" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label></p>`,` <span class="q" onclick="event.stopPropagation();modal(HELP.sync)">?</span>`)
+ +`<section><button class="full" onclick="edReset()">复位这张（回到这组的默认）</button></section>`}
+function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();changed()}
+// ---- 撤销、保存 ----
+const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.crop});
+function changed(){E.dirty=true;clearTimeout(E.rt);E.rt=setTimeout(()=>edLoad(false),90);saveSoon()}
+function commit(){const s=snap();if(E.hist[E.hist.length-1]!==s){E.hist.push(s);if(E.hist.length>80)E.hist.shift();E.redo=[]}}
+function restore(s){const o=JSON.parse(s),geo=JSON.stringify(o.crop)!==JSON.stringify(E.crop);Object.assign(E,o);E.dirty=true;saveSoon();edPanel();edLoad(geo)}
+function undo(){if(!E||E.tool==='crop'||E.hist.length<2)return;E.redo.push(E.hist.pop());restore(E.hist[E.hist.length-1])}
+function redo(){if(!E||E.tool==='crop'||!E.redo.length)return;const s=E.redo.pop();E.hist.push(s);restore(s)}
+function saveSoon(){clearTimeout(E.sv);E.sv=setTimeout(()=>edSave(false),700)}
+async function edSave(log){if(!E)return;clearTimeout(E.sv);const id=E.id,ed={style:E.style,strength:E.s,tweak:JSON.parse(JSON.stringify(E.t))};if(E.crop)ed.crop=Object.assign({},E.crop);
+ await api('/api/look/choose',{project:P.id,shot:id,style:ed.style,strength:ed.strength,tweak:ed.tweak,crop:ed.crop||null,log});
+ P.edits[id]=ed;if(P.vedits&&P.vedits[P.active_version])P.vedits[P.active_version].edits[id]=ed;if(!P.edited.includes(id))P.edited.push(id)}
+async function edLeave(){if(!E)return;if(E.tool==='crop')cropDone(true);if(E.dirty){E.dirty=false;await edSave(true)}}
+function edReset(){const d=P.version_default||{},g=!!E.crop;E.style=d.style||'本色';E.s=d.strength??1;E.t={};E.crop=null;E.said=[];E.unk=[];commit();edPanel();changed();if(g)edLoad(true)}
+async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const r=await api('/api/tweak',{text:v,ops:E.t,shot:E.id});
+ E.t=r.ops;E.said=E.said.concat(r.understood);E.unk=r.unknown;commit();edPanel();changed()}
+async function lookSync(){const tg=P.selected.filter(i=>i!==E.id);if(!tg.length)return modal('<p>先在「选片」里选中要同步的照片。</p>');
+ const adapt=!!($('#lad')&&$('#lad').checked);await edSave(true);E.dirty=false;
+ const r=await api('/api/sync',{project:P.id,src:E.id,targets:tg,adapt});$('#mb').innerHTML='<h2>同步中…</h2>';$('#m').classList.add('on');
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
   const said=s.said&&s.said.length?`<p>我理解你想要：<b>${esc(s.said.join('、'))}</b></p>`:'';
-  if(s.stage==='完成'){$('#mb').innerHTML=`<h2>同步好了</h2>${said}<p>${s.done} 张已同步。每张都可以再单独打开微调。</p><p><button onclick="closeM();openP(P.id)">好</button></p>`;return}
+  if(s.stage==='完成'){const p=await api('/api/project?id='+P.id);Object.assign(P,p);$('#mb').innerHTML=`<h2>同步好了</h2>${said}<p>${s.done} 张已同步（裁剪不同步，每张保留自己的）。每张都可以再单独微调。</p><p><button onclick="closeM()">好</button></p>`;return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>同步中…</h2>${said}<p>${s.done} / ${s.total}</p>`;setTimeout(poll,600)};poll()}
-async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const r=await api('/api/tweak',{text:v,ops:L.t,shot:L.id});
- L.t=r.ops;L.said=L.said.concat(r.understood);L.unk=r.unknown;lookShow()}
+// ---- 看原片、左右对比 ----
+function hold(on){if(!E||E.tool==='crop')return;const st=$('#stage');if(!st)return;st.classList.toggle('hold',on);$('#bhold').classList.toggle('on',on)}
+function cmpToggle(){if(!E||E.tool==='crop')return;E.cmp=E.cmp==='split'?'single':'split';edBar();splitPos()}
+function splitPos(){const st=$('#stage');if(!st||!E)return;const r=st.getBoundingClientRect(),sx=E.sx*r.width;$('#split').style.left=sx+'px';
+ $('#oimg').style.clipPath=E.cmp==='split'?`inset(0 ${Math.max(0,Z.W-(sx-Z.x)/Z.s)}px 0 0)`:''}
+function splitDrag(e){e.preventDefault();e.stopPropagation();const r=$('#stage').getBoundingClientRect();
+ const mv=ev=>{E.sx=Math.min(.98,Math.max(.02,(ev.clientX-r.left)/r.width));splitPos()};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)}
+// ---- 裁剪与拉直 ----
+const RAT=[['orig','原比例'],['free','自由'],['1:1','1:1'],['4:5','4:5'],['3:2','3:2'],['2:3','2:3'],['16:9','16:9'],['9:16','9:16']];
+const cp=o=>Object.assign({},o);
+function setTool(t){if(!E)return;if(E.tool==='crop'){cropDone();return}
+ if(t==='crop'){E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.tool='crop';E.ai=null;hold(false);edPanel();edLoad(true);firstTime('crop')}}
+function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999)E.crop=null;E.tool='tone';
+ if(JSON.stringify(E.crop)!==JSON.stringify(E.c0)){commit();E.dirty=true;saveSoon()}if(!silent){edPanel();edLoad(true)}else cropDraw()}
+function cropCancel(){E.crop=E.c0;E.tool='tone';edPanel();edLoad(true)}
+function cropFull(){E.crop={x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.ai=null;edPanel()}
+function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop;b.style.display=on?'block':'none';
+ const rot=on&&E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
+ if(!on)return;const c=E.crop;Object.assign(b.style,{left:c.x*100+'%',top:c.y*100+'%',width:c.w*100+'%',height:c.h*100+'%'});
+ const a=$('#angv');if(a)a.textContent=(c.angle>0?'+':'')+(+c.angle).toFixed(1)+'°'}
+function cvalid(c){const a=c.angle*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a),W=Z.W,H=Z.H;
+ if(c.x<-1e-6||c.y<-1e-6||c.x+c.w>1+1e-6||c.y+c.h>1+1e-6)return false;
+ for(const [px,py] of [[c.x,c.y],[c.x+c.w,c.y],[c.x,c.y+c.h],[c.x+c.w,c.y+c.h]]){const dx=(px-.5)*W,dy=(py-.5)*H;
+  if(Math.abs(ca*dx-sa*dy)>W/2+.5||Math.abs(sa*dx+ca*dy)>H/2+.5)return false}return true}
+function cfit(c){if(cvalid(c))return c;for(const center of [0,1]){const cx=center?.5:c.x+c.w/2,cy=center?.5:c.y+c.h/2;let lo=0,hi=1;
+ for(let i=0;i<30;i++){const m=(lo+hi)/2;if(cvalid(Object.assign({},c,{w:c.w*m,h:c.h*m,x:cx-c.w*m/2,y:cy-c.h*m/2})))lo=m;else hi=m}
+ if(lo>.05)return Object.assign({},c,{w:c.w*lo,h:c.h*lo,x:cx-c.w*lo/2,y:cy-c.h*lo/2})}return Object.assign({},c,{x:.25,y:.25,w:.5,h:.5})}
+function ratioPx(){const k=E.ratio;if(k==='free')return 0;if(k==='orig')return Z.W/Z.H;const [a,b]=k.split(':').map(Number);return a/b}
+function ratioN(){const r=ratioPx();return r?r*Z.H/Z.W:0}
+function setRatio(k){E.ratio=k;const rn=ratioN();if(rn){const c=E.crop,w=rn>=1?1:rn,h=rn>=1?1/rn:1,cx=c.x+c.w/2,cy=c.y+c.h/2;
+  E.crop=cfit(Object.assign({},c,{w,h,x:Math.min(Math.max(cx-w/2,0),1-w),y:Math.min(Math.max(cy-h/2,0),1-h)}));E.cbase=cp(E.crop)}
+ edPanel()}
+function setAngle(v){v=Math.max(-15,Math.min(15,+v||0));E.crop=cfit(Object.assign({},E.cbase||E.crop,{angle:v}));cropDraw()}
+function npt(e){const r=$('#stage').getBoundingClientRect();return {x:(e.clientX-r.left-Z.x)/Z.s/Z.W,y:(e.clientY-r.top-Z.y)/Z.s/Z.H}}
+function cropDrag(e,h){if(e.button!==0)return;e.preventDefault();e.stopPropagation();const p0=npt(e),b0=cp(E.crop);
+ const mv=ev=>{const p=npt(ev),dx=p.x-p0.x,dy=p.y-p0.y;let b;
+  if(h==='move'){b=Object.assign({},b0,{x:Math.min(Math.max(b0.x+dx,0),1-b0.w),y:Math.min(Math.max(b0.y+dy,0),1-b0.h)});
+   if(!cvalid(b)){const bx=Object.assign({},b0,{x:b.x}),by=Object.assign({},b0,{y:b.y});b=cvalid(bx)?bx:cvalid(by)?by:null}}
+  else{let x0=b0.x,y0=b0.y,x1=b0.x+b0.w,y1=b0.y+b0.h;const m=.03;
+   if(h.includes('w'))x0=Math.min(Math.max(x0+dx,0),x1-m);if(h.includes('e'))x1=Math.max(Math.min(x1+dx,1),x0+m);
+   if(h.includes('n'))y0=Math.min(Math.max(y0+dy,0),y1-m);if(h.includes('s'))y1=Math.max(Math.min(y1+dy,1),y0+m);
+   b=Object.assign({},b0,{x:x0,y:y0,w:x1-x0,h:y1-y0});const rn=ratioN();
+   if(rn){if(h==='n'||h==='s'){const w=b.h*rn;b.x=b0.x+b0.w/2-w/2;b.w=w}
+    else if(h==='e'||h==='w'){const hh=b.w/rn;b.y=b0.y+b0.h/2-hh/2;b.h=hh}
+    else{const hh=b.w/rn;if(h.includes('n'))b.y=y1-hh;b.h=hh}}}
+  if(b&&cvalid(b)){E.crop=b;E.ai&&(E.ai.k=-1);cropDraw()}};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);E.cbase=cp(E.crop)};
+ addEventListener('pointermove',mv);addEventListener('pointerup',up)}
+function cropPanel(){const c=E.crop||{angle:0};
+ return `<section><h3>裁剪与拉直 <span class="q" onclick="modal(HELP.crop)">?</span></h3>
+  <p style="display:flex;gap:6px;align-items:center"><button class="ai primary" onclick="cropAI()" title="先自动拉直，再按你学到的构图习惯给出裁法">${ICON.ai}按你的习惯裁剪</button><span class="q" onclick="modal(HELP.aicrop)">?</span></p>
+  ${E.ai?aiBox(E.ai):''}</section>
+ <section><h3>比例</h3><div class="seg">${RAT.map(([k,t])=>`<button class="${E.ratio===k?'on':''}" onclick="setRatio('${k}')">${t}</button>`).join('')}</div></section>
+ <section><h3>角度<span class="grow"></span><output id="angv" class="small"></output></h3>
+  <div class="sl"><input type="range" min="-15" max="15" step="0.1" value="${c.angle}" aria-label="拉直角度" style="--track:linear-gradient(90deg,var(--line),var(--line))" oninput="setAngle(this.value)" ondblclick="setAngle(0);this.value=0"></div>
+  <p><button onclick="cropLevel()">自动拉直</button> <button onclick="setAngle(0);edPanel()">角度归零</button></p><p class="mut small" id="lvmsg"></p></section>
+ <section><p><button onclick="cropFull()">复位裁剪</button></p><p style="display:flex;gap:8px"><button class="primary" style="flex:1" onclick="cropDone()">完成（Enter）</button><button onclick="cropCancel()">取消（Esc）</button></p>
+  <p class="mut small">拖动框和四角调整；在框外拖动可以移动照片，滚轮缩放。原图不会被改动。</p></section>`}
+function lvText(a){return a?`已自动拉直 ${a>0?'+':''}${a.toFixed(1)}°。`:(a===0?'水平已经是正的。':'没找到可靠的水平线（比如海平线、屋檐），没有转动。')}
+function aiBox(a){if(a.loading)return '<p class="mut small">正在看这张照片…</p>';
+ if(!a.learned)return `<p class="small">${lvText(a.angle)}</p><p class="mut small">还没学到你的构图习惯，所以这次只做了拉直，不替你决定怎么裁。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。</p><p><button onclick="quizStart()">去做构图小测</button></p>`;
+ return `<p class="small">${lvText(a.angle)}按你的习惯给了 ${a.crops.length} 种裁法：</p><div class="seg">${a.crops.map((c,i)=>`<button class="${a.k===i?'on':''}" onclick="aiPick(${i})">${'ABCDE'[i]}</button>`).join('')}</div>
+ <p class="mut small">${a.describe.map(esc).join('；')}</p>`}
+async function cropAI(){firstTime('aicrop');const rp=ratioPx(),id=E.id;E.ai={loading:true};edPanel();
+ const r=await api(`/api/crop/suggest?id=${id}`+(E.ratio!=='orig'&&rp?`&aspect=${rp}`:''));
+ if(!E||E.id!==id||E.tool!=='crop')return;E.ai=r;
+ if(r.learned&&r.crops.length){aiPick(0);return}
+ if(r.angle){E.cbase={x:0,y:0,w:1,h:1,angle:0};setAngle(r.angle)}edPanel()}
+function aiPick(i){const c=cp(E.ai.crops[i]);delete c.label;E.crop=c;E.cbase=cp(c);E.ai.k=i;edPanel()}
+async function cropLevel(){$('#lvmsg').textContent='正在找水平线…';const id=E.id;const r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
+ if(r.angle)setAngle(r.angle);edPanel();$('#lvmsg').textContent=r.angle?`转了 ${r.angle>0?'+':''}${r.angle.toFixed(1)}°，让海平线、屋檐这类长直线变水平。`:lvText(r.angle)}
+// ---- 键盘 ----
+function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=='range'&&t.type!=='checkbox'&&t.type!=='radio')||tag==='TEXTAREA';if(typing)return;
+ const k=e.key;
+ if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='Z')){e.preventDefault();e.shiftKey?redo():undo();return}
+ if((e.ctrlKey||e.metaKey)&&(k==='y'||k==='Y')){e.preventDefault();redo();return}
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ if(E.tool==='crop'){if(k==='Enter'){e.preventDefault();cropDone()}else if(k==='Escape')cropCancel();else if(k==='r'||k==='R')cropDone();return}
+ if(k==='ArrowRight'||k==='ArrowLeft'){if(tag==='INPUT')return;e.preventDefault();lookStep(k==='ArrowRight'?1:-1)}
+ else if(k==='\\'){e.preventDefault();hold(true)}
+ else if(k==='y'||k==='Y')cmpToggle();
+ else if(k==='r'||k==='R')setTool('crop');
+ else if(k==='z'||k==='Z'){Z.fit?zoom100():zoomFit()}
+ else if(k===' '){e.preventDefault();edSel()}
+ else if(k==='Escape')goPage('cull');
+ else if(k==='?')modal(HELP.editkeys)}
+document.addEventListener('keyup',e=>{if(e.key==='\\'&&PAGE==='edit')hold(false)});
+// ================= 第 3 步「导出」 =================
+const X={size:3000,quality:95,naming:'stem',xmp:true,version:null,folder:'',job:null,custom:2400,pid:null};
+const SIZES=[[0,'原尺寸','照片本身的最大尺寸，文件最大'],[3000,'长边 3000 像素','推荐：清晰，文件适中'],[2048,'长边 2048 像素','朋友圈、微博'],[1440,'长边 1440 像素','小红书、Instagram'],[-1,'自定义','']];
+const vOf=()=>(P.vedits||{})[X.version]||{edits:P.edits||{},default:P.version_default||{}};
+function expPage(){PAGE='export';route('export/'+P.id);if(X.pid!==P.id){X.pid=P.id;X.folder=P.export_dir;X.job=null;X.version=null}if(!X.version||!(P.vedits||{})[X.version])X.version=P.active_version;
+ $('#app').innerHTML=`<div class="ed"><header><button onclick="goHome()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('export')}<span class="grow"></span>${themeBar()}</header>
+ <div class="edmain"><div class="left"><div class="xgrid" id="xgrid"></div></div><aside class="side" id="xside" style="width:360px"></aside></div></div>`;
+ xGrid();xSide()}
+function lookURLof(id,w){const v=vOf(),e=v.edits[id]||Object.assign({tweak:{}},v.default);
+ return `/look/${id}?style=${enc(e.style||'本色')}&s=${e.strength??1}`+(e.tweak&&Object.keys(e.tweak).length?'&t='+enc(JSON.stringify(e.tweak)):'')+(e.crop?'&c='+enc(JSON.stringify(e.crop)):'')+`&w=${w}`}
+function xGrid(){const ids=P.selected,v=vOf();if(!ids.length){$('#xgrid').innerHTML='<p class="mut">还没有选中照片。回到「1 选片」点照片选中，再来导出。</p>';return}
+ $('#xgrid').innerHTML=ids.map(id=>{const it=P.items.find(i=>i.id===id)||{name:id},e=v.edits[id];
+  return `<div class="xc"><img loading="lazy" src="${lookURLof(id,440)}" alt="" onclick="lookOpen(${id})" style="cursor:pointer" title="点一下回去调整"><div><span>${esc(it.name)}</span>${e?'<span class="pill">已调整</span>':''}${e&&e.crop?'<span class="pill">已裁剪</span>':''}${it.status==='reject'?'<span class="pill warn">技术问题</span>':''}</div></div>`}).join('')}
+function xSide(){const ids=P.selected,v=vOf(),E2=v.edits,item=i=>P.items.find(t=>t.id===i)||{};
+ const edited=ids.filter(i=>E2[i]).length,cropped=ids.filter(i=>E2[i]&&E2[i].crop).length,
+  tight=ids.filter(i=>{const c=E2[i]&&E2[i].crop;return c&&c.w*c.h<.3}).length,rej=ids.filter(i=>item(i).status==='reject').length,raw=ids.some(i=>item(i).raw);
+ const chk=[ids.length?['ok','✓',`${ids.length} 张已选，全部导出`]:['bad','✗','还没有选中照片'],
+  ['ok','✓',`${edited} 张按你的调整导出${ids.length-edited?`；其余 ${ids.length-edited} 张按这组的默认「${esc((v.default||{}).style||'本色')}」`:''}`],
+  ...(cropped?[['ok','✓',`${cropped} 张带裁剪 / 拉直`]]:[]),
+  ...(tight?[['warn','!',`${tight} 张裁得比较紧（保留不到三成画面），导出后会小于所选尺寸`]]:[]),
+  ...(rej?[['warn','!',`${rej} 张被标为「技术问题」（例如模糊），确认一下是不是故意留下的`]]:[]),
+  ['ok','✓','不带位置信息（GPS 已去掉），只保留拍摄时间、相机和镜头'],['ok','✓','原图不会被改动，也不能导出到原片所在的文件夹']];
+ const preset=SIZES.some(z=>z[0]===X.size&&z[0]>=0);
+ $('#xside').innerHTML=`<section><h3>调色版本</h3>${P.versions.length>1?`<div class="seg">${P.versions.map(x=>`<button class="${x.id===X.version?'on':''}" onclick="X.version='${x.id}';xGrid();xSide()">${esc(x.name)}</button>`).join('')}</div>`:`<p class="small">${esc(P.versions[0].name)}</p>`}</section>
+ <section><h3>尺寸</h3><div class="opt">${SIZES.map(([s,t,d])=>`<label><input type="radio" name="xs" ${(s>=0?X.size===s:!preset)?'checked':''} onchange="X.size=${s<0?'X.custom':s};xSide()"> <span>${t} <span class="mut">${d}</span></span></label>`).join('')}
+  ${!preset?`<label>长边 <input type="number" min="320" max="12000" step="10" value="${X.size}" style="width:90px;padding:2px 6px" onchange="X.custom=X.size=Math.max(320,Math.min(12000,+this.value||2400))"> 像素</label>`:''}
+  ${X.size===0&&raw?'<span class="mut">RAW 会完整解码，比较慢（每张几秒）。</span>':''}</div></section>
+ <section><h3>画质</h3><div class="seg">${[[95,'高'],[90,'标准'],[80,'小文件']].map(([q,t])=>`<button class="${X.quality===q?'on':''}" onclick="X.quality=${q};xSide()">${t}（${q}）</button>`).join('')}</div></section>
+ <section><h3>文件名</h3><div class="opt"><label><input type="radio" name="xn" ${X.naming==='stem'?'checked':''} onchange="X.naming='stem'"> 原文件名 <span class="mut">${esc((item(ids[0]).name)||'DSC_0001')}.jpg</span></label>
+  <label><input type="radio" name="xn" ${X.naming==='seq'?'checked':''} onchange="X.naming='seq'"> 项目名_序号 <span class="mut">${esc(P.name)}_001.jpg</span></label></div>
+  <p><label class="small"><input type="checkbox" ${X.xmp?'checked':''} onchange="X.xmp=this.checked"> 同时写 .xmp 星级文件（Lightroom 可以直接读）</label></p></section>
+ <section><h3>导出到</h3><input id="xf" value="${esc(X.folder)}" oninput="X.folder=this.value" aria-label="导出文件夹"><p class="mut small">没有会自动新建。</p></section>
+ <section><h3>导出前检查</h3><ul class="chk2">${chk.map(([c,i,t])=>`<li><span class="i ${c}">${i}</span><span>${t}</span></li>`).join('')}</ul></section>
+ <section id="xrun">${xRun()}</section>`}
+function xRun(){const j=X.job;
+ if(j&&j.state){const s=j.state;
+  if(s.stage==='完成'){const ls=s.long_side;return `<p><b>导出完成</b>：${s.done} 张${ls?`，长边 ${ls[0]===ls[1]?ls[0]:ls.join('–')} 像素`:''}</p><p class="mut small">${esc(s.folder)}</p><p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">打开文件夹</button><button onclick="X.job=null;xSide()">再导出一次</button></p>`}
+  if(s.stage==='出错')return `<p style="color:var(--rej)">没有完成：${esc(s.error)}</p><p><button onclick="X.job=null;xSide()">知道了</button></p>`;
+  return `<p>正在导出… ${s.done} / ${s.total||P.selected.length}</p><div class="bar"><i style="width:${s.total?100*s.done/s.total:0}%"></i></div>`}
+ return `<button class="primary full" style="padding:9px" ${P.selected.length?'':'disabled'} onclick="xGo()">导出 ${P.selected.length} 张</button><p class="mut small" id="xmsg"></p>`}
+async function xGo(){const r=await api('/api/export',{project:P.id,folder:X.folder,xmp:X.xmp,version:X.version,size:X.size,quality:X.quality,naming:X.naming});
+ if(r.error){$('#xmsg').textContent=r.error;return}
+ X.job={id:r.job,state:{stage:'排队中',done:0,total:P.selected.length}};$('#xrun').innerHTML=xRun();
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);if(!X.job||X.job.id!==r.job)return;X.job.state=s;if(PAGE==='export'&&$('#xrun'))$('#xrun').innerHTML=xRun();
+  if(s.stage!=='完成'&&s.stage!=='出错')setTimeout(poll,700)};poll()}
 let Q=null;
 function quizStart(){modal(`<h2>构图小测</h2><p>每题是同一张照片的三种裁法，选你最喜欢的一张。拿不准就点「差不多」，都不喜欢就点「都不好」——没有对错，我们只是想知道你的习惯。</p>
  <p><button onclick="quizGo(5)">快速 · 约 1 分钟</button> <button onclick="quizGo(12)">标准 · 约 3 分钟</button> <button onclick="quizGo(30)">深入 · 8–10 分钟</button></p>`)}
@@ -685,11 +1027,16 @@ async function quizEnd(){const r=await api('/api/quiz',{answers:Q.ans});
  modal(`<h2>你的构图习惯</h2><ul>${r.describe.map(s=>`<li>${s}</li>`).join('')}</ul><p class="mut">有效回答 ${r.n} 题${r.consistency!=null?`，重复题一致率 ${Math.round(r.consistency*100)}%`:''}。这只描述你的习惯，不代表好坏；以后裁切建议会参考它，你可以随时重测。</p>`)}
 function mark(){document.querySelectorAll('.card').forEach(c=>c.classList.toggle('focus',+c.dataset.k===focusIdx))}
 document.addEventListener('keydown',e=>{if(!P||$('#m').classList.contains('on')){if(e.key==='Escape')closeM();return}
+ if(PAGE==='edit')return edKey(e);if(PAGE!=='cull')return;
  const cs=[...document.querySelectorAll('.card')];if(e.key==='ArrowRight'){focusIdx=Math.min(cs.length-1,focusIdx+1)}else if(e.key==='ArrowLeft'){focusIdx=Math.max(0,focusIdx-1)}
  else if(e.key===' '){e.preventDefault();const c=cs[focusIdx];if(c)tog(+c.dataset.id);return}else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
  else if(e.key==='g'||e.key==='G'){const c=cs[focusIdx];if(c)lookOpen(+c.dataset.id);return}
  else if(e.key==='?'){modal(HELP.status);return}else return; mark();cs[focusIdx]&&cs[focusIdx].scrollIntoView({block:'nearest'})});
-home();
+function route(h){if(location.hash.slice(1)!==h)history.replaceState(null,'','#'+h)}
+(async()=>{const m=location.hash.slice(1).split('/');
+ if(m.length>=2&&['cull','edit','export'].includes(m[0])){try{P=await api('/api/project?id='+encodeURIComponent(m[1]));if(P.error)throw 0;
+  if(m[0]==='edit'&&m[2])return lookOpen(+m[2]);if(m[0]==='export')return expPage();return render()}catch(e){}}
+ home()})();
 </script></body></html>"""
 
 
@@ -768,10 +1115,21 @@ def make_handler(app: App):
                         return self._json({"error": "not found"}, 404)
                     return self._send(200, job.preview, "image/jpeg")
                 if u.path.startswith("/look/"):
+                    from . import geometry as G
                     sid = int(u.path.split("/")[2])
                     t = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 2000 else {}
+                    c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
+                    w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    int(q.get("w", ["1400"])[0]), t), "image/jpeg")
+                                                    w, t, c), "image/jpeg")
+                if u.path.startswith("/orig/"):
+                    from . import geometry as G
+                    c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
+                    w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
+                    return self._send(200, app.original(int(u.path.split("/")[2]), w, c), "image/jpeg")
+                if u.path == "/api/crop/suggest":
+                    a = q.get("aspect", [""])[0]
+                    return self._json(app.crop_suggest(int(q["id"][0]), float(a) if a else None))
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_questions(q["project"][0], int(q.get("n", ["8"])[0])))
                 if u.path.startswith("/qcrop/"):
@@ -860,10 +1218,26 @@ def make_handler(app: App):
                                                              str(b.get("style", "本色")), float(b.get("strength", 1.0)))})
                 if u.path == "/api/export":
                     try:
-                        return self._json({"job": app.start_export(b["project"], b["folder"], bool(b.get("xmp", True)),
-                                                                   b.get("nine"), b.get("version"))})
+                        return self._json({"job": app.start_export(
+                            b["project"], b["folder"], bool(b.get("xmp", True)), b.get("nine"), b.get("version"),
+                            size=int(b.get("size", 3000)), quality=int(b.get("quality", 95)),
+                            naming=str(b.get("naming", "stem")), ids=b.get("ids"))})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/reveal":
+                    # 只打开「导出任务」自己的文件夹，不接受任意路径
+                    job = app.jobs.get(str(b.get("job")))
+                    if type(job).__name__ != "ExportJob" or job.state.get("stage") != "完成":
+                        return self._json({"error": "找不到这次导出"}, 404)
+                    import os
+                    import subprocess
+                    import sys
+                    folder = str(job.folder)
+                    if sys.platform == "win32":
+                        os.startfile(folder)
+                    else:
+                        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
+                    return self._json({"ok": True})
                 if u.path == "/api/import":
                     try:
                         return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")))})
@@ -871,8 +1245,13 @@ def make_handler(app: App):
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
+                    from . import geometry as G
                     ed = dict(style=str(b["style"]), strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
-                    app.profile.log("style_choice", shot=int(b["shot"]), **ed)
+                    if b.get("log", True):          # 拖滑块时的自动保存不记录，离开这张时记一次
+                        app.profile.log("style_choice", shot=int(b["shot"]), **ed)
+                    c = G.clean(b.get("crop"))
+                    if c:
+                        ed["crop"] = c
                     if b.get("project"):
                         from . import versions as V
                         with _LOCK:                     # 写进当前调色版本，其他版本不受影响

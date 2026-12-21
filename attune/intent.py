@@ -150,6 +150,9 @@ class SyncJob:
             with _LOCK:                                     # 写回时重新读一次，避免覆盖期间别的改动
                 rec = app.projects.get(self.pid)
                 for sid, ed in out.items():
+                    old = V.get(rec)["edits"].get(str(sid)) or {}
+                    if old.get("crop"):                     # 裁剪是每张自己的，不跟着同步
+                        ed = dict(ed, crop=old["crop"])
                     V.set_edit(rec, sid, ed)
                 app.projects.save(rec)
             app.profile.log("sync", project=self.pid, src=self.src, n=len(out), said=self.state["said"])

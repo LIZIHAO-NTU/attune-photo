@@ -46,8 +46,10 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
     if p.suffix.lower() in RAW_EXT:
         import rawpy
         with rawpy.imread(str(p)) as r:
+            # 预览用半尺寸解码（快 4 倍）；导出大图时要的尺寸超过半尺寸，才完整解码
+            half = size * 2 <= max(r.sizes.width, r.sizes.height) * 1.02
             rgb = r.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1),
-                                half_size=True, highlight_mode=rawpy.HighlightMode.Blend,
+                                half_size=half, highlight_mode=rawpy.HighlightMode.Blend,
                                 output_color=rawpy.ColorSpace.sRGB)
         x = rgb.astype(np.float32) / 65535
         h, w = x.shape[:2]

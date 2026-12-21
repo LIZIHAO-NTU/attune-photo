@@ -1,0 +1,164 @@
+"""裁剪与拉直。
+
+一张照片的几何调整存成 dict(x, y, w, h, angle)：
+- angle：拉直角度（度），正数 = 画面逆时针转（和 PIL 的 rotate 一致），绕中心转，画布大小不变；
+- x, y, w, h：裁剪框，相对「转过之后」的画面（0–1）。界面保证框里没有转出来的黑角。
+没有裁剪 = None 或 {}。原图永远不动，只在预览和导出时生效。
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PIL import Image
+
+MAX_ANGLE = 15.0
+
+
+def clean(c) -> dict | None:
+    """只收合法的数值；全图且不转 = None。"""
+    if not isinstance(c, dict):
+        return None
+    try:
+        x, y, w, h = (float(c.get(k, d)) for k, d in (("x", 0), ("y", 0), ("w", 1), ("h", 1)))
+        a = float(c.get("angle", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if not all(v == v for v in (x, y, w, h, a)):
+        return None
+    w, h = min(max(w, 0.02), 1.0), min(max(h, 0.02), 1.0)
+    x, y = min(max(x, 0.0), 1 - w), min(max(y, 0.0), 1 - h)
+    a = max(-MAX_ANGLE, min(MAX_ANGLE, a))
+    if abs(a) < 0.01 and w > 0.999 and h > 0.999:
+        return None
+    return dict(x=round(x, 5), y=round(y, 5), w=round(w, 5), h=round(h, 5), angle=round(a, 3))
+
+
+def valid(c: dict, W: int, H: int, tol: float = 0.5) -> bool:
+    """裁剪框的四个角转回原图后都在画面里（没有黑角）。"""
+    a = math.radians(c.get("angle", 0))
+    ca, sa = math.cos(a), math.sin(a)
+    for px, py in ((c["x"], c["y"]), (c["x"] + c["w"], c["y"]), (c["x"], c["y"] + c["h"]),
+                   (c["x"] + c["w"], c["y"] + c["h"])):
+        dx, dy = (px - 0.5) * W, (py - 0.5) * H
+        # 画面逆时针转了 a，框里的点在原图里的位置 = 把它顺时针转回去（图像坐标 y 向下）
+        ox, oy = ca * dx - sa * dy, sa * dx + ca * dy
+        if abs(ox) > W / 2 + tol or abs(oy) > H / 2 + tol:
+            return False
+    return True
+
+
+def fit(c: dict, W: int, H: int) -> dict:
+    """把裁剪框绕自己的中心等比缩小，直到没有黑角（再不行就移回画面中心）。"""
+    c = dict(c)
+    if valid(c, W, H):
+        return c
+    for center in (False, True):
+        cx, cy = (0.5, 0.5) if center else (c["x"] + c["w"] / 2, c["y"] + c["h"] / 2)
+        lo, hi = 0.0, 1.0
+        for _ in range(30):
+            m = (lo + hi) / 2
+            t = dict(c, w=c["w"] * m, h=c["h"] * m, x=cx - c["w"] * m / 2, y=cy - c["h"] * m / 2)
+            if valid(t, W, H) and t["x"] >= 0 and t["y"] >= 0 and t["x"] + t["w"] <= 1 and t["y"] + t["h"] <= 1:
+                lo = m
+            else:
+                hi = m
+        if lo > 0.05:
+            return dict(c, w=c["w"] * lo, h=c["h"] * lo, x=cx - c["w"] * lo / 2, y=cy - c["h"] * lo / 2)
+    return dict(c, x=0.25, y=0.25, w=0.5, h=0.5)
+
+
+def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
+    """x：sRGB 浮点 HxWx3（或 uint8）。返回裁剪 / 拉直后的图。"""
+    c = clean(c) if c else None
+    if not c:
+        return x
+    H, W = x.shape[:2]
+    if abs(c["angle"]) >= 0.01:
+        import cv2
+        M = cv2.getRotationMatrix2D((W / 2 - 0.5, H / 2 - 0.5), c["angle"], 1.0)
+        x = cv2.warpAffine(x, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+        if x.dtype != np.uint8:
+            x = np.clip(x, 0, 1)
+    x0, y0 = round(c["x"] * W), round(c["y"] * H)
+    x1, y1 = max(x0 + 1, round((c["x"] + c["w"]) * W)), max(y0 + 1, round((c["y"] + c["h"]) * H))
+    return np.ascontiguousarray(x[y0:y1, x0:x1])
+
+
+def apply_pil(im: Image.Image, c: dict | None) -> Image.Image:
+    if not c:
+        return im
+    return Image.fromarray(apply(np.asarray(im.convert("RGB")), c))
+
+
+def _wmedian(a, w):
+    o = np.argsort(a)
+    a, w = np.asarray(a)[o], np.asarray(w)[o]
+    return float(a[min(len(a) - 1, np.searchsorted(np.cumsum(w), w.sum() / 2))])
+
+
+def _consistent(a, w, med, tol=0.8, share=0.6) -> bool:
+    a, w = np.asarray(a), np.asarray(w)
+    return w[np.abs(a - med) < tol].sum() >= share * w.sum()
+
+
+def level_angle(im: Image.Image) -> float | None:
+    """自动拉直，返回让画面变正要转的角度（正 = 逆时针）。找不到可靠依据就返回 None（不乱转）。
+
+    依据只有两种（在城市照片上检验过：斜着拍的立面、仰拍的招牌，它们的「水平线」本来就是斜的，不能用）：
+    1. 横贯画面的长直线：海平线、地平线；
+    2. 竖直线：柱子、楼的边缘。透视对它们影响小；仰拍造成的左右对称倾斜会被一致性检查排除。
+    两种都有、但彼此矛盾时也返回 None。"""
+    import cv2
+    g = cv2.cvtColor(np.asarray(im.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    s = 1000 / max(g.shape)
+    if s < 1:
+        g = cv2.resize(g, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    H, W = g.shape
+    e = cv2.Canny(cv2.GaussianBlur(g, (5, 5), 0), 50, 150)
+    L = cv2.HoughLinesP(e, 1, np.pi / 720, threshold=60, minLineLength=min(H, W) // 6, maxLineGap=6)
+    if L is None:
+        return None
+    ha, hw, va, vw, vu = [], [], [], [], []
+    for x1, y1, x2, y2 in L[:, 0]:
+        dx, dy = float(x2 - x1), float(y2 - y1)
+        n = math.hypot(dx, dy)
+        a = math.degrees(math.atan2(dy, dx))          # 图像 y 向下：向右下倾斜为正
+        a = a - 180 if a > 90 else a + 180 if a < -90 else a
+        if abs(a) <= 10 and n >= 0.45 * W:            # 横贯画面的长线
+            ha.append(a)
+            hw.append(n)
+        elif abs(abs(a) - 90) <= 8:                   # 接近竖直的线
+            if dy > 0:                                # 统一成「从下往上」的方向
+                dx, dy = -dx, -dy
+            va.append(math.degrees(math.atan2(dx, -dy)))   # 顶端向右偏为正
+            vw.append(n)
+            vu.append(((x1 + x2) / 2 - W / 2) / (W / 2))   # 在画面左边（负）还是右边（正）
+    # 1. 横贯画面的长线：总长要够（一条斜着的屋檐不算）
+    h = None
+    if ha and sum(hw) >= 0.7 * W and _consistent(ha, hw, _wmedian(ha, hw)):
+        h = _wmedian(ha, hw)
+    # 2. 竖直线：仰拍时左边的线向右倒、右边的向左倒（梯形），歪着拿相机则全部往同一边倒。
+    #    所以要么画面中间有足够的竖线，要么左右两边都有、而且倒向一致。
+    v, vstrong = None, len(va) >= 3 and sum(vw) >= 0.8 * H
+    if vstrong:
+        va_, vw_, vu_ = np.array(va), np.array(vw), np.array(vu)
+        mid, lft, rgt = np.abs(vu_) <= 0.2, vu_ < -0.2, vu_ > 0.2
+        cand = None
+        if vw_[mid].sum() >= 0.6 * H:
+            cand = _wmedian(va_[mid], vw_[mid]) if _consistent(va_[mid], vw_[mid], _wmedian(va_[mid], vw_[mid])) else None
+        elif vw_[lft].sum() >= 0.25 * vw_.sum() and vw_[rgt].sum() >= 0.25 * vw_.sum():
+            ml, mr = _wmedian(va_[lft], vw_[lft]), _wmedian(va_[rgt], vw_[rgt])
+            if abs(ml - mr) <= 1.0:
+                cand = _wmedian(va_, vw_)
+        if cand is not None and _consistent(va_, vw_, cand, tol=1.2, share=0.5):
+            v = cand
+    if h is not None and vstrong and (v is None or abs(h - v) > 1.0):
+        return None                                   # 竖线说不准或者和横线矛盾：多半是透视，不乱转
+    a = h if h is not None else v
+    if a is None or abs(a) > 5:                      # 歪超过 5° 多半是故意的（或者是透视），不替你改
+        return None
+    return round(a, 2) if abs(a) >= 0.2 else 0.0
+
+
+ASPECTS = {"原比例": None, "自由": 0, "1:1": 1.0, "4:5": 0.8, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}
