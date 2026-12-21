@@ -74,6 +74,7 @@ function maskSet(o,k,v,live){o[k]=v;if(live){const el=$('#mv_'+k);if(el)el.textC
 function brushUndo(){const p=curP();if(isStroke(p)&&p.strokes.length){p.strokes.pop();maskDone()}}
 // ---- 面板 ----
 function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
+ if(!MHINT){MHINT={};api('/api/mask_hint').then(r=>{MHINT=r||{};if(E&&E.tool==='mask'&&curM())edPanel()})}
  if(!KINDS_OK)api('/api/mask/kinds').then(r=>{KINDS_OK=r;if(E&&E.tool==='mask')edPanel()});
  const ok=k=>!KINDS_OK||KINDS_OK[k]!=='none';
  const grid=fn=>`<p class="small mut">${t("自动识别")}</p><div class="mgrid">${AUTO_KINDS.map(k=>`<button ${ok(k)?'':'disabled'} title="${ok(k)?'':t("要先安装识别模型")}" onclick="${fn}('${k}')">${K[k]}</button>`).join('')}</div>
@@ -89,7 +90,7 @@ function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
    <button class="mname" data-focus="part-${x.id}" onclick="E.mp='${x.id}';E.mdraw='';edPanel();maskHandles()">${n}<span class="mut small">${c.error?' !':c.area!=null?` ${c.area>0&&c.area<.01?'<1':Math.round((x.invert?1-c.area:c.area)*100)}%`:''}</span></button>
    <button class="mi" ${pressed(x.invert)} title="${t("反选")}" aria-label="${t("反选：{name}",{name:n})}" onclick="maskSet(curM().parts[${i}],'invert',${!x.invert})">◐</button><button class="mi" title="${t("删除")}" aria-label="${t("删除：{name}",{name:n})}" onclick="partDel('${x.id}')">✕</button></div>${c.error?`<p class="small warnt">${esc(c.error)}</p>`:''}`}).join('')}
   <div class="seg">${Object.keys(M).map(k=>`<button class="${E.madd===k?'on':''}" ${pressed(E.madd===k)} onclick="E.madd=E.madd==='${k}'?'':'${k}';edPanel()">${MSIGN[k]} ${M[k]}…</button>`).join('')}</div>${E.madd?grid('maskAdd'):''}
-  ${p?partPanel(p):''}
+  ${p?partPanel(p):''}${maskHint(m)}
   ${mRow('amount',t("蒙版强度"),m.amount,'curM()')}
   <div class="seg"><button class="${m.invert?'on':''}" ${pressed(m.invert)} onclick="maskSet(curM(),'invert',${!m.invert})">${t("整个反选")}</button><button onclick="maskCopy()">${t("复制")}</button><button onclick="maskCopy(true)" title="${t("复制一份并反选，例如选了天空，反过来就是地面")}">${t("复制并反选")}</button><button onclick="maskMove(-1)" ${E.m.indexOf(m)?'':'disabled'}>${t("上移")}</button><button onclick="maskMove(1)" ${E.m.indexOf(m)<E.m.length-1?'':'disabled'}>${t("下移")}</button></div></section>`;
  return h+toneSections()+`<section><button class="full" onclick="curM().ops={};maskDone()">${t("复位这个蒙版的滑块")}</button></section>`}
@@ -173,3 +174,12 @@ document.addEventListener('keydown',e=>{if(PAGE==='edit'&&E&&LOCAL_TOOLS.include
 document.addEventListener('keyup',e=>{if(e.key===' '&&MSPACE){MSPACE=false;if(E&&PAGE==='edit')maskHandles()}});
 // 蒙版预览要和调整用同一张图：只带上降噪这两项（降噪在所有调整之前做）
 function noiseOps(e){const o={};for(const k of ['denoise','denoise_color'])if(e.t&&e.t[k])o[k]=e.t[k];return o}
+
+// ---- 学到的蒙版习惯 ----
+// 新建的天空（或天空反选）蒙版还没调滑块时，提示这个人平时怎么调，点一下套用
+let MHINT=null;
+const HINT_LABEL=()=>({exposure:t("曝光"),contrast:t("对比度"),highlights:t("高光"),shadows:t("阴影"),whites:t("白色"),blacks:t("黑色"),temp:t("色温"),tint:t("色调"),saturation:t("饱和度"),vibrance:t("自然饱和度"),texture:t("纹理"),clarity:t("清晰度"),dehaze:t("去除薄雾")});
+function maskHint(m){const p=(m.parts||[]).find(x=>x.on!==false);if(!p||!MHINT||Object.keys(m.ops||{}).length)return '';
+ const inv=!!m.invert!==!!p.invert,h=MHINT[p.kind+(inv?'_inv':'')];if(!h)return '';
+ const L=HINT_LABEL(),txt=Object.entries(h.ops).filter(([k])=>L[k]).map(([k,v])=>`${L[k]} ${v>0?'+':''}${k==='exposure'?v.toFixed(2):Math.round(v*100)}`).join(t("、"));if(!txt)return '';
+ return `<p class="hint small">${t("你调这类蒙版通常是：{ops}（{n} 张）。",{ops:txt,n:h.n})} <button onclick="curM().ops=Object.assign({},MHINT['${p.kind+(inv?'_inv':'')}'].ops);maskDone()">${t("用这个值")}</button></p>`}

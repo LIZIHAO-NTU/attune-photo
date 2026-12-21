@@ -1147,6 +1147,9 @@ def make_handler(app: App):
                     return self._send(200, app.mask_image(int(u.path.split("/")[2]), q["m"][0], q["k"][0], q.get("p", [None])[0],
                                                           max(200, min(1400, int(q.get("w", ["1000"])[0]))), c,
                                                           split(ops)[0]), "image/png", no_cache=True)
+                if u.path == "/api/mask_hint":
+                    from .mask_pref import choices, suggest
+                    return self._json(suggest(choices(app.profile.read_events())))
                 if u.path == "/api/feedback":
                     from . import feedback
                     return self._json(dict(info=feedback.info(app, i18n.language.get()), github=feedback.GITHUB, email=feedback.EMAIL))
@@ -1383,7 +1386,9 @@ def make_handler(app: App):
                     except KeyError:
                         return self._json({"error": t("这个调色版本已不存在，请刷新项目后再试")}, 409)
                     if b.get("log", True):          # 拖滑块时的自动保存不记录，离开这张时记一次
-                        app.profile.log("style_choice", shot=sid, **ed)
+                        from .mask_pref import summary
+                        extra = {"masks": mm} if (mm := summary(ms)) else {}
+                        app.profile.log("style_choice", shot=sid, **ed, **extra)
                     return self._json({"ok": True})
                 if u.path == "/api/recommend":
                     return self._json(app.recommend_styles(b["project"], b["ids"], b.get("skip") or ()))

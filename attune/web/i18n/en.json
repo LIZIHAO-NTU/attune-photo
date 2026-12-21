@@ -1031,5 +1031,6 @@
   "去绿边": "Defringe green",
   "（反选）": " (inverted)",
   "复制并反选": "Duplicate and invert",
-  "复制一份并反选，例如选了天空，反过来就是地面": "Duplicate and invert: select the sky, and the copy covers the ground"
+  "复制一份并反选，例如选了天空，反过来就是地面": "Duplicate and invert: select the sky, and the copy covers the ground",
+  "你调这类蒙版通常是：{ops}（{n} 张）。": "You usually set this kind of mask to: {ops} ({n} photo[s:n])."
 }
