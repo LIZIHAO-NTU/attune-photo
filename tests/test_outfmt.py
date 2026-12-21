@@ -38,6 +38,23 @@ def test_tiff16_keeps_precision():
     assert np.abs(y[..., ::-1] / 65535 - x).max() < 1e-4
 
 
+def test_tiff_parallel_matches_serial_bytes(tmp):
+    import zlib
+    from unittest.mock import patch
+
+    def serial(d, rps):
+        return [zlib.compress(np.ascontiguousarray(d[r:r + rps]).tobytes(), 5)
+                for r in range(0, len(d), rps)]
+
+    # 两种位深都有至少四条，且尾条不足整条。
+    x = np.random.default_rng(0).random((1101, 1100, 3), dtype=np.float32)
+    for fmt in ("tiff16", "tiff8"):
+        with patch.object(O, "_compress_strips", serial):
+            expected = O.save(x, tmp / "serial.tif", fmt)
+        actual = O.save(x, tmp / "parallel.tif", fmt)
+        assert actual.read_bytes() == expected.read_bytes()
+
+
 def test_ascii_author_goes_to_exif():
     d = Path(tempfile.mkdtemp())
     O.save(_img(), d / "a.jpg", "jpeg", artist="Zhang San", copyright="(c) 2026 Zhang San")
