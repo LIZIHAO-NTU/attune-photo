@@ -42,3 +42,18 @@ def test_focus_spread_tells_a_stack_from_a_burst():
     maps = lambda fs: [S.sharpness(f.mean(-1), 6) for f in fs]
     assert S.focus_spread(maps([a, b])) > S.SPREAD
     assert S.focus_spread(maps([x, x + 0.001])) < 0.1
+
+
+def test_median_removes_a_walker_and_mean_smooths_it():
+    bg = _texture()
+    frames = []
+    for k in range(5):
+        f = bg.copy()
+        f[100:160, 40 + 80 * k:100 + 80 * k] = 0.0          # 一个人从左走到右
+        frames.append(f)
+    med = S.average(frames, median=True)
+    assert np.abs(med - bg).max() < 1e-6
+    mean = S.average(frames, median=False)
+    walk = mean[100:160, 40:420]
+    assert walk.min() > 0.6 * bg[100:160, 40:420].min()      # 只剩淡淡的痕迹
+    assert np.abs(mean[:90] - bg[:90]).max() < 1e-6

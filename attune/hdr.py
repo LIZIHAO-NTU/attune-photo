@@ -206,6 +206,7 @@ class HdrJob(Job):
 
     景深合成（stack.StackJob）只换掉 combine 这一步。"""
     prefix, tag, max_frames = "hdr", "hdr", MAX_FRAMES
+    drop_bad = False        # True：对不上的那几张丢掉继续合（连拍平均用）；False：整个不合
 
     def too_many(self):
         return t("HDR 要选 2 到 {n} 张照片", n=MAX_FRAMES)
@@ -245,7 +246,7 @@ class HdrJob(Job):
         from .panorama import store_merged
         try:
             n = len(self.rows)
-            size = 6000 if n <= 3 else 4800 if n <= 6 else 3600      # 张数多时每张小一点，免得内存不够
+            size = 6000 if n <= 3 else 4800 if n <= 6 else 3600 if n <= 12 else 3000      # 张数多时每张小一点，免得内存不够
             self.state.update(stage=source("读取照片"))
             lin = []
             for r in self.rows:
@@ -261,22 +262,31 @@ class HdrJob(Job):
             ri = int(np.argsort(means)[len(means) // 2])
             ref8, s = _gray8(lin[ri], means[ri])
             h, w = lin[0].shape[:2]
+            keep = []
             for i, x in enumerate(lin):
                 if i == ri:
+                    keep.append(i)
                     continue
                 M = shift(ref8, _gray8(x, means[i])[0])
                 if M is None:
+                    if self.drop_bad:
+                        continue
                     raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
+                keep.append(i)
                 M = M.copy()
                 M[:, 2] /= s
                 if abs(M[0, 2]) + abs(M[1, 2]) > 0.3 or abs(M[1, 0]) > 1e-4 or abs(M[0, 0] - 1) > 1e-4:   # 平移、转动或缩放（对焦呼吸）
                     lin[i] = cv2.warpAffine(x, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            if len(keep) < 2:
+                raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
+            lin = [lin[i] for i in keep]
+            gains = [gains[i] for i in keep] if gains else None
             self.state.update(stage=source("合并"), done=self.state["done"] + 1)
             out = self.combine(lin, gains)
             del lin
             self.state.update(stage=source("放进项目"), done=self.state["done"] + 1)
             sid, path = store_merged(self.app, self.pid, out, self.prefix, self.rows[0], n, self.tag)
-            self.state.update(stage=source("完成"), shot=sid, n=n, used=n, width=out.shape[1], height=out.shape[0],
+            self.state.update(stage=source("完成"), shot=sid, n=n, used=len(keep), width=out.shape[1], height=out.shape[0],
                               file=path.name, done=self.state["total"])
         except Exception as e:
             from . import feedback

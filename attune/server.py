@@ -249,6 +249,10 @@ class App:
         from .importer import ImportJob
         return self._start_job(ImportJob(self, folder, by_shoot_date, into))
 
+    def start_average(self, pid: str, ids, median: bool) -> str:
+        from .stack import AverageJob
+        return self._start_job(AverageJob(self, pid, ids, median))
+
     def start_stack(self, pid: str, ids) -> str:
         from .stack import StackJob
         return self._start_job(StackJob(self, pid, ids))
@@ -1367,6 +1371,14 @@ def make_handler(app: App):
                         return self._json({"job": app.start_stack(b["project"], b.get("ids") or [])})
                     except (ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path in ("/api/mean", "/api/median"):
+                    try:
+                        return self._json({"job": app.start_average(b["project"], b.get("ids") or [], u.path == "/api/median")})
+                    except (ValueError, KeyError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path in ("/api/mean/suggest", "/api/median/suggest"):
+                    from .stack import suggest_burst
+                    return self._json({"runs": suggest_burst(app, b["project"])})
                 if u.path == "/api/stack/suggest":
                     from .stack import suggest as stack_suggest
                     return self._json({"runs": stack_suggest(app, b["project"])})

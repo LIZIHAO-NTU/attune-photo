@@ -86,8 +86,8 @@ def fuse(frames: list[np.ndarray]) -> np.ndarray:
     return srgb_to_linear(np.clip(res, 0, 1))
 
 
-def suggest(app, pid: str) -> list[list[int]]:
-    """项目里像是一组景深合成的照片：参数一样、画面对得上、清楚的地方不在同一处。"""
+def _aligned_runs(app, pid: str, least: int):
+    """参数一样、间隔短、画面几乎没动的连拍，连同对齐后的小预览图。"""
     from .benshe import is_merged
     from .imageio import load_preview
     rec = app.projects.get(pid)
@@ -101,6 +101,8 @@ def suggest(app, pid: str) -> list[list[int]]:
     rows = [r for r in rows if not is_merged(r["jpg"] or r["raw"] or "")]
     out = []
     for run in candidates(rows):
+        if len(run) < least:
+            continue
         frames = [r for r in rows if r["id"] in run]
         if len({_wide(r) for r in frames}) > 1:
             continue
@@ -117,9 +119,19 @@ def suggest(app, pid: str) -> list[list[int]]:
         if any(M is None or abs(M[0, 2]) > 0.03 * w or abs(M[1, 2]) > 0.03 * h for M in Ms):
             continue
         pv = [pv[0]] + [cv2.warpAffine(x, M, (x.shape[1], x.shape[0]), borderMode=cv2.BORDER_REFLECT) for x, M in zip(pv[1:], Ms)]
-        if focus_spread([sharpness(x.mean(-1), 6) for x in pv]) > SPREAD:
-            out.append(run)
+        out.append((run, pv))
     return out
+
+
+def suggest(app, pid: str) -> list[list[int]]:
+    """项目里像是一组景深合成的照片：参数一样、画面对得上、清楚的地方不在同一处。"""
+    return [run for run, pv in _aligned_runs(app, pid, 2)
+            if focus_spread([sharpness(x.mean(-1), 6) for x in pv]) > SPREAD]
+
+
+def suggest_burst(app, pid: str) -> list[list[int]]:
+    """能拿来去路人 / 做慢门效果的连拍：至少三张、画面几乎没动。"""
+    return [run for run, _ in _aligned_runs(app, pid, 3)]
 
 
 class StackJob(HdrJob):
@@ -132,3 +144,34 @@ class StackJob(HdrJob):
     def combine(self, lin, gains):
         from .benshe import linear_to_srgb
         return linear_to_srgb(fuse(lin))
+ 
+
+def average(frames: list[np.ndarray], median: bool) -> np.ndarray:
+    """对齐好的几张：中位数（每个地方取「大多数时候的样子」，走过的人、车就没了）或平均（水、云变成丝绸感）。"""
+    if not median:
+        out = np.zeros_like(frames[0])
+        for x in frames:
+            out += x
+        return out / np.float32(len(frames))
+    h = frames[0].shape[0]
+    out = np.empty_like(frames[0])
+    for y in range(0, h, 256):                      # 分段算，免得一次把几张叠成一大块
+        out[y:y + 256] = np.median(np.stack([x[y:y + 256] for x in frames]), 0)
+    return out
+
+
+class AverageJob(HdrJob):
+    """连拍几张 → 对齐 → 取中位数（去路人）或平均（慢门效果）。"""
+    max_frames, drop_bad = 30, True
+
+    def __init__(self, app, pid, ids, median: bool):
+        self.median = median
+        self.prefix = self.tag = "median" if median else "mean"
+        super().__init__(app, pid, ids)
+
+    def too_many(self):
+        return t("要选 2 到 {n} 张照片", n=self.max_frames)
+
+    def combine(self, lin, gains):
+        from .benshe import linear_to_srgb
+        return linear_to_srgb(np.clip(average(lin, self.median), 0, 1))

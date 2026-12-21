@@ -1081,5 +1081,22 @@
   "合成…": "Merge…",
   "几张合成一张": "Merge photos",
   "全景": "Panorama",
-  "HDR": "HDR"
+  "HDR": "HDR",
+  "去掉走动的人": "Remove moving people",
+  "慢门效果": "Long exposure look",
+  "去掉走动的人说明": "About removing moving people",
+  "慢门效果说明": "About the long exposure look",
+  "正在找画面没动的连拍…": "Looking for steady bursts…",
+  "这些是画面没动的连拍：": "These bursts were shot from one spot:",
+  "这个项目里没有自动认出来的连拍（至少三张、参数一样、相机没动）。可以在下面自己勾。": "No steady bursts found automatically (at least three shots, same settings, camera not moved). You can tick photos below.",
+  "走动的人去掉了": "Moving people removed",
+  "慢门效果合成好了": "Long exposure look done",
+  "正在合成…": "Merging…",
+  "同一个位置连拍几张，只留下没动的东西：走过的游客、车都会消失": "Several shots from one spot keep only what stayed still: passers-by and cars disappear",
+  "连拍几张叠在一起：流水、云、人流变得柔和，不用减光镜": "Stack a burst: water, clouds and crowds turn smooth, no ND filter needed",
+  "站在同一个位置连拍几张（越多越好，隔几秒拍一张更好），每个地方取「大多数时候的样子」，走过的游客、车就消失了，只留下建筑和风景。": "Shoot several frames from the same spot (more is better; a few seconds apart is better still). Each area takes what it looked like most of the time, so passers-by and cars disappear and only the scenery stays.",
+  "一直站着不动的人去不掉；人多到某个地方一直有人挡着，也去不干净。手持可以，软件会对齐。": "People who never move stay; a spot that is always blocked by someone can't be cleared. Handheld is fine; the frames are aligned.",
+  "连拍几张叠在一起取平均，效果像长时间曝光：流水和海浪变成丝绸一样，云和人流变得柔和。不用带减光镜。": "Averaging a burst looks like a long exposure: water and waves turn silky, clouds and crowds soften. No ND filter needed.",
+  "张数越多越顺滑（十张以上比较明显）；快门本身太快、间隔太长时，会看出一张张叠加的痕迹。": "More frames give a smoother result (ten or more shows clearly); with very fast shutter speeds or long gaps you can see the separate frames.",
+  "要选 2 到 {n} 张照片": "Choose 2 to {n} photos"
 }

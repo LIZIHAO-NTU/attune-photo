@@ -116,6 +116,8 @@ const HELP={
  <p>${t("<b style=\"color:var(--rej)\">技术问题</b>：整张不清晰、明显抖动、大面积过曝等客观问题。这只是提醒，不代表照片不好——有时候你就是喜欢那种模糊。")}</p>
  <p>${t("点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（设置里可以关闭学习。）")}</p>
  <p class="mut">${t("我们不评判照片美不美，只学习你喜欢什么。")}</p>`,
+ median:()=>`<h2>${t("去掉走动的人")}</h2><p>${t("站在同一个位置连拍几张（越多越好，隔几秒拍一张更好），每个地方取「大多数时候的样子」，走过的游客、车就消失了，只留下建筑和风景。")}</p><p>${t("一直站着不动的人去不掉；人多到某个地方一直有人挡着，也去不干净。手持可以，软件会对齐。")}</p>`,
+ mean:()=>`<h2>${t("慢门效果")}</h2><p>${t("连拍几张叠在一起取平均，效果像长时间曝光：流水和海浪变成丝绸一样，云和人流变得柔和。不用带减光镜。")}</p><p>${t("张数越多越顺滑（十张以上比较明显）；快门本身太快、间隔太长时，会看出一张张叠加的痕迹。")}</p>`,
  stack:()=>`<h2>${t("景深合成")}</h2><p>${t("同一个画面，对焦在近处、中间、远处各拍一张（最好用三脚架），合成一张从前到后都清楚的照片。适合近处有花草石头的风光，和微距。")}</p><p>${t("会自动对齐（包括换对焦时画面轻微的缩放）、每个地方用最清楚的那张，再无缝地融合。结果是一张 16 位的新照片，加进这个项目，原片不动。")}</p><p>${t("合不好的情况：前后景交界处可能有一圈淡淡的虚边；风吹动的树叶、流水会有重影。")}</p>`,
  hdr:()=>`<h2>${t("合成 HDR")}</h2><p>${t("同一个画面拍暗、正常、亮几张（相机的「包围曝光」，每张差 1–2 档），合成一张天空不过曝、暗部也看得清的照片。")}</p><p>${t("会自动对齐（手持也行）、按每张曝光合适的地方合并、动了的东西只用正常那张，再把高光压回来、保留细节。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("合不好的情况：大片移动的东西（人群、车流、海浪）可能有残影；几张之间换了位置或变了焦。")}</p>`,
  pano:()=>`<h2>${t("合成全景")}</h2><p>${t("站在同一个位置，转动相机拍几张，相邻两张重叠三成左右，就能拼成一张更宽（或更高）的照片。")}</p><p>${t("会自动对齐、拉直地平线、统一亮度、找不显眼的接缝，再裁掉四周的空白。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("拼不好的情况：画面里有走动的人或车（会有重影、半截）；手持拍很近的东西（转动时前后景错位）；变了焦或换了位置。")}</p>`,
@@ -1175,9 +1177,12 @@ async function startPage(){const m=location.hash.slice(1).split('/');
 // 自动推荐：至少三张、同一方向、一直往一边转的才推荐；其余的自己勾
 // 「合成…」：先选做哪一种
 function mergeMenu(){const back=dialogOpener(),it=(k,name,tip)=>`<p><button class="full" style="width:100%;text-align:left;padding:.6em .9em" onclick="closeM();panoOpen('${k}')"><b>${name}</b><br><span class="small mut">${tip}</span></button></p>`;
- showM(`<h2>${t("几张合成一张")}</h2>${it('pano',t("全景"),t("把同一个位置转动相机拍的几张拼成一张全景"))}${it('hdr',t("HDR"),t("把同一个画面拍的暗、正常、亮几张合成一张，高光和暗部都留住"))}${it('stack',t("景深合成"),t("把对焦在近处、远处的几张合成一张，从前到后都清楚"))}<p><button onclick="closeM()">${t("取消")}</button></p>`,null,back)}
+ showM(`<h2>${t("几张合成一张")}</h2>${it('pano',t("全景"),t("把同一个位置转动相机拍的几张拼成一张全景"))}${it('hdr',t("HDR"),t("把同一个画面拍的暗、正常、亮几张合成一张，高光和暗部都留住"))}${it('stack',t("景深合成"),t("把对焦在近处、远处的几张合成一张，从前到后都清楚"))}${it('median',t("去掉走动的人"),t("同一个位置连拍几张，只留下没动的东西：走过的游客、车都会消失"))}${it('mean',t("慢门效果"),t("连拍几张叠在一起：流水、云、人流变得柔和，不用减光镜"))}<p><button onclick="closeM()">${t("取消")}</button></p>`,null,back)}
 // 全景、HDR、景深合成共用一个窗口，只是文字和接口不同
-const MERGE=k=>k==='stack'?{api:'/api/stack',title:t("景深合成"),help:t("景深合成说明"),finding:t("正在找像是一组景深合成的照片…"),found:t("这些像是一组景深合成："),
+const MERGE=k=>k==='median'||k==='mean'?{api:'/api/'+k,title:k==='median'?t("去掉走动的人"):t("慢门效果"),help:k==='median'?t("去掉走动的人说明"):t("慢门效果说明"),
+  finding:t("正在找画面没动的连拍…"),found:t("这些是画面没动的连拍："),none:t("这个项目里没有自动认出来的连拍（至少三张、参数一样、相机没动）。可以在下面自己勾。"),
+  fail:t("没有合成"),done:k==='median'?t("走动的人去掉了"):t("慢门效果合成好了"),busy:t("正在合成…")}
+ :k==='stack'?{api:'/api/stack',title:t("景深合成"),help:t("景深合成说明"),finding:t("正在找像是一组景深合成的照片…"),found:t("这些像是一组景深合成："),
   none:t("这个项目里没有自动认出来的景深合成（连拍、参数一样、清楚的地方在不同位置）。可以在下面自己勾。"),fail:t("没有合成"),done:t("景深合成好了"),busy:t("正在合成景深…")}
  :k==='hdr'?{api:'/api/hdr',title:t("合成 HDR"),help:t("合成 HDR 说明"),finding:t("正在找像是一组包围曝光的照片…"),found:t("这些像是一组包围曝光："),
   none:t("这个项目里没有自动认出来的包围曝光（连拍、只有曝光不同、每张差 0.6 档以上）。可以在下面自己勾。"),fail:t("没有合成"),done:t("HDR 合成好了"),busy:t("正在合成 HDR…")}
@@ -1205,7 +1210,7 @@ async function panoGo(ids,kind='pano'){const K=MERGE(kind);
   if(jobStatus(s)==='error'){renderM(`<h2>${K.fail}</h2><p>${esc(s.error)}</p><p><button onclick="panoOpen('${kind}')">${t("换几张再试")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
   if(jobStatus(s)==='done'){const pid=P.id;
    renderM(`<h2>${K.done}</h2><p><img src="/thumb/${s.shot}?s=600" alt="" style="max-width:100%;max-height:50vh;border-radius:4px"></p>
-    <p>${kind!=='pano'?t("{w} × {h} 像素，{n} 张合成。已经加进这个项目并选上。",{w:s.width,h:s.height,n:s.n}):t("{w} × {h} 像素，用上了 {used} / {n} 张。已经加进这个项目并选上。",{w:s.width,h:s.height,used:s.used,n:s.n})}</p>
+    <p>${kind!=='pano'&&s.used===s.n?t("{w} × {h} 像素，{n} 张合成。已经加进这个项目并选上。",{w:s.width,h:s.height,n:s.n}):t("{w} × {h} 像素，用上了 {used} / {n} 张。已经加进这个项目并选上。",{w:s.width,h:s.height,used:s.used,n:s.n})}</p>
     ${s.used<s.n?`<p class="mut">${t("有几张和其他照片对不上，没用上。")}</p>`:''}
     <p><button class="primary" id="panoEdit">${t("去调整")}</button> <button id="panoStay">${t("留在选片")}</button></p>`);
    $('#panoEdit').onclick=async()=>{closeM();await openP(pid);lookOpen(s.shot)};
