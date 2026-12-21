@@ -327,6 +327,7 @@ class ExportJob(Job):
             rec = app.projects.get(self.pid)
             sel = self.ids if self.ids is not None else rec.get("selected", [])
             picks = {p["id"]: p for p in rec.get("picks", [])}
+            stars = rec.get("stars", {})
             style_of = {}
             if not rec.get("versions"):
                 style_of = {c["shot"]: c for c in choices(app.profile.read_events())}
@@ -357,7 +358,9 @@ class ExportJob(Job):
             for k, (sid, ov, geo, done) in enumerate(self._rendered(jobs, rows)):
                 r = rows[sid]
                 aspect = None
-                rating = 4 if picks.get(sid, {}).get("status") == "pick" else 3
+                old = r["rating"] if "rating" in r.keys() else None        # 原片旁 .xmp 里已有的星级
+                rating = stars.get(str(sid)) or (old if (old or 0) > 0 else
+                                                 4 if picks.get(sid, {}).get("status") == "pick" else 3)
                 if self.fmt != "none":
                     try:
                         x, aspect = done()

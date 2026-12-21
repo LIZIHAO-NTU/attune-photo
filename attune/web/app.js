@@ -117,7 +117,7 @@ const HELP={
  <p>${t("点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（设置里可以关闭学习。）")}</p>
  <p class="mut">${t("我们不评判照片美不美，只学习你喜欢什么。")}</p>`,
  compare:()=>`<h2>${t("主体放大对比")}</h2><p>${t("把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。")}</p>`,
- keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 打开「调整」 · ? 帮助")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
+ keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中/取消 · 1–5 打星，0 清除 · C 放大对比当前组 · G 打开「调整」 · ? 帮助")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
  migrate:()=>`<h2>${t("从老照片学习")}</h2><p>${t("你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。")}</p>
  <p>${t("学到的只是你自己的习惯，存在你的档案里；不会上传，也不会给别人用。之后你在界面里的每次增删还会继续更新它，新的不如旧的就不启用。")}</p>`,
  nine:()=>`<h2>${t("九图")}</h2><p>${t("从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。")}</p>
@@ -337,7 +337,13 @@ async function openP(id,current){if(current&&!current())return;
  if(current)closeM();
  P=p;NJ=null;render();firstTime('status')}
 function groups(){const g=new Map();for(const it of P.items){if(!g.has(it.group))g.set(it.group,[]);g.get(it.group).push(it)}return [...g.values()]}
-function visible(it){return filter==='all'||it.status===filter||(filter==='sel'&&P.selected.includes(it.id))}
+function visible(it){return filter==='all'||it.status===filter||(filter==='sel'&&P.selected.includes(it.id))||(filter==='star'&&it.stars>0)}
+const starText=n=>n?'★'.repeat(n):'';
+// 打星：0–5，0 清除。打星的同时算已选
+async function setStars(id,n){const p=P,it=p.items.find(i=>i.id===id);if(!it)return;const r=await api('/api/stars',{project:p.id,id,n});
+ if(P!==p)return;if(r.error)return modal('<p>'+esc(r.error)+'</p>');
+ it.stars=r.stars;p.selected=r.selected;
+ if(PAGE==='cull')render();else if(PAGE==='edit'&&E&&E.id===id){edBar();toast(n?t("{n} 星",{n}):t("已清除星级"))}}
 function render(){
  PAGE='cull';route('cull/'+P.id);
  const sel=new Set(P.selected),G=groups();
@@ -347,6 +353,7 @@ function render(){
  <span class="tab ${filter==='pick'?'on':''}" data-filter="${filter==='pick'}" ${action(t("推荐 {n} 张",{n:cnt('pick')}))} ${pressed(filter==='pick')} onclick="setF('pick')">${t("推荐 {n}",{n:cnt('pick')})}</span>
  <span class="tab ${filter==='near'?'on':''}" data-filter="${filter==='near'}" ${action(t("差一点入选 {n} 张",{n:cnt('near')}))} ${pressed(filter==='near')} onclick="setF('near')">${t("差一点入选 {n}",{n:cnt('near')})}</span>
  <span class="tab ${filter==='reject'?'on':''}" data-filter="${filter==='reject'}" ${action(t("技术问题 {n} 张",{n:cnt('reject')}))} ${pressed(filter==='reject')} onclick="setF('reject')">${t("技术问题 {n}",{n:cnt('reject')})}</span>
+ <span class="tab ${filter==='star'?'on':''}" data-filter="${filter==='star'}" ${action(t("有星级的 {n} 张",{n:P.items.filter(i=>i.stars>0).length}))} ${pressed(filter==='star')} onclick="setF('star')">★ ${P.items.filter(i=>i.stars>0).length}</span>
  <span class="tab ${filter==='sel'?'on':''}" data-filter="${filter==='sel'}" ${action(t("已选 {size} 张",{size:sel.size}))} ${pressed(filter==='sel')} onclick="setF('sel')">${t("已选 {size}",{size:sel.size})}</span>
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
@@ -357,7 +364,7 @@ function render(){
   ${g.length>1?`<button onclick="cmp(${g[0].group})">${t("放大对比")}</button><span class="q" ${action(t("主体放大对比说明"))} onclick="event.stopPropagation();helpM('compare')">?</span>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:t("推荐"),near:t("差一点入选"),reject:t("技术问题")}[it.status];
    h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" title="${esc(it.name)}">
-   <img loading="lazy" src="/thumb/${it.id}?s=440" alt="${esc(it.name)}" ${action([t("选中照片：{name}",{name:it.name}),b].filter(Boolean).join(t("，")))} ${pressed(sel.has(it.id))} data-focus="card-${it.id}" onclick="tog(${it.id})">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk${P.edited.includes(it.id)?' on':''}" title="${t("{n}（G）",{n:P.edited.includes(it.id)?t("这组调色里已调过"):t("打开「调整」")})}" ${action(t("调整照片：{name}{m}",{name:it.name,m:P.edited.includes(it.id)? t("，已调整"):""}))} data-focus="adjust-${it.id}" onclick="event.stopPropagation();lookOpen(${it.id})"><span>${t("调整")}</span></span>
+   <img loading="lazy" src="/thumb/${it.id}?s=440" alt="${esc(it.name)}" ${action([t("选中照片：{name}",{name:it.name}),b].filter(Boolean).join(t("，")))} ${pressed(sel.has(it.id))} data-focus="card-${it.id}" onclick="tog(${it.id})">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span>${it.stars?`<span class="stars" aria-label="${t("{n} 星",{n:it.stars})}">${starText(it.stars)}</span>`:''}<span class="lk${P.edited.includes(it.id)?' on':''}" title="${t("{n}（G）",{n:P.edited.includes(it.id)?t("这组调色里已调过"):t("打开「调整」")})}" ${action(t("调整照片：{name}{m}",{name:it.name,m:P.edited.includes(it.id)? t("，已调整"):""}))} data-focus="adjust-${it.id}" onclick="event.stopPropagation();lookOpen(${it.id})"><span>${t("调整")}</span></span>
    <div class="info">${esc(it.name)} · ${esc(it.exif)}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).map(x=>esc(reasonText(x))).join(t("；"))}</div></div></div>`}
   h+='</div></div>'}
  put($('#app'),h,()=>$('#app [data-filter][aria-pressed="true"]')||pageFocus()); mark()}
@@ -395,7 +402,7 @@ Object.assign(HELP,{
   <p>${t("<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。")}</p>
   <p>${t("<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。")}</p>
   <p>${t("M 打开或关闭 · O 显示选区 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分")}</p><p class="mut small">${t("蒙版只在同调里和导出的照片上生效，不会写进给 Lightroom 用的 XMP。")}</p>`,
- editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
+ editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
  outsharp:()=>`<h2>${t("输出锐化")}</h2><p>${t("照片缩小以后会显得有点软，导出时补一点锐化可以抵消。")}</p><p>${t("<b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。")}</p><p>${t("调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。")}</p>`,
  origcopy:()=>`<h2>${t("复制原片")}</h2><p>${t("把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。")}</p><p>${t("原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。")}</p><p>${t("同时导出成片和原片时，会分成「成片」「原片」两个文件夹。")}</p>`,
  wb:()=>`<h2>${t("白平衡吸管")}</h2><p>${t("点「白平衡吸管」，再点照片里<b>本来应该是白色或灰色</b>的地方（白墙、灰色路面、云），色温和色调会自动调到让那里变成中性。")}</p><p>${t("点到有颜色的东西上会整张偏色；不满意可以撤销（Ctrl+Z）或者再点一处。")}</p>`,
@@ -513,7 +520,7 @@ function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.
  x.globalCompositeOperation='source-over'}
 // ---- 面板 ----
 function edBar(){const it=P.items.find(i=>i.id===E.id),its=lookList(),k=its.findIndex(i=>i.id===E.id);
- $('#ename').textContent=`${it.name} · ${k+1} / ${its.length}`;const on=P.selected.includes(E.id);
+ $('#ename').textContent=`${it.name} · ${k+1} / ${its.length}`+(it.stars?' · '+starText(it.stars):'');const on=P.selected.includes(E.id);
  $('#eimg').alt=it.name+t("（调整后）");$('#oimg').alt=it.name+t("（原片）");
  const b=$('#esel');b.setAttribute('aria-pressed',on);b.textContent=on?t("✓ 已选"):t("选中");b.classList.toggle('primary',on);
  $('#hex').innerHTML=esc(it.exif).split(' ').map(s=>`<span>${s}</span>`).join('');
@@ -925,6 +932,7 @@ function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=
  else if(k==='q'||k==='Q')setTool('heal');
  else if(k==='z'||k==='Z'){Z.fit?zoom100():zoomFit()}
  else if(k===' '){e.preventDefault();edSel()}
+ else if(/^[0-5]$/.test(k)){e.preventDefault();setStars(E.id,+k)}
  else if(k==='Escape')goPage('cull');
  else if(k==='?')modal(HELP.editkeys())}
 document.addEventListener('keyup',e=>{if(PAGE==='edit'&&(e.key==='\\'||(e.target.id==='bhold'&&(e.key===' '||e.key==='Enter'))))hold(false)});
@@ -1094,6 +1102,7 @@ document.addEventListener('keydown',e=>{
  const cs=[...document.querySelectorAll('.card')];if(e.key==='ArrowRight'){focusIdx=Math.min(cs.length-1,focusIdx+1)}else if(e.key==='ArrowLeft'){focusIdx=Math.max(0,focusIdx-1)}
  else if(e.key===' '){e.preventDefault();const c=cs[focusIdx];if(c)tog(+c.dataset.id);return}else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
  else if(e.key==='g'||e.key==='G'){const c=cs[focusIdx];if(c)lookOpen(+c.dataset.id);return}
+ else if(/^[0-5]$/.test(e.key)){const c=cs[focusIdx];if(c)setStars(+c.dataset.id,+e.key);return}
  else if(e.key==='?'){modal(HELP.status());return}else return;
  if(e.target.closest('.card'))focusEl(cs[focusIdx]?.querySelector('img'));
  mark();cs[focusIdx]&&cs[focusIdx].scrollIntoView({block:'nearest'})});

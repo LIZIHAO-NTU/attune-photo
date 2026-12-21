@@ -15,7 +15,6 @@
   "主体放大对比": "Compare details",
   "把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。": "See the sharpest area of each photo enlarged side by side. You can spot the best focus without opening each shot.",
   "快捷键": "Keyboard shortcuts",
-  "← → 移动 · 空格 选中/取消 · C 放大对比当前组 · G 打开「调整」 · ? 帮助": "← → Move · Space Select or deselect · C Compare this group · G Edit · ? Help",
   "「调整」页里还有更多快捷键，点那里的 ⌨ 查看。": "Click ⌨ on the Edit page for more shortcuts.",
   "从老照片学习": "Learn from past photos",
   "你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。": "Your past choices and edits tell us what you like. We match originals to edited photos by capture time. A match means you kept the photo. We treat the rest as ones you skipped.",
@@ -969,5 +968,9 @@
   "已复制。到别的照片上按 Ctrl+Shift+V 粘贴。": "Copied. Press Ctrl+Shift+V on another photo to paste.",
   "还没有复制调整：先在调好的照片上按 Ctrl+Shift+C。": "Nothing copied yet: press Ctrl+Shift+C on a photo you've adjusted.",
   "已粘贴，Ctrl+Z 可以撤销。": "Pasted. Press Ctrl+Z to undo.",
-  "← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · hold \\ for the original · Y side by side · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling"
+  "← → 移动 · 空格 选中/取消 · 1–5 打星，0 清除 · C 放大对比当前组 · G 打开「调整」 · ? 帮助": "← → Move · Space Select or deselect · 1–5 Rate, 0 Clear · C Compare this group · G Edit · ? Help",
+  "← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · 1–5 rate, 0 clears · hold \\ for the original · Y side by side · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling",
+  "{n} 星": "{n} star[s:n]",
+  "已清除星级": "Rating cleared",
+  "有星级的 {n} 张": "{n} rated photo[s:n]"
 }

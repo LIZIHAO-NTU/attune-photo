@@ -347,11 +347,13 @@ class App:
         with self.cat.lock:
             meta = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")}
         items = []
+        stars = rec.get("stars", {})            # 没在这里打过星的，显示原片旁 .xmp 里已有的星级
         for p in rec.get("picks", []):
             s = meta.get(p["id"])
             if not s:
                 continue
             items.append(dict(p, name=s["stem"], time=s["shot_time"], raw=bool(s["raw"]),
+                              stars=stars.get(str(p["id"]), s["rating"] if (s["rating"] or 0) > 0 else 0),
                               exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} {_shutter(s['exposure'])} ISO{s['iso'] or '?'}"))
         from . import versions as V
         V.ensure(rec)
@@ -430,6 +432,22 @@ class App:
             rec["selected"] = sorted(sel)
 
         return self.projects.update(pid, change)["selected"]
+
+    def set_stars(self, pid: str, sid: int, n: int) -> dict:
+        """打星（0 = 清除）。打了星的照片同时算作已选：没有人会给不要的照片打星。"""
+        n = max(0, min(5, int(n)))
+
+        def change(rec):
+            require_shots(rec, [sid])
+            stars = rec.setdefault("stars", {})
+            stars[str(sid)] = n                 # 0 也记下：表示看过、去掉了原片里带的星级
+            if n and sid not in rec.get("selected", []):
+                rec["selected"] = sorted({*rec.get("selected", []), sid})
+                self.profile.log("add", shot=sid, project=pid, was="stars")
+
+        rec = self.projects.update(pid, change)
+        self.profile.log("stars", shot=sid, project=pid, n=n)
+        return dict(selected=rec["selected"], stars=n)
 
     # ---------- 构图小测 ----------
     def quiz_questions(self, pid: str, n: int) -> list[dict]:
@@ -1117,6 +1135,8 @@ def make_handler(app: App):
                     i18n.save_language(app.cfg.data, b.get("language"))
                     i18n.language.set(b["language"])
                     return self._language()
+                if u.path == "/api/stars":
+                    return self._json(app.set_stars(b["project"], int(b["id"]), int(b["n"])))
                 if u.path == "/api/toggle":
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
                 if u.path == "/api/quiz":
