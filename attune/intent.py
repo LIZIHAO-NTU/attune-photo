@@ -15,6 +15,9 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from . import versions as V
+from .jobs import Job
+from .projects import require_shots
 from .styles import apply_ops
 
 FREE = ("exposure", "temp", "tint", "contrast", "saturation")
@@ -111,21 +114,22 @@ def guard(a_before: np.ndarray, a_ops: dict, b_before: np.ndarray, tol: float = 
     return ops
 
 
-class SyncJob:
-    """后台把一张照片的调整按意图同步到其他照片，结果写进当前调色版本。"""
+class SyncJob(Job):
+    """从发起同步时的版本读取调整，完成后只写回这个版本。"""
 
-    def __init__(self, app, pid: str, src: int, targets: list[int], adapt: bool = False):
+    def __init__(self, app, pid: str, src: int, targets: list[int], adapt: bool = False,
+                 version: str | None = None):
         """adapt=False（默认）：照搬参数。在开发者 240 对真实修图上，照搬最接近本人的修法；
         按意图适配是实验选项（见待办文档里的评测）。"""
-        import threading
-        self.app, self.pid, self.src, self.adapt = app, pid, int(src), adapt
+        from .server import job_app
+        self.app, self.pid, self.src, self.adapt = job_app(app), pid, int(src), adapt
         self.targets = [int(t) for t in targets if int(t) != int(src)]
+        rec = app.projects.get(pid)
+        require_shots(rec, [self.src, *self.targets])
+        self.vid = V.get(rec, version)["id"]
+        self.edit = V.edit_of(rec, self.src, self.vid)
         self.state = dict(stage="理解你的调整", done=0, total=len(self.targets), error=None, said=[])
-        self.thread = threading.Thread(target=self._run, daemon=True)
-
-    def start(self):
-        self.thread.start()
-        return self
+        super().__init__()
 
     def _base(self, sid, style, strength):
         from .styles import apply
@@ -133,11 +137,9 @@ class SyncJob:
         return apply(x, self.app.find_style(style), strength) if style and style != "本色" else x
 
     def _run(self):
-        from . import versions as V
         try:
             app = self.app
-            rec = app.projects.get(self.pid)
-            e = V.edit_of(rec, self.src)
+            e = self.edit
             style, strength, tweak = e.get("style", "本色"), float(e.get("strength", 1.0)), e.get("tweak") or {}
             a0 = self._base(self.src, style, strength)
             self.state.update(said=explain(a0, tweak), stage="同步")
@@ -146,15 +148,20 @@ class SyncJob:
                 t = sync(a0, tweak, self._base(sid, style, strength)) if self.adapt else dict(tweak)
                 out[sid] = dict(style=style, strength=strength, tweak=t, synced_from=self.src, adapted=self.adapt)
                 self.state.update(done=k + 1)
-            from .server import _LOCK
-            with _LOCK:                                     # 写回时重新读一次，避免覆盖期间别的改动
-                rec = app.projects.get(self.pid)
+
+            def write_edits(rec):
+                require_shots(rec, [self.src, *self.targets])
+                try:
+                    edits = V.get(rec, self.vid)["edits"]
+                except KeyError:
+                    raise ValueError("同步时使用的调色版本已删除，未写入调整") from None
                 for sid, ed in out.items():
-                    old = V.get(rec)["edits"].get(str(sid)) or {}
+                    old = edits.get(str(sid)) or {}
                     if old.get("crop"):                     # 裁剪是每张自己的，不跟着同步
                         ed = dict(ed, crop=old["crop"])
-                    V.set_edit(rec, sid, ed)
-                app.projects.save(rec)
+                    edits[str(sid)] = ed
+
+            app.projects.update(self.pid, write_edits)
             app.profile.log("sync", project=self.pid, src=self.src, n=len(out), said=self.state["said"])
             self.state.update(stage="完成")
         except Exception as ex:

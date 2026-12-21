@@ -33,7 +33,7 @@ def get(rec: dict, vid: str | None = None) -> dict:
 def create(rec: dict, name: str, style: str = "本色", strength: float = 1.0, copy_from: str | None = None) -> dict:
     """新建一个版本并切换过去。copy_from：在哪个版本的基础上（复制它每张的调整）；None = 从头开始。"""
     ensure(rec)
-    n = 1 + max(int(v["id"][1:]) for v in rec["versions"])
+    n = 1 + max(rec.get("last_version", 0), max(int(v["id"][1:]) for v in rec["versions"]))
     names = {v["name"] for v in rec["versions"]}
     base, i = (name.strip()[:20] or style), 1
     name = base
@@ -62,6 +62,8 @@ def delete(rec: dict, vid: str):
     if len(rec["versions"]) == 1:
         raise ValueError("至少要保留一个调色版本")
     get(rec, vid)
+    # 删除后不能马上复用编号，旧页面和后台任务还可能拿着它。
+    rec["last_version"] = max(rec.get("last_version", 0), int(vid[1:]))
     rec["versions"] = [v for v in rec["versions"] if v["id"] != vid]
     if rec["active_version"] == vid:
         rec["active_version"] = rec["versions"][0]["id"]

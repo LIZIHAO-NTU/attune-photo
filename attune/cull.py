@@ -13,6 +13,9 @@ from .group import scene_groups
 from .prefs import Head, assemble
 
 
+TECH_WARNING_PREFIX = "技术提示："
+
+
 @dataclass
 class Pick:
     id: int
@@ -109,7 +112,9 @@ def cull(rows: list[dict], E: np.ndarray, tech: list[dict], head: Head | None,
     ranked = sorted(best.values(), key=lambda j: -scores[j])
     for j in ranked[:target]:
         m = np.flatnonzero(gid == gid[j])
-        out[j].status, out[j].reasons = "pick", _why(j, m, tech, scores, head is not None, last_habit)
+        out[j].status = "pick"
+        out[j].reasons = [TECH_WARNING_PREFIX + reason for reason in problems[j]]
+        out[j].reasons.extend(_why(j, m, tech, scores, head is not None, last_habit))
     # 差一点入选：未入选组里的最佳 + 已入选组里的第二名，按分数取前 near_n
     cand = [j for j in range(n) if out[j].status == "rest"]
     cand.sort(key=lambda j: -scores[j])

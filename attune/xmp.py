@@ -12,9 +12,11 @@ from itertools import product
 from pathlib import Path
 
 from . import geometry
+from .exportfiles import atomic_output
 
 CRS = "http://ns.adobe.com/camera-raw-settings/1.0/"
 XMP = "http://ns.adobe.com/xap/1.0/"
+_SKIP = r"<!--.*?-->|<!\[CDATA\[.*?\]\]>"
 
 TEMPLATE = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Attune Photo">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -55,10 +57,13 @@ def crop_attrs(c: dict | None) -> dict[str, str]:
 
 
 def _set_attrs(text: str, prefix: str, uri: str, attrs: dict) -> str:
-    # 只改起始标签，保留旁车里的其他设置、引号、缩进和换行。
+    # 保留旁车里的其他设置、引号、缩进和换行。
     # 跳过注释和 CDATA 中可能出现的标签示例。
-    skip = r"<!--.*?-->|<!\[CDATA\[.*?\]\]>"
-    pattern = skip + r"""|(<rdf:Description\b(?:[^>"']|"[^"]*"|'[^']*')*>)"""
+    if prefix == "xmp":
+        # 星级和标签统一写成属性，删除旧元素，保留注释和 CDATA 里的示例。
+        element = r"""<xmp:(Rating|Label)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*?(?:/>|>.*?</xmp:\1\s*>)"""
+        text = re.sub(_SKIP + "|" + element, lambda m: "" if m[1] else m[0], text, flags=re.DOTALL)
+    pattern = _SKIP + r"""|(<rdf:Description\b(?:[^>"']|"[^"]*"|'[^']*')*>)"""
     tags = [m for m in re.finditer(pattern, text, re.DOTALL) if m[1]]
     if not tags:
         raise ValueError("不是有效的 XMP：找不到 rdf:Description")
@@ -74,19 +79,29 @@ def _set_attrs(text: str, prefix: str, uri: str, attrs: dict) -> str:
 
     def replace(a):
         name = a[2]
-        if name not in pending:
+        if name not in attrs:
             return a[0]
-        value = pending.pop(name)
+        value = pending.pop(name, None)
         return f'{a[1]}{name}="{value}"' if value is not None else ""
 
     tag = attr.sub(replace, m[0])
     add = ""
-    header = re.sub(skip, "", text[:tags[0].start()], flags=re.DOTALL)
+    header = re.sub(_SKIP, "", text[:tags[0].start()], flags=re.DOTALL)
     if not any(a[2] == f"xmlns:{prefix}" for a in attr.finditer(header + tag)):
         add = f' xmlns:{prefix}="{uri}"'
     add += "".join(f' {name}="{value}"' for name, value in pending.items() if value is not None)
     pos = len("<rdf:Description")
-    return text[:m.start()] + tag[:pos] + add + tag[pos:] + text[m.end():]
+    updated = tag[:pos] + add + tag[pos:]
+    if prefix != "xmp":
+        return text[:m.start()] + updated + text[m.end():]
+
+    def description(t):
+        if t.start() == m.start():
+            return updated
+        # 其他 Description 也可能残留旧星级或标签。
+        return attr.sub(lambda a: "" if a[2] in attrs else a[0], t[0]) if t[1] else t[0]
+
+    return re.sub(pattern, description, text, flags=re.DOTALL)
 
 
 def sidecar_path(photo: Path, out_dir: Path | None) -> Path:
@@ -105,23 +120,23 @@ def sidecar_path(photo: Path, out_dir: Path | None) -> Path:
 
 
 def write_rating(photo: str | Path, rating: int, label: str | None = None, out_dir: str | Path | None = None,
-                 crop: dict | None = None) -> Path:
+                 crop: dict | None = None, *, new: bool = False) -> Path:
     """rating: -1（拒绝）… 5；label 例如 "Green" / "Red"。无裁剪时保留已有裁剪。"""
     if not -1 <= rating <= 5:
         raise ValueError("rating 必须在 -1..5")
     p = sidecar_path(Path(photo), Path(out_dir) if out_dir else None)
     p.parent.mkdir(parents=True, exist_ok=True)
-    text = p.read_bytes().decode("utf-8") if p.exists() else TEMPLATE
+    text = TEMPLATE if new or not p.exists() else p.read_bytes().decode("utf-8")
     text = _set_attrs(text, "xmp", XMP, {"xmp:Rating": str(rating), "xmp:Label": label})
     if attrs := crop_attrs(crop):
         text = _set_attrs(text, "crs", CRS, attrs)
-    tmp = p.with_suffix(".xmp.tmp")
-    tmp.write_bytes(text.encode("utf-8"))
-    tmp.replace(p)
+    with atomic_output(p) as tmp:
+        tmp.write_bytes(text.encode("utf-8"))
     return p
 
 
 def read_rating(xmp: str | Path) -> int | None:
     t = Path(xmp).read_text("utf-8", errors="ignore")
-    m = re.search(r'xmp:Rating="(-?\d)"', t) or re.search(r"<xmp:Rating>(-?\d)</xmp:Rating>", t)
+    t = re.sub(_SKIP, "", t, flags=re.DOTALL)
+    m = re.search(r"""xmp:Rating\s*=\s*["'](-?\d)["']""", t) or re.search(r"<xmp:Rating>\s*(-?\d)\s*</xmp:Rating>", t)
     return int(m.group(1)) if m else None

@@ -74,6 +74,8 @@ def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6,
         for sid, im, tech in buf:
             if im is None:
                 cat.put_features(sid, FEATURE_VERSION, np.zeros(1, "float16"), json.dumps(tech))
+        # 下一批解码和推理可能很慢，不能一直阻塞同时导入或迁移的连接。
+        cat.commit()
         done += len(buf)
         buf.clear()
         if progress:
@@ -96,10 +98,8 @@ def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6,
             if len(buf) >= batch:
                 flush()
                 if done % 400 < batch:
-                    cat.commit()
                     rate = done / max(time.time() - t0, 1e-6)
                     log(f"  {done}/{len(rows)}  {rate:.1f}/s  eta {(len(rows) - done) / max(rate, 1e-6) / 60:.0f} min")
         flush()
-    cat.commit()
     log(f"features done: {done} in {(time.time() - t0) / 60:.1f} min")
     return done

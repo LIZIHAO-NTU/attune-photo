@@ -1,0 +1,97 @@
+"""收集发行文件，构建前后都检查一次打包限制。"""
+import os
+import sys
+import tempfile
+from importlib import metadata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ("index.html", "app.css", "app.js", "icon.svg")
+DIRECTML = os.environ.get("ATTUNE_BUILD_DIRECTML") == "1"
+
+
+def excluded(name, directml=DIRECTML):
+    name = Path(name).name.lower()
+    return (name.startswith("opencv_videoio_ffmpeg") and name.endswith(".dll")
+            or name.endswith((".onnx", ".onnx.data", ".safetensors", ".pth", ".pt"))
+            or (not directml and name in ("directml.dll", "onnxruntime_providers_dml.dll", "directml.enabled")))
+
+
+def license_files(package):
+    dist = metadata.distribution(package)
+    found = []
+    for entry in dist.files or ():
+        # wheel 的 licenses 目录还可能包含 dragon4_LICENSE.txt 等带前缀的正文。
+        if ("licenses" in entry.parts or
+                entry.name.lower().startswith(("license", "copying", "notice", "thirdpartynotices"))):
+            dest = Path("licenses") / package / entry.parent
+            found.append((str(dist.locate_file(entry)), str(dest)))
+    if not found:
+        raise RuntimeError(f"找不到 {package} 的许可证，请检查安装的 wheel。")
+    return found
+
+
+def runtime_package(directml, providers):
+    expected = "onnxruntime-directml" if directml else "onnxruntime"
+    packages = ("onnxruntime", "onnxruntime-directml", "onnxruntime-gpu")
+    installed = [name for name in packages if any(metadata.distributions(name=name))]
+    if installed != [expected]:
+        raise RuntimeError(f"本次构建需要单独使用 {expected}，请检查构建环境，不要混装推理库。")
+    if "CPUExecutionProvider" not in providers:
+        raise RuntimeError("当前 onnxruntime 缺少 CPU 支持。")
+    if directml != ("DmlExecutionProvider" in providers):
+        raise RuntimeError("构建选项与当前环境的 DirectML 支持不一致。")
+    return expected
+
+
+def collect_data(work):
+    import onnxruntime
+    import rawpy
+
+    runtime = runtime_package(DIRECTML, onnxruntime.get_available_providers())
+    if any(rawpy.flags.get("DEMOSAIC_PACK_" + pack) is not False for pack in ("GPL2", "GPL3")):
+        raise RuntimeError("无法确认 LibRaw 已关闭 GPL 去马赛克算法。")
+
+    files = [(str(ROOT / name), ".") for name in ("LICENSE", "THIRD_PARTY_NOTICES.md")]
+    files += [(str(ROOT / "attune/web" / name), "attune/web") for name in WEB]
+    files.append((str(Path(sys.base_prefix) / "LICENSE.txt"), "licenses/Python"))
+    for package in ("numpy", "pillow", "opencv-python", "rawpy", runtime, "packaging", "protobuf"):
+        files.extend(license_files(package))
+    if DIRECTML:
+        marker = Path(work) / "directml.enabled"
+        marker.write_text(runtime, encoding="utf-8")
+        files.append((str(marker), "."))
+    if not any(Path(src).name == "LICENSE.LibRaw" for src, _ in files):
+        raise RuntimeError("rawpy 缺少 LICENSE.LibRaw，请检查对应版本的许可证。")
+    version = ".".join(map(str, rawpy.libraw_version))
+    source = Path(work) / "LibRaw-source.txt"
+    source.write_text(f"LibRaw {version} 对应源码\nhttps://github.com/LibRaw/LibRaw/tree/{version}\n",
+                      encoding="utf-8")
+    files.append((str(source), "licenses/rawpy"))
+    return files
+
+
+def verify(folder):
+    import filecmp
+    import rawpy
+
+    folder = Path(folder)
+    for path in folder.rglob("*"):
+        if path.is_file() and excluded(path.name):
+            raise RuntimeError(f"发行目录包含不应随附的文件：{path}")
+    base = folder / "_internal"
+    if not (folder / "AttunePhoto.exe").is_file():
+        raise RuntimeError("发行目录缺少 AttunePhoto.exe。")
+    with tempfile.TemporaryDirectory() as work:
+        for src, dest in collect_data(work):
+            path = base / dest / Path(src).name
+            if not path.is_file() or not filecmp.cmp(src, path, shallow=False):
+                raise RuntimeError(f"发行文件缺失或与原件不一致：{path}")
+    original = Path(rawpy.__file__).with_name("raw_r.dll")
+    dlls = list(folder.rglob("raw_r.dll"))
+    if len(dlls) != 1 or not filecmp.cmp(original, dlls[0], shallow=False):
+        raise RuntimeError("发行目录必须有且只有一个未修改的 raw_r.dll。")
+
+
+if __name__ == "__main__":
+    verify(sys.argv[1])

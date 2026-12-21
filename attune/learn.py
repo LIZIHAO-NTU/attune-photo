@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 
 import numpy as np
 
+from .catalog import Catalog, id_scope
 from .evaluate import auc, load_dataset
 from .group import scene_groups
 from .prefs import Head, assemble
@@ -34,13 +36,19 @@ def event_labels(events: list[dict]) -> dict[int, tuple[int, int]]:
 
 def update_from_events(app) -> str:
     prof = app.profile
-    if not prof.settings.get("learning", True):
+    if not prof.require_writable().get("learning", True):
         return "学习已关闭（可以在设置里打开）。"
     ev = event_labels(prof.read_events())
     if len(ev) < 5:
         return f"目前只有 {len(ev)} 条增删记录，再多选几张再更新会更准。"
-    cat = app.cat
-    with cat.lock:
+    # 用独立连接读取同一份快照，历史照片分组期间界面仍能访问目录库。
+    with closing(Catalog(app.cfg.catalog)) as cat:
+        cat.db.execute("BEGIN")
+        where, args = id_scope("id", ev)
+        have = {r[0] for r in cat.db.execute(f"SELECT id FROM features WHERE length(emb)>2 AND {where}", args)}
+        ev = {sid: vote for sid, vote in ev.items() if sid in have}
+        if len(ev) < 5:
+            return f"已分析的照片只有 {len(ev)} 条增删记录，再多选几张再更新会更准。"
         try:
             rows, parts, y, gid = load_dataset(cat)     # 有历史选片数据时一起用
         except Exception:
@@ -72,15 +80,17 @@ def update_from_events(app) -> str:
     sub = {k: v[recent] for k, v in parts.items()}
     yr = y[recent]
     new_s = auc(new.score(sub), yr)
-    old = prof.current_head()
-    old_s = auc(old.score(sub), yr) if old is not None else float("nan")
     # 最终版本用全部数据训练
     final = Head().fit(parts, y, gid, sample=np.concatenate([np.arange(len(y))] + [np.array([hist_ids[s] for s, _ in order])] * (EVENT_WEIGHT - 1)))
     score = None if np.isnan(new_s) else float(new_s)
-    if old is not None and not np.isnan(old_s) and not np.isnan(new_s) and new_s + 1e-9 < old_s:
-        prof.save_head(final, score, activate=False)   # 保存但不启用
-        return f"新学到的偏好在你最近的 {len(recent)} 次操作上不如旧版本（{new_s:.2f} < {old_s:.2f}），暂不启用，旧版本继续生效。"
-    prof.save_head(final, score, activate=True)
+    # 训练期间可能有其他任务启用了新模型。用提交时的当前模型做同一批留出样本的比较。
+    with prof.lock:
+        old = prof.current_head()
+        old_s = auc(old.score(sub), yr) if old is not None else float("nan")
+        if old is not None and not np.isnan(old_s) and not np.isnan(new_s) and new_s + 1e-9 < old_s:
+            prof.save_head(final, score, activate=False)
+            return f"新学到的偏好在你最近的 {len(recent)} 次操作上不如旧版本（{new_s:.2f} < {old_s:.2f}），暂不启用，旧版本继续生效。"
+        prof.save_head(final, score, activate=True)
     if np.isnan(new_s):
         return (f"已用 {len(ev)} 条增删记录更新偏好。（最近几次操作都是同一类——全是加或全是删——"
                 f"暂时没法检验新版本是否更准，等你加和删都有了再看。）")

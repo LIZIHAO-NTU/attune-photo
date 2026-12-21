@@ -68,10 +68,15 @@ def main(argv=None):
     dv = sub.add_parser("develop", help="用「本色」处理一张照片（只写到 --out，原图不动）")
     dv.add_argument("input")
     dv.add_argument("--out", required=True)
+    dv.add_argument("--overwrite", action="store_true", help="允许覆盖原图文件夹以外的已有输出文件")
     dv.add_argument("--size", type=int, default=2400)
 
     a = ap.parse_args(argv)
     cfg = Config.load(a.data, a.model, a.accel, a.cpu)
+    if a.cmd == "serve":
+        from .server import serve
+        serve(cfg, a.profile, a.port)
+        return
     cat = Catalog(cfg.catalog)
     try:
         if a.cmd == "scan":
@@ -92,7 +97,12 @@ def main(argv=None):
             pair(cat)
         elif a.cmd == "evaluate":
             from .evaluate import run
-            run(cat, cfg, a.out)
+            if a.out and Path(a.out).exists():
+                sys.exit("输出文件已存在，请选择其他文件名")
+            try:
+                run(cat, cfg, a.out)
+            except FileExistsError:
+                sys.exit("输出文件已存在，请选择其他文件名")
         elif a.cmd == "report":
             from .report import taste_report
             taste_report(cat, cfg)
@@ -106,11 +116,6 @@ def main(argv=None):
             else:
                 from .benshe_learn import run as bl_run
                 bl_run(cat, cfg, a.n)
-        elif a.cmd == "serve":
-            cat.close()
-            from .server import serve
-            serve(cfg, a.profile, a.port)
-            return
         elif a.cmd == "new-project":
             from .server import App
             from .projects import shoot_date_name
@@ -125,8 +130,14 @@ def main(argv=None):
                 ts = [r[0] for r in cat.db.execute(
                     f"SELECT shot_time FROM shots s WHERE {' AND '.join(conds)}", args)]
                 name = shoot_date_name(ts)
-            rec = app.create_project(" AND ".join(conds), tuple(args), name, a.tag or "")
-            print(f"项目「{rec['name']}」：{len(rec['shots'])} 张，推荐 {len(rec['selected'])} 张")
+            try:
+                rec = app.create_project(" AND ".join(conds), tuple(args), name, a.tag or "")
+            finally:
+                app.cat.close()
+            if rec["shots"]:
+                print(f"项目「{rec['name']}」：{len(rec['shots'])} 张，推荐 {len(rec['selected'])} 张")
+            else:
+                print(f"项目「{rec['name']}」没有符合条件的照片，请检查日期或来源标签。")
         elif a.cmd == "train":
             from .evaluate import load_dataset
             import numpy as np
@@ -141,13 +152,28 @@ def main(argv=None):
                   + (f"，排除了「{a.exclude_tag}」" if a.exclude_tag else ""))
         elif a.cmd == "develop":
             from .benshe import develop
+            from .exportfiles import atomic_output
             out = Path(a.out)
             original = Path(a.input)
             # 同一文件还可能通过不同大小写或硬链接访问。
             if out.resolve() == original.resolve() or (out.exists() and original.exists() and out.samefile(original)):
                 sys.exit("输出路径不能和原图相同")
+            if (out.parent.resolve() in (original.parent.resolve(), original.resolve().parent)
+                    or (out.parent.exists() and out.parent.samefile(original.parent))):
+                sys.exit("请把处理后的照片保存到原图所在文件夹以外的地方")
+            from .exporter import _check_folders
+            try:
+                _check_folders(cat, {out.parent.resolve()})
+            except ValueError as e:
+                sys.exit(str(e))
+            if out.exists() and not a.overwrite:
+                sys.exit("输出文件已存在，如需覆盖请加 --overwrite")
             im, p, raw = develop(a.input, size=a.size)
-            im.save(out, quality=95)
+            try:
+                with atomic_output(out, out.suffix, overwrite=a.overwrite) as tmp:
+                    im.save(tmp, quality=95)
+            except FileExistsError:
+                sys.exit("输出文件已存在，如需覆盖请加 --overwrite")
             print(f"{'RAW' if raw else 'JPEG'} -> {out}  {p}")
     finally:
         cat.close()

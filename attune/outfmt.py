@@ -16,6 +16,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .exportfiles import atomic_output
+
 # key: (名字, 扩展名, 说明)
 FORMATS = {
     "jpeg": ("JPEG", ".jpg", "通用：发朋友圈、给客户、上传图库都可以"),
@@ -214,15 +216,13 @@ def _write_tiff(x: np.ndarray, path: Path, bits: int, ex, artist: str, copyright
             cur += len(b)
         else:
             raise RuntimeError("TIFF 写入出错")
-    tmp = Path(str(path) + ".part")
-    with open(tmp, "wb") as f:
+    with atomic_output(path, ".part") as tmp, tmp.open("wb") as f:
         f.write(b"II*\0" + struct.pack("<I", ifd_off))
         f.write(struct.pack("<H", n) + b"".join(entries) + struct.pack("<I", 0))
         for b in blobs:
             f.write(b)
         for s in strips:
             f.write(s)
-    tmp.replace(path)
 
 
 def read_back(path: Path) -> tuple[tuple[int, int], bytes | None]:

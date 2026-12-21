@@ -64,6 +64,24 @@ def test_event_labels_last_action_wins():
     assert lab[1][0] == 0 and lab[2][0] == 1 and len(lab) == 2
 
 
+def test_cull_keeps_technical_warning_on_recommended_photo():
+    import json
+
+    from attune.cull import to_json
+    from attune.review import shoot_review
+
+    row = dict(id=1, time="2026-12-21 10:00:00", day="2026-12-21")
+    picks = json.loads(to_json(cull([row], np.ones((1, 4)), [_tech(1, clip=0.9)], None)))
+    assert picks[0]["status"] == "pick"
+    assert any("大面积过曝" in reason for reason in picks[0]["reasons"])
+    assert "这一组只有这一张" in picks[0]["reasons"]
+    # 正向推荐理由里的「抖动」不能计为技术问题。
+    picks.append(dict(id=2, group=1, status="pick", reasons=["这组里最稳，没有抖动"]))
+    report = shoot_review([dict(id=1), dict(id=2)], picks, [1, 2], {})
+    section = next(s for s in report["sections"] if s["title"] == "技术问题")
+    assert section["lines"][0] == "过曝 1 张。"
+
+
 def test_scene_bias_learns_scene_dependent_warmth(tmp):
     from attune.benshe import Bias
     from attune.benshe_learn import SceneBias

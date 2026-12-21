@@ -1,0 +1,134 @@
+import importlib.util
+import os
+import socket
+import subprocess
+import sys
+import threading
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest.mock import patch
+
+
+def _load(name):
+    path = Path(__file__).resolve().parents[1] / "packaging/windows" / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+launcher = _load("launcher")
+bundle = _load("bundle")
+
+
+def test_windows_model_notice_and_data(tmp):
+    env = dict(LOCALAPPDATA=str(tmp), PHOTOASSIST_DATA=str(tmp / "ignored"),
+               PHOTOASSIST_MODEL="", PHOTOASSIST_ACCEL=str(tmp))
+    with patch.dict(os.environ, env), patch.object(launcher, "notify") as notify:
+        cfg = launcher.desktop_config()
+        assert cfg.data == tmp / "AttunePhoto" and cfg.model is None
+        assert cfg.cpu and cfg.accel is None
+        path = cfg.data / "models/siglip.onnx"
+        launcher.explain_model(cfg)
+        launcher.explain_model(launcher.desktop_config())
+        assert notify.call_count == 1 and str(path) in notify.call_args.args[0]
+        assert not path.exists() and not (tmp / "ignored").exists()
+        path.touch()
+        assert launcher.desktop_config().model == path
+        with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(tmp / "app.exe")):
+            try:
+                launcher.desktop_config()
+            except RuntimeError as exc:
+                assert "安装目录" in str(exc)
+            else:
+                raise AssertionError("不能把数据写进安装目录")
+
+
+def test_windows_single_instance_and_restart(tmp):
+    if sys.platform != "win32":
+        return
+    cfg = launcher.Config(tmp, model=tmp / "test.onnx")
+    with patch.object(launcher, "desktop_config", return_value=cfg), patch.object(launcher, "notify") as notify, \
+            patch.object(launcher, "run") as run:
+        # 第一次启动尚未返回时再启动一次，第二次不能进入服务。
+        def relaunch(_cfg):
+            if run.call_count == 1:
+                launcher.launch()
+
+        run.side_effect = relaunch
+        launcher.launch()
+        run.assert_called_once_with(cfg)
+        assert "已在运行" in notify.call_args.args[0]
+        launcher.launch()
+        assert run.call_count == 2
+
+
+def test_windows_browser_and_fallback(tmp):
+    url = "http://127.0.0.1:12345/"
+    edge = tmp / "Microsoft/Edge/Application/msedge.exe"
+    edge.parent.mkdir(parents=True)
+    edge.touch()
+    with patch.dict(os.environ, {"ProgramFiles": str(tmp)}, clear=True), \
+            patch("subprocess.Popen") as start, patch("webbrowser.open", return_value=True) as default:
+        launcher.open_window(url, tmp)
+        assert "--app=" + url in start.call_args.args[0] and not default.called
+        start.side_effect = OSError
+        launcher.open_window(url, tmp)
+        default.assert_called_once_with(url)
+    assert launcher.pick_folder(["-c", "raise AssertionError()", ""]) != 0
+
+
+def test_windows_busy_port_and_window_close():
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        with launcher.DesktopServer(None, port) as server:
+            assert server.server_address[0] == "127.0.0.1" and server.server_port != port
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                conn.request("GET", "/_window", headers={"Host": "example.invalid"})
+                assert conn.getresponse().status == 403
+                conn.request("GET", "/_window")
+                response = conn.getresponse()
+                assert response.status == 200 and response.readline() == b": ok\n"
+                assert server.windows == 1
+                response.close()
+                conn.close()
+                with server.condition:
+                    assert server.condition.wait_for(lambda: not server.windows, timeout=5)
+                server.wait_for_close(grace=0.01)
+            finally:
+                conn.close()
+                server.shutdown()
+                thread.join(5)
+            assert not thread.is_alive()
+
+
+def test_windows_launcher_from_source(tmp):
+    if sys.platform != "win32":
+        return
+    result = subprocess.run([sys.executable, launcher.__file__, "--self-test"], cwd=tmp, timeout=30,
+                            env=dict(os.environ, LOCALAPPDATA=str(tmp)), capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp / "AttunePhoto").exists()
+
+
+def test_windows_package_filters_and_runtime():
+    for enabled in (False, True):
+        assert bundle.excluded("cv2/OpenCV_VideoIO_FFMPEG4140_64.DLL", enabled)
+        assert bundle.excluded("models/siglip.onnx", enabled)
+        assert not bundle.excluded("rawpy/raw_r.dll", enabled)
+        assert bundle.excluded("DirectML.dll", enabled) != enabled
+        package = "onnxruntime-directml" if enabled else "onnxruntime"
+        providers = ["CPUExecutionProvider"] + (["DmlExecutionProvider"] if enabled else [])
+        with patch.object(bundle.metadata, "distributions", side_effect=lambda name: [name == package]):
+            assert bundle.runtime_package(enabled, providers) == package
+            try:
+                bundle.runtime_package(not enabled, providers)
+            except RuntimeError as exc:
+                assert "混装" in str(exc)
+            else:
+                raise AssertionError("构建开关与推理库不一致时应停止")

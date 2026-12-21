@@ -13,10 +13,12 @@ from pathlib import Path, PureWindowsPath
 
 from .catalog import Catalog
 from .embed import Embedder, extract
+from .jobs import Job
 from .scan import scan
 
 _emb_lock = threading.Lock()
 _emb_cache: dict = {}
+_NO_MODEL = "没有找到分析模型，这次没法自动推荐"
 
 
 def _embedder(cfg) -> Embedder:
@@ -46,20 +48,17 @@ def check_folder(path: str) -> Path:
     return p
 
 
-class ImportJob:
+class ImportJob(Job):
     """后台导入任务。界面轮询 state 看进度。"""
 
     def __init__(self, app, folder: str, by_shoot_date: bool = False):
-        self.app = app
+        from .server import job_app
+        self.app = job_app(app)
         self.folder = check_folder(folder)
         self.by_shoot_date = by_shoot_date
         self.state = dict(stage="排队中", done=0, total=0, project=None, error=None, started=time.time(),
                           skipped=[], skipped_total=0)
-        self.thread = threading.Thread(target=self._run, daemon=True)
-
-    def start(self):
-        self.thread.start()
-        return self
+        super().__init__()
 
     def _skip(self, path: Path, why: str):
         skipped = self.state["skipped"]
@@ -71,6 +70,10 @@ class ImportJob:
     def _run(self):
         cfg = self.app.cfg
         try:
+            auto_cull = bool(cfg.model and Path(cfg.model).is_file())
+            notice = "" if auto_cull else _NO_MODEL
+            if notice:
+                self.state.update(message=notice)
             keys = []
             with closing(Catalog(cfg.catalog)) as cat, cat.db:  # 独立连接，不和界面线程抢
                 self.state.update(stage="读取照片信息")
@@ -78,25 +81,25 @@ class ImportJob:
                      on_skip=self._skip, readable_keys=keys)
                 # 只选本次读得出的照片，目录里的旧记录可能已经读不出来。
                 where, args = "s.key IN (SELECT value FROM json_each(?))", (json.dumps(keys),)
-                if cfg.model and keys:
+                if auto_cull and keys:
                     self.state.update(stage="分析画面")
                     # 上次分析失败的照片只存了一个占位值，这次扫描成功后可以重试。
                     cat.db.execute(f"DELETE FROM features WHERE length(emb)<=2 AND id IN "
                                    f"(SELECT s.id FROM shots s WHERE {where})", args)
+                    cat.commit()  # 加载模型前先释放删除占位记录时取得的写锁。
                     extract(cat, _embedder(cfg), where, args, log=lambda *a: None,
                             progress=lambda d, t: self.state.update(done=d, total=t))
                     for row in cat.db.execute(f"SELECT s.jpg, s.raw FROM shots s JOIN features f ON f.id=s.id "
                                               f"WHERE length(f.emb)<=2 AND {where}", args):
                         self._skip(Path(row["jpg"] or row["raw"]), "分析时读不出图片，可能已损坏或被移走")
-            self.state.update(stage="自动选片")
+            self.state.update(stage=notice or "自动选片")
             name = None
             if self.by_shoot_date:
                 from .projects import shoot_date_name
                 with self.app.cat.lock:
                     ts = [r[0] for r in self.app.cat.db.execute(f"SELECT shot_time FROM shots s WHERE {where}", args)]
                 name = shoot_date_name(ts)
-            with self.app.cat.lock:
-                rec = self.app.create_project(where, args, name, str(self.folder))
+            rec = self.app.create_project(where, args, name, str(self.folder), manual_notice=notice)
             self.state.update(stage="完成", project=rec["id"], n=len(rec["shots"]))
         except Exception as e:  # 界面上显示原因，不让线程悄悄死掉
             self.state.update(stage="出错", error=str(e))

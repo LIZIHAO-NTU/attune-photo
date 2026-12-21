@@ -19,10 +19,13 @@ from attune.server import App, make_handler
 
 
 @contextmanager
-def _server():
+def _server(with_model=True):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        app = App(Config(root, model=root / "test.onnx", cpu=True), "测试")
+        model = root / "test.onnx"
+        if with_model:
+            model.write_bytes(b"test model")
+        app = App(Config(root, model=model, cpu=True), "测试")
         app.jobs = {}
         app._base_cache = {}
         app._dl = root / "下载"
@@ -153,6 +156,27 @@ def test_export_plans():
         assert item["name"] == "小图" and plan.items() <= item["plan"].items()
         assert request(path, dict(action="delete", name="小图"))["saved"] == []
         assert request(path)["saved"] == []
+
+
+def test_quiz_crop_rejects_invalid_bounds_before_crop():
+    preview = Image.new("RGB", (900, 600), "navy")
+    with _server() as (request, root), patch.object(App, "path_of", return_value=root / "test.jpg"), \
+            patch("attune.server.load_preview", return_value=preview) as load, \
+            patch.object(Image.Image, "crop", autospec=True, side_effect=Image.Image.crop) as crop:
+        for query in ("x=0&y=0&w=2&h=1", "x=.75&y=0&w=.5&h=1", "x=0&y=1&w=1&h=.1",
+                      "x=-.1&y=0&w=1&h=1", "x=0&y=0&w=1&h=-.1", "x=0&y=0&w=0&h=1",
+                      "x=nan&y=0&w=1&h=1", "x=0&y=0&w=1&h=inf", "x=0&y=0&w=abc&h=1"):
+            assert request("/qcrop/1?" + query, status=400)["error"]
+        load.assert_not_called()
+        assert request("/qcrop/1?x=0&y=0&w=.00001&h=1", status=400)["error"]
+        load.return_value = Image.new("RGB", (901, 900))
+        assert request("/qcrop/1?x=0&y=0&w=1&h=1", status=400)["error"]
+        crop.assert_not_called()
+
+        load.return_value = preview
+        data = request("/qcrop/1?x=.1&y=0&w=.9&h=1", mime="image/jpeg")
+        with Image.open(io.BytesIO(data)) as im:
+            assert im.format == "JPEG" and im.size == (520, 385)
 
 
 def test_invalid_requests():

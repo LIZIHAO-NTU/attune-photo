@@ -4,10 +4,12 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 from collections import Counter
 
 import numpy as np
+
+from .cull import TECH_WARNING_PREFIX
+from .imageio import parse_shot_time
 
 _PROBLEM_KEYS = ("跑焦", "抖动", "过曝", "死黑", "读取失败")
 
@@ -38,8 +40,8 @@ def shoot_review(shots: list[dict], picks: list[dict], selected: list[int], tech
     # 2. 技术问题
     kinds = Counter()
     for p in picks:
-        if p["status"] == "reject":
-            for r in p.get("reasons", []):
+        for r in p.get("reasons", []):
+            if p["status"] == "reject" or r.startswith(TECH_WARNING_PREFIX):
                 kk = _problem_kind(r)
                 if kk:
                     kinds[kk] += 1
@@ -81,13 +83,14 @@ def shoot_review(shots: list[dict], picks: list[dict], selected: list[int], tech
         sec.append(dict(title="器材习惯", lines=lines))
 
     # 4. 时间
-    ts = sorted(dt.datetime.strptime(by_id[i]["shot_time"][:19], "%Y-%m-%d %H:%M:%S")
-                for i in sel if by_id[i].get("shot_time"))
-    all_ts = sorted(dt.datetime.strptime(s["shot_time"][:19], "%Y-%m-%d %H:%M:%S") for s in shots if s.get("shot_time"))
+    times = {s["id"]: parse_shot_time(s.get("shot_time")) for s in shots}
+    ts = sorted(times[i] for i in sel if times[i] is not None)
+    all_ts = sorted(t for t in times.values() if t is not None)
     if all_ts:
         span = all_ts[-1] - all_ts[0]
+        days = (all_ts[-1].date() - all_ts[0].date()).days + 1
         lines = [f"从 {all_ts[0]:%H:%M} 拍到 {all_ts[-1]:%H:%M}" +
-                 (f"（跨 {span.days + 1} 天）。" if span.days else f"，共 {span.seconds // 3600} 小时 {span.seconds % 3600 // 60} 分钟。")]
+                 (f"（跨 {days} 天）。" if days > 1 else f"，共 {span.seconds // 3600} 小时 {span.seconds % 3600 // 60} 分钟。")]
         if len(ts) >= 4:
             h = Counter(t.hour for t in ts).most_common(1)[0]
             lines.append(f"留下的照片最多来自 {h[0]}:00–{h[0] + 1}:00（{h[1]} 张）。")
@@ -99,7 +102,7 @@ def shoot_review(shots: list[dict], picks: list[dict], selected: list[int], tech
         groups.setdefault(p["group"], []).append(p["id"])
     multi = [g for g in groups.values() if len(g) > 1]
     if multi:
-        order = {i: by_id[i].get("shot_time") or "" for i in by_id}
+        order = {i: t.isoformat() if t else "" for i, t in times.items()}
         last = sum(1 for g in multi if max(g, key=lambda i: (order[i], i)) in sel)
         first = sum(1 for g in multi if min(g, key=lambda i: (order[i], i)) in sel)
         lines = [f"{len(multi)} 个场景拍了不止一张，平均每个场景 {np.mean([len(g) for g in multi]):.1f} 张。"]

@@ -33,3 +33,15 @@ def test_review_empty_and_minimal():
     r = shoot_review([dict(id=1, shot_time=None, focal=None, fnum=None, exposure=None)],
                      [dict(id=1, group=0, status="pick", reasons=[])], [1], {})
     assert r["sections"][0]["lines"] and r["kept"] == 1
+
+
+def test_review_counts_calendar_days():
+    for end, expected in [
+        ("2026-12-03 00:10:00", "跨 3 天"),
+        ("2026-12-02 00:10:00", "跨 2 天"),
+        ("2026-12-01 23:55:00", "共 0 小时 5 分钟"),
+    ]:
+        shots = [dict(id=1, shot_time="2026-12-01 23:50:00"), dict(id=2, shot_time=end)]
+        report = shoot_review(shots, [], [], {})
+        section = next(s for s in report["sections"] if s["title"] == "时间")
+        assert expected in section["lines"][0]

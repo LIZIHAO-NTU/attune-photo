@@ -10,16 +10,33 @@ from collections import defaultdict
 
 import numpy as np
 
-from .catalog import Catalog
+from .catalog import Catalog, id_scope
 
 
 def _norm_model(m):
     return (m or "").upper().replace("NIKON", "").strip()
 
 
-def pair(cat: Catalog, log=print) -> dict:
-    cards = cat.shots("source='card' AND shot_time IS NOT NULL")
-    finals = cat.shots("source='final' AND shot_time IS NOT NULL")
+def _timed_shots(cat, source, ids):
+    if ids is None:
+        return cat.shots("source=? AND shot_time IS NOT NULL", (source,))
+    where, args = id_scope("id", ids)
+    return cat.shots(f"{where} AND shot_time IS NOT NULL", args)
+
+
+def pair_scope(card_ids, final_ids):
+    conditions, args = [], ()
+    for column, ids in (("card_id", card_ids), ("final_id", final_ids)):
+        if ids is not None:
+            where, values = id_scope(column, ids)
+            conditions.append(where)
+            args += values
+    return " AND ".join(conditions) or "1", args
+
+
+def pair(cat: Catalog, log=print, *, card_ids=None, final_ids=None) -> dict:
+    cards = _timed_shots(cat, "card", card_ids)
+    finals = _timed_shots(cat, "final", final_ids)
     by_sec = defaultdict(list)
     for r in cards:
         by_sec[r["shot_time"]].append(r)
@@ -53,19 +70,21 @@ def pair(cat: Catalog, log=print) -> dict:
                     method += "+emb"
         stats[method] += 1
         out.append((f["id"], best["id"], method, cos))
-    cat.db.execute("DELETE FROM pairs")
-    cat.db.executemany("INSERT OR REPLACE INTO pairs VALUES (?,?,?,?)", out)
-    cat.commit()
+    where, args = pair_scope(card_ids, final_ids)
+    with cat.db:
+        cat.db.execute(f"DELETE FROM pairs WHERE {where}", args)
+        cat.db.executemany("INSERT OR REPLACE INTO pairs VALUES (?,?,?,?)", out)
     stats["finals"] = len(finals)
     stats["paired_cards"] = len({o[1] for o in out})
     log("pair:", dict(stats))
     return dict(stats)
 
 
-def labels(cat: Catalog) -> list[dict]:
+def labels(cat: Catalog, *, card_ids=None, final_ids=None) -> list[dict]:
     """返回已整理日子里每张原片的标签行。"""
-    kept = {r[0] for r in cat.db.execute("SELECT card_id FROM pairs")}
-    cards = cat.shots("source='card' AND shot_time IS NOT NULL")
+    where, args = pair_scope(card_ids, final_ids)
+    kept = {r[0] for r in cat.db.execute(f"SELECT card_id FROM pairs WHERE {where}", args)}
+    cards = _timed_shots(cat, "card", card_ids)
     curated_days = {r["shot_time"][:10] for r in cards if r["id"] in kept}
     rows = []
     for r in cards:

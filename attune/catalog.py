@@ -5,12 +5,17 @@
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
 import numpy as np
 
-SCHEMA = """
+_FILE_COLUMNS = {f"{kind}_{field}": "INTEGER" for kind in ("jpg", "raw", "xmp")
+                 for field in ("size", "mtime_ns")}
+_FILE_COLUMNS["xmp_path"] = "TEXT"
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS shots (
     id INTEGER PRIMARY KEY,
     key TEXT UNIQUE,            -- 文件夹 + 文件名主干（Windows 沿用小写键）
@@ -20,6 +25,7 @@ CREATE TABLE IF NOT EXISTS shots (
     jpg TEXT, raw TEXT,         -- 对应文件路径（可能为空）
     xmp INTEGER DEFAULT 0, acr INTEGER DEFAULT 0, rating INTEGER,
     size INTEGER, mtime INTEGER,
+    {', '.join(f'{name} {kind}' for name, kind in _FILE_COLUMNS.items())},
     shot_time TEXT, subsec TEXT, model TEXT, serial TEXT, lens TEXT,
     focal REAL, fnum REAL, exposure REAL, iso INTEGER,
     width INTEGER, height INTEGER
@@ -39,6 +45,16 @@ CREATE TABLE IF NOT EXISTS pairs (
 """
 
 
+def file_stamp(row, kind: str):
+    path = row["xmp_path" if kind == "xmp" else kind]
+    return (path, row[f"{kind}_size"], row[f"{kind}_mtime_ns"]) if path else None
+
+
+def id_scope(column: str, ids):
+    # 一个参数就能传完整批次，避免碰到 SQLite 的参数上限。
+    return f"{column} IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),)
+
+
 class Catalog:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -48,7 +64,17 @@ class Catalog:
         self.lock = threading.RLock()   # 界面服务器多线程共用一个连接时串行访问
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        if _FILE_COLUMNS.keys() - self._shot_columns():
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                columns = self._shot_columns()
+                for name, kind in _FILE_COLUMNS.items():
+                    if name not in columns:
+                        self.db.execute(f"ALTER TABLE shots ADD COLUMN {name} {kind}")
         self.db.execute("PRAGMA journal_mode=WAL")
+
+    def _shot_columns(self):
+        return {r["name"] for r in self.db.execute("PRAGMA table_info(shots)")}
 
     def close(self):
         self.db.commit()
@@ -74,9 +100,9 @@ class Catalog:
         self.db.execute(q, [rec[c] for c in cols])
         return self.db.execute("SELECT id FROM shots WHERE key=?", (rec["key"],)).fetchone()[0]
 
-    def known(self) -> dict[str, tuple[int, int, str | None, str | None]]:
-        return {r["key"]: (r["size"], r["mtime"], r["jpg"], r["raw"])
-                for r in self.db.execute("SELECT key,size,mtime,jpg,raw FROM shots")}
+    def known(self) -> dict[str, sqlite3.Row]:
+        return {r["key"]: r for r in self.db.execute(
+            f"SELECT id,key,jpg,raw,acr,rating,size,mtime,shot_time,{','.join(_FILE_COLUMNS)} FROM shots")}
 
     def shots(self, where: str = "1", args=()) -> list[sqlite3.Row]:
         return self.db.execute(f"SELECT * FROM shots WHERE {where} ORDER BY shot_time, subsec, stem", args).fetchall()
@@ -93,6 +119,8 @@ class Catalog:
 
     def features(self, ids: list[int]) -> tuple[np.ndarray, list[str]]:
         """返回 (emb[n,d] 已 L2 归一化, tech_json[n])，顺序与 ids 一致。"""
+        if not ids:
+            return np.empty((0, 0), dtype=np.float32), []
         rows = {}
         for i in range(0, len(ids), 900):
             part = ids[i:i + 900]

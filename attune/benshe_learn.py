@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from .benshe import Bias, analyze, decode_linear, implied_bias, lab_stats, median_bias, render
 from .catalog import Catalog
+from .history import pair_scope
 from .imageio import load_preview
 
 KEYS = ["L50", "L5", "L95", "a", "b", "C", "Lstd"]
@@ -54,7 +56,9 @@ class SceneBias:
                     contrast=float(np.exp(y[3])), sat=float(np.exp(y[4])))
 
     def save(self, path):
-        np.savez(path, med=self.med, mu=self.mu, W=self.W, lam=self.lam)
+        from .exportfiles import atomic_output
+        with atomic_output(Path(path), ".npz") as tmp:
+            np.savez(tmp, med=self.med, mu=self.mu, W=self.W, lam=self.lam)
 
     @classmethod
     def load(cls, path):
@@ -64,12 +68,14 @@ class SceneBias:
         return m
 
 
-def collect(cat: Catalog, n=200, size=700, seed=0, log=print, card_where: str = "1", args: tuple = ()):
+def collect(cat: Catalog, n=200, size=700, seed=0, log=print, card_where: str = "1", args: tuple = (), *,
+            card_ids=None, final_ids=None):
     """card_where：只用这些原片（例如迁移向导里用户选的那个文件夹），条件里用 c. 指原片。"""
+    scope, scope_args = pair_scope(card_ids, final_ids)
     pairs = cat.db.execute(
         "SELECT p.final_id, p.card_id, f.jpg AS final, c.raw AS raw, c.jpg AS cam FROM pairs p "
         "JOIN shots f ON f.id=p.final_id JOIN shots c ON c.id=p.card_id WHERE c.raw IS NOT NULL AND f.jpg IS NOT NULL "
-        f"AND ({card_where})", args
+        f"AND ({card_where}) AND ({scope})", args + scope_args
     ).fetchall()
     random.Random(seed).shuffle(pairs)
     out = []
@@ -179,11 +185,15 @@ def _predict_stats(st, b: Bias):
 
 
 def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40, log=print,
-              card_where: str = "1", args: tuple = (), progress=None):
+              card_where: str = "1", args: tuple = (), progress=None, slot=None, *, card_ids=None, final_ids=None):
     """大样本版：按画面预测「本色」偏好。K 折交叉验证 + 一小批真实渲染检验，最后用全部数据训练并存进档案。"""
     from .benshe import develop
     from .prefs import Profile
-    samples = collect(cat, n, size=500, log=progress or log, card_where=card_where, args=args)
+    prof = profile if isinstance(profile, Profile) else Profile(cfg.profiles, profile)
+    settings = prof.require_writable()
+    slot = slot or settings["active_style"]
+    samples = collect(cat, n, size=500, log=progress or log, card_where=card_where, args=args,
+                      card_ids=card_ids, final_ids=final_ids)
     if len(samples) < 20:
         raise ValueError(f"能配对的 RAW 原片和成片只有 {len(samples)} 对，太少，先不学「本色」偏好")
     have = {r[0] for r in cat.db.execute("SELECT id FROM features WHERE length(emb) > 2")}
@@ -212,12 +222,12 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
                 **{f"真实渲染·{k}": float(np.median(v)) for k, v in real.items()},
                 真实渲染更接近比例=float(np.mean(np.array(real["按画面"]) < np.array(real["本色"]))))
     log(json.dumps(summ, ensure_ascii=False, indent=1))
-    prof = Profile(cfg.profiles, profile)
     better = summ["近似·按画面"] < summ["近似·本色"] and summ["真实渲染更接近比例"] >= 0.5
     summ["saved"] = bool(better)
     if better:                                           # 检验下来不比默认「本色」好，就不启用
-        SceneBias().fit(E, B).save(prof.slot_dir() / "benshe_scene.npz")     # 只更新当前档位
-    out = cfg.reports / "benshe_scene.json" if card_where == "1" else prof.slot_dir() / "benshe_scene.json"
+        SceneBias().fit(E, B).save(prof.slot_dir(slot) / "benshe_scene.npz")
+    scoped = card_where != "1" or card_ids is not None or final_ids is not None
+    out = (prof.slot_dir(slot) if scoped else cfg.reports) / "benshe_scene.json"
     with open(out, "w", encoding="utf-8") as f:
         json.dump(summ, f, ensure_ascii=False, indent=2)
     return summ

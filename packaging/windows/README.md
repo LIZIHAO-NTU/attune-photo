@@ -1,0 +1,44 @@
+# 同调 Windows 安装包
+
+目标系统为 Windows 10 / 11 x64。打包机需要 Python 和两种构建工具。安装同调的电脑不需要 Python、PyInstaller 或 Inno Setup。
+
+## 在打包机上构建
+
+在仓库根目录打开 PowerShell，使用已有的 64 位 Python 环境（建议 Python 3.11，带 Tcl/Tk 和项目依赖）。前两行可单独验证源码，不需要打包工具。第三行需要环境里已有 PyInstaller 6。把示例中的 Python 路径换成实际路径。
+
+~~~powershell
+.\.venv\Scripts\python.exe packaging\windows\launcher.py --self-test
+.\.venv\Scripts\python.exe tests\run.py
+.\packaging\windows\build.ps1 -Python .\.venv\Scripts\python.exe
+~~~
+
+完整构建还需要 Inno Setup 6.3 或更高的 6.x 版本。脚本先找 PATH，再找常用安装目录。自定义位置可加 `-Iscc "C:\工具\Inno Setup 6\ISCC.exe"`。编译器带有 ChineseSimplified.isl 或 SimplifiedChinese.isl 时使用简体中文向导，否则使用内置英文向导。只生成程序目录时加 `-SkipInstaller`，无需 Inno Setup。
+
+构建脚本离线运行，不安装软件、不下载模型。缺少构建工具时会用中文列出缺项并停止。它会重建 `dist\windows\AttunePhoto`，请勿把照片、模型或其他自有文件放进构建目录。
+
+- `dist\windows\AttunePhoto\AttunePhoto.exe` 是程序入口。直接分发时要复制整个 AttunePhoto 文件夹，保留 `_internal`。
+- `dist\windows\AttunePhoto-<版本>-win-x64-setup.exe` 是单个安装包。版本号来自 `attune.__version__`。
+
+## 安装与使用
+
+安装程序只为当前用户安装，无需管理员权限。程序在 `%LOCALAPPDATA%\Programs\AttunePhoto`，开始菜单有快捷方式，可另外创建桌面快捷方式。目录库、偏好、缩略图和 Edge 专用浏览器资料在 `%LOCALAPPDATA%\AttunePhoto`。升级和卸载保留这个数据目录。
+
+双击同调，或直接运行 `python packaging\windows\launcher.py`。同一数据目录只启动一个服务，再次双击会提示同调已在运行。退出后系统会释放锁，无需手动删除 launcher.lock。
+
+服务只监听 127.0.0.1，优先用 8765 端口，被占用时由系统另选端口。Edge 用独立应用窗口打开，找不到或启动失败时尝试默认浏览器。关闭最后一个页面后会留 5 秒供刷新重连，等当前请求和后台任务结束后退出。启动后 60 秒仍未连上页面会提示错误。
+
+### 可选模型
+
+安装包不含约 817 MB 的 SigLIP 权重。首次找不到模型时，同调会创建 models 文件夹并提示一次完整路径。无模型也能启动、导入和调色，导入时跳过模型特征提取。需要画面特征时，把用仓库 `tools/export_siglip.py` 导出的半精度模型放在 `%LOCALAPPDATA%\AttunePhoto\models\siglip.onnx`，再重启同调。也可用 `PHOTOASSIST_MODEL` 指定完整文件路径。环境变量优先于数据目录中 config.json 的 model 设置，指定文件不存在时尝试上述默认文件。
+
+### 推理库
+
+默认发行包只用 CPU 版 onnxruntime。直接运行源码也用 CPU，不载入外部加速目录。DirectML 的分发条款尚未确认，请勿发布启用它的构建。仅在本地试验时，可在已有 onnxruntime-directml 的独立构建环境中给 build.ps1 加 `-EnableDirectML -SkipInstaller`，成品会优先使用 DirectML 并保留 CPU 回退。开关和环境不符，或混装多个推理库时，构建会停止。
+
+## 检查发行包
+
+构建会先检查 LibRaw 的两个 GPL 去马赛克开关，再扫描成品目录，拒绝 OpenCV 的视频 FFmpeg DLL 和模型文件。默认构建还会拒绝 DirectML。`_internal` 下有 LICENSE、THIRD_PARTY_NOTICES.md 和 licenses 目录。`licenses\rawpy` 下有 LibRaw 许可证和对应版本的源码链接。raw_r.dll 单独保留，脚本会逐字节与构建环境中的原件比对。
+
+编译安装包前，脚本会运行 `AttunePhoto.exe --self-test`。它用临时空目录加载本地库，检查首页、网页资源和项目接口，不打开浏览器。没有打包工具时可以在仓库根目录运行 `python packaging\windows\launcher.py --self-test` 检查源码入口。
+
+发版前还需在没有 Python 的干净 Windows 账户中验证安装、快捷方式、关窗退出和卸载。用程序生成的测试图试一次导入、选文件夹和导出，确认原图不变。再检查重启后项目仍在，卸载后数据目录仍在。

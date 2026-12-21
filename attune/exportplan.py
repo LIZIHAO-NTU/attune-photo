@@ -6,9 +6,12 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import outfmt
+from .exportfiles import atomic_output
+from .prefs import profile_lock
 
 DEFAULT = dict(fmt="jpeg", size=3000, quality=95, naming="stem", prefix="", originals="none", xmp=True,
                artist="", copyright="", sharpen="none", base="", sub=True)
@@ -73,6 +76,11 @@ def _xdg_path(value: str, home: Path, quoted: bool = False) -> Path | None:
     return None
 
 
+def long_side(size: int) -> int:
+    size = int(size or 0)
+    return 0 if size <= 0 else max(320, min(12000, size))
+
+
 def clean(plan: dict | None) -> dict:
     p = dict(DEFAULT)
     for k, v in (plan or {}).items():
@@ -85,7 +93,7 @@ def clean(plan: dict | None) -> dict:
                 v = int(v)
             except (TypeError, ValueError):
                 continue
-            v = max(0, min(12000, v)) if k == "size" else max(60, min(100, v))
+            v = long_side(v) if k == "size" else max(60, min(100, v))
         elif k == "naming":
             v = v if v in ("stem", "seq", "date", "custom") else "stem"
         elif k == "originals":
@@ -103,42 +111,49 @@ def clean(plan: dict | None) -> dict:
 
 
 class Plans:
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, check_write=None):
         self.path = Path(folder) / "export_plans.json"
+        self.check_write = check_write
+        self._lock = profile_lock(self.path.parent)
 
     def read(self) -> dict:
         try:
-            d = json.loads(self.path.read_text("utf-8"))
-        except (OSError, ValueError):
+            with self._lock:
+                d = json.loads(self.path.read_text("utf-8"))
+        except FileNotFoundError:
             d = {}
+        except (OSError, ValueError) as e:
+            raise ValueError("导出方案暂时无法读取，原文件已保留，请稍后重试") from e
         return dict(last=clean(d["last"]) if d.get("last") else None,
                     saved=[dict(name=s["name"], plan=clean(s.get("plan"))) for s in d.get("saved", []) if s.get("name")])
 
-    def _write(self, d: dict):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
-        tmp.replace(self.path)
+    @contextmanager
+    def _update(self):
+        with self._lock:
+            if self.check_write:
+                self.check_write()
+            d = self.read()
+            yield d
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with atomic_output(self.path) as tmp:
+                tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
 
     def set_last(self, plan: dict):
-        d = self.read()
-        d["last"] = clean(plan)
-        self._write(d)
+        with self._update() as d:
+            d["last"] = clean(plan)
 
     def save(self, name: str, plan: dict):
         name = outfmt._clean_text(name, 40)
         if not name:
             raise ValueError("给这个方案起个名字")
-        d = self.read()
-        d["saved"] = [s for s in d["saved"] if s["name"] != name] + [dict(name=name, plan=clean(plan))]
-        if len(d["saved"]) > 30:   # 不悄悄删掉用户的老方案，让用户自己决定删哪个
-            raise ValueError("方案太多了（最多 30 个），先删掉一些")
-        self._write(d)
+        with self._update() as d:
+            d["saved"] = [s for s in d["saved"] if s["name"] != name] + [dict(name=name, plan=clean(plan))]
+            if len(d["saved"]) > 30:   # 不悄悄删掉用户的老方案，让用户自己决定删哪个
+                raise ValueError("方案太多了（最多 30 个），先删掉一些")
 
     def delete(self, name: str):
-        d = self.read()
-        d["saved"] = [s for s in d["saved"] if s["name"] != name]
-        self._write(d)
+        with self._update() as d:
+            d["saved"] = [s for s in d["saved"] if s["name"] != name]
 
 
 _PICK = r"""

@@ -15,10 +15,12 @@ from .history import labels
 from .prefs import Head, assemble
 
 
-def load_dataset(cat: Catalog):
-    rows = labels(cat)
+def load_dataset(cat: Catalog, *, card_ids=None, final_ids=None):
+    rows = labels(cat, card_ids=card_ids, final_ids=final_ids)
     have = {r[0] for r in cat.db.execute("SELECT id FROM features WHERE length(emb) > 2")}
     rows = [r for r in rows if r["id"] in have]
+    if not rows:
+        return rows, None, np.empty(0, dtype=int), np.empty(0, dtype=np.int64)
     rows.sort(key=lambda r: (r["time"], r["subsec"], r["stem"]))
     ids = [r["id"] for r in rows]
     E, tech_json = cat.features(ids)
@@ -143,7 +145,8 @@ def run(cat: Catalog, cfg, out=None, log=print):
                summary=summary, per_card={k: {kk: list(map(lambda x: x if isinstance(x, str) else float(x), vv))
                                                for kk, vv in v.items()} for k, v in results.items()})
     path = out or (cfg.reports / "evaluate.json")
-    with open(path, "w", encoding="utf-8") as f:
+    # 用户指定的路径只允许新建，避免计算期间出现同名原片。
+    with open(path, "x" if out else "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=2)
     log(f"saved {path}")
     return res

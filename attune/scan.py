@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import UnidentifiedImageError
 
 from . import imageio
-from .catalog import Catalog
+from .catalog import Catalog, file_stamp
 from .imageio import IMG_EXT, JPG_EXT, RAW_EXT
 
 _RATING = re.compile(rb'xmp:Rating(?:="|>)(-?\d)')
@@ -63,7 +63,7 @@ def collect(root: Path, skip=lambda p: False, on_skip=None) -> dict[str, dict]:
     return photos
 
 
-def _photo_stat(path: Path):
+def _photo_stat(path: Path, allow_empty: bool = False):
     try:
         str(path).encode("utf-8")
     except UnicodeEncodeError:
@@ -72,7 +72,7 @@ def _photo_stat(path: Path):
         st = path.stat()
     except OSError:
         return None, "打不开文件，可能已移走或没有读取权限"
-    if st.st_size == 0:
+    if not allow_empty and st.st_size == 0:
         return None, "文件是空的（可能没拷完整）"
     return st, None
 
@@ -89,91 +89,125 @@ def _read_photo(path: Path, paired: bool = False):
 
 
 def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p: False, workers: int = 8,
-         log=print, *, on_skip=None, readable_keys: list[str] | None = None) -> int:
+         log=print, *, on_skip=None, readable_keys: list[str] | None = None,
+         readable_ids: list[int] | None = None) -> int:
     root = Path(root)
     shots = collect(root, skip, on_skip)
     known = cat.known()
     upgrade = []
 
-    def known_entry(k, main, match=None):
+    def known_entry(k, main):
         if os.name != "nt" and k not in known:
             # 旧目录只在路径和文件名完全相符时换键，保留已有项目引用的照片编号。
             folder, stem = str(main.parent), main.stem
             legacy = f"{folder.lower()}|{stem.lower()}"
-            if legacy in known and (match is None or known[legacy] == match):
+            if legacy in known:
                 changed = cat.db.execute("UPDATE shots SET key=? WHERE key=? AND folder=? AND stem=?",
                                          (k, legacy, folder, stem))
                 if changed.rowcount:
                     known[k] = known.pop(legacy)
         return known.get(k)
 
-    def reuse(k, main):
+    def readable(k, sid):
         if readable_keys is not None:
             readable_keys.append(k)
+        if readable_ids is not None:
+            readable_ids.append(sid)
+
+    def reuse(k, main, old):
+        readable(k, old["id"])
         if source != "import":
             tag = tag_of(main) if tag_of else root.name
             upgrade.append((source, tag, k))
 
     todo = []
     for k, v in shots.items():
-        paths = {kind: v[kind] for kind in ("jpg", "raw") if kind in v}
-        stats = {}
-        for kind, path in paths.items():
-            st, why = _photo_stat(path)
+        stamps = {}
+        for kind in ("jpg", "raw", "xmp"):
+            path = v.get(kind)
+            if path is None:
+                continue
+            st, why = _photo_stat(path, allow_empty=kind == "xmp")
             if st is not None:
-                stats[kind] = st
+                stamps[kind] = (str(path), st.st_size, st.st_mtime_ns)
             elif on_skip:
                 on_skip(path, why)
-        if not stats:
+        main = next((v[kind] for kind in ("jpg", "raw") if kind in stamps), None)
+        if main is None:
             continue
-        kind = "jpg" if "jpg" in stats else "raw"
-        if len(stats) == len(paths):
-            st = stats[kind]
-            jpg, raw = (str(v[name]) if name in v else None for name in ("jpg", "raw"))
-            current = (st.st_size, int(st.st_mtime), jpg, raw)
-            if known_entry(k, v[kind], current) == current:
-                reuse(k, v[kind])
-                continue
-        todo.append((k, v, stats))
+        old = known_entry(k, main)
+        previous = {kind: file_stamp(old, kind) for kind in ("jpg", "raw", "xmp")} if old else {}
+        acr = int("acr" in v)
+        if old and acr == old["acr"] and all(stamps.get(kind) == stamp for kind, stamp in previous.items()):
+            reuse(k, main, old)
+            continue
+        todo.append((k, v, stamps, old, previous, acr))
 
     def work(item):
-        k, v, stats = item
-        valid, issues = {}, []
-        for kind in stats:  # JPG 先校验，只有能读时才用它给同名 RAW 提供预览。
-            info, why = _read_photo(v[kind], paired="jpg" in valid)
+        k, v, stamps, old, previous, acr = item
+        previous_main = previous.get("jpg") or previous.get("raw")
+        legacy_main = None
+        if previous_main and previous_main[2] is None:
+            # 旧库只有秒级时间。主图仍匹配旧记录时，只补版本，不重算特征。
+            name = "jpg" if previous.get("jpg") else "raw"
+            st = stamps.get(name)
+            if st and (st[0], st[1], st[2] // 10**9) == (previous_main[0], old["size"], old["mtime"]):
+                legacy_main = st
+        valid, info, issues = {}, {}, []
+        for kind in ("jpg", "raw"):  # JPG 先校验，只有能读时才用它给同名 RAW 提供预览。
+            stamp = stamps.get(kind)
+            if stamp is None:
+                continue
+            same = stamp == previous.get(kind) or stamp == legacy_main
+            if same and not (kind == "raw" and previous.get("jpg") and "jpg" not in valid):
+                valid[kind] = stamp
+                continue
+            ex, why = _read_photo(v[kind], paired="jpg" in valid)
             if why:
                 issues.append((v[kind], why))
             else:
-                valid[kind] = info
+                valid[kind], info[kind] = stamp, ex
         if not valid:
-            return None, issues
+            return k, old, None, None, False, issues
         kind = "jpg" if "jpg" in valid else "raw"
         main = v[kind]
-        st, ex = stats[kind], valid[kind]
-        return dict(key=k, source=source, folder=str(main.parent), stem=main.stem,
-                    jpg=str(v["jpg"]) if "jpg" in valid else None, raw=str(v["raw"]) if "raw" in valid else None,
-                    xmp=int("xmp" in v), acr=int("acr" in v), rating=_xmp_rating(v["xmp"]) if "xmp" in v else None,
-                    size=st.st_size, mtime=int(st.st_mtime), **ex), issues
+        valid["xmp"] = stamps.get("xmp")
+        if old and acr == old["acr"] and all(valid.get(name) == stamp for name, stamp in previous.items()):
+            return k, old, main, None, False, issues
+        xmp = valid["xmp"]
+        rating = None
+        if xmp:
+            rating = old["rating"] if xmp == previous.get("xmp") else _xmp_rating(v["xmp"])
+        _, size, mtime_ns = valid[kind]
+        rec = dict(key=k, source=source, folder=str(main.parent), stem=main.stem,
+                   xmp=int(xmp is not None), acr=acr, rating=rating, size=size, mtime=mtime_ns // 10**9)
+        for name in ("jpg", "raw", "xmp"):
+            path, size, ns = valid.get(name) or (None, None, None)
+            rec.update({"xmp_path" if name == "xmp" else name: path,
+                        f"{name}_size": size, f"{name}_mtime_ns": ns})
+        main_changed = valid[kind] != (legacy_main or previous_main)
+        if main_changed:
+            # RAW 预览可能没有 EXIF，换主图时清掉上一张的旧值。
+            rec.update(dict.fromkeys(imageio.EXIF_FIELDS))
+            rec.update(info[kind])
+        elif legacy_main and old["shot_time"] and imageio.parse_shot_time(old["shot_time"]) is None:
+            rec["shot_time"] = None
+        return k, old, main, rec, main_changed, issues
 
     n = 0
     with ThreadPoolExecutor(workers) as ex:
-        for rec, issues in ex.map(work, todo):
+        for k, old, main, rec, main_changed, issues in ex.map(work, todo):
             if on_skip:
                 for path, why in issues:
                     on_skip(path, why)
             if rec is None:
+                if main is not None:
+                    reuse(k, main, old)
                 continue
-            k, main = rec["key"], Path(rec["jpg"] or rec["raw"])
-            old = known_entry(k, main)
-            current = (rec["size"], rec["mtime"], rec["jpg"], rec["raw"])
-            if old == current:
-                reuse(k, main)
-                continue
-            if readable_keys is not None:
-                readable_keys.append(k)
             rec["tag"] = tag_of(main) if tag_of else root.name
             sid = cat.upsert_shot(rec)
-            if old and (old[:2], old[2] or old[3]) != (current[:2], current[2] or current[3]):
+            readable(k, sid)
+            if old and main_changed:
                 cat.db.execute("DELETE FROM features WHERE id=?", (sid,))
             n += 1
             if n % 2000 == 0:

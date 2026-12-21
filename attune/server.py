@@ -12,20 +12,26 @@ import json
 import os
 import threading
 import time
+from copy import copy
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import parse_qs, unquote, urlparse
+from uuid import uuid4
 
 import numpy as np
 from PIL import Image
 
-from .catalog import Catalog
-from .cull import cull
+from .catalog import Catalog, file_stamp
+from .cull import Pick, cull
 from .imageio import load_preview
-from .prefs import Profile
-from .projects import Projects
+from .prefs import Profile, ReadOnlyProfile
+from .projects import Projects, require_shots
 
-_LOCK = threading.Lock()
+# 嵌套时依次取目录库、项目、档案锁。任务登记和缓存各自单独加锁，锁内不启动线程或渲染。
+_MAX_JOBS = 200
+_CACHE_LOCK = threading.Lock()
 _WEB_DIR = Path(__file__).with_name("web")
 _WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript",
               ".svg": "image/svg+xml"}
@@ -103,20 +109,36 @@ def _safe_name(name: str) -> str:
     return _safe(name)
 
 
+def job_app(app):
+    """任务共享数据库、项目和缓存，但保留启动时的档案对象和档位。"""
+    ctx = copy(app)
+    if isinstance(ctx, App):
+        ctx._job_slot = ctx.active_slot()
+    return ctx
+
+
 class App:
+    _job_slot = None
+
     def __init__(self, cfg, profile: str):
         self.cfg = cfg
         self.cat = Catalog(cfg.catalog)
         self.cat.db.execute("PRAGMA query_only=0")
         self.profile = Profile(cfg.profiles, profile)
         self.projects = Projects(cfg.data)
+        self.jobs = {}
+        self._jobs_lock = threading.Lock()
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
+        self._base_cache = {}
 
     # ---------- 档案 / 风格 ----------
-    def switch_profile(self, name: str):
-        self.profile = Profile(self.cfg.profiles, name)
-        self._base_cache.clear()
+    def switch_profile(self, name: str, create=False):
+        self.profile = Profile.create(self.cfg.profiles, name) if create else Profile(self.cfg.profiles, name)
+        self.clear_base_cache()
+
+    def active_slot(self):
+        return self._job_slot or self.profile.settings.get("active_style") or "默认"
 
     def find_style(self, name: str):
         from .sharing import load_styles
@@ -129,38 +151,58 @@ class App:
     def profile_info(self) -> dict:
         from .prefs import list_profiles
         from .sharing import load_styles
-        s = self.profile.settings
-        return dict(current=self.profile.name, profiles=list_profiles(self.cfg.profiles), settings=s,
-                    slots=self.profile.slots(), active_slot=s.get("active_style"),
+        profile = self.profile
+        s = profile.settings
+        return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), settings=s,
+                    slots=profile.slots(), active_slot=s.get("active_style"),
                     styles=[dict(name=x.name, note=x.note, source=x.source, lut=x.lut is not None)
-                            for x in load_styles(self.profile)])
+                            for x in load_styles(profile)])
 
-    # ---------- 导入 ----------
-    jobs: dict = {}
+    # ---------- 后台任务 ----------
+    def _prune_jobs(self, limit=_MAX_JOBS):
+        """调用时持有任务锁。只淘汰已结束的任务，先删最早结束的。"""
+        cutoff = time.monotonic() - 3600
+        done = sorted((job.finished_at, jid) for jid, job in self.jobs.items() if job.finished_at is not None)
+        for finished, jid in done:
+            if finished >= cutoff and len(self.jobs) <= limit:
+                break
+            del self.jobs[jid]
+
+    def get_job(self, jid):
+        with self._jobs_lock:
+            self._prune_jobs()
+            return self.jobs.get(jid)
+
+    def _start_job(self, job, exclusive=False):
+        with self._jobs_lock:
+            if exclusive and any(isinstance(j, type(job)) and j.finished_at is None for j in self.jobs.values()):
+                raise ValueError("已经有一个迁移任务在进行中")
+            self._prune_jobs(_MAX_JOBS - 1)
+            if len(self.jobs) >= _MAX_JOBS:
+                raise ValueError("正在运行的任务太多，请等一部分完成后再试")
+            jid = uuid4().hex[:12]
+            while jid in self.jobs:
+                jid = uuid4().hex[:12]
+            self.jobs[jid] = job
+        try:
+            job.start()
+        except Exception:
+            with self._jobs_lock:
+                del self.jobs[jid]
+            raise
+        return jid
 
     def start_import(self, folder: str, by_shoot_date: bool) -> str:
         from .importer import ImportJob
-        job = ImportJob(self, folder, by_shoot_date).start()
-        jid = str(int(time.time() * 1000))
-        self.jobs[jid] = job
-        return jid
+        return self._start_job(ImportJob(self, folder, by_shoot_date))
 
     def start_migrate(self, cards: str, finals: str, learn_color: bool) -> str:
         from .migrate import MigrateJob
-        if any(getattr(j, "state", {}).get("stage") not in ("完成", "出错") and type(j).__name__ == "MigrateJob"
-               for j in self.jobs.values()):
-            raise ValueError("已经有一个迁移任务在进行中")
-        job = MigrateJob(self, cards, finals, learn_color).start()
-        jid = "m" + str(int(time.time() * 1000))
-        self.jobs[jid] = job
-        return jid
+        return self._start_job(MigrateJob(self, cards, finals, learn_color), exclusive=True)
 
     def start_nine(self, pid: str, n: int, unify_tone: bool, style: str, strength: float) -> str:
         from .nine import NineJob
-        job = NineJob(self, pid, n, unify_tone, style, strength).start()
-        jid = "n" + str(int(time.time() * 1000))
-        self.jobs[jid] = job
-        return jid
+        return self._start_job(NineJob(self, pid, n, unify_tone, style, strength))
 
     def _downloads(self) -> Path:
         if not hasattr(self, "_dl"):
@@ -170,61 +212,90 @@ class App:
 
     def export_plans(self):
         from .exportplan import Plans
-        return Plans(self.profile.dir)
+        profile = self.profile
+        return Plans(profile.dir, profile.require_writable)
 
     def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None, version: str | None = None,
                      size: int = 3000, quality: int = 95, naming: str = "stem", ids: list | None = None,
-                     **more) -> str:
+                     plan=None, **more) -> str:
         from .exporter import ExportJob
         overrides = None
-        if ids is not None:
+        if ids is not None or nine is not None:
             rec = self.projects.get(pid)
-            ids = [int(i) for i in ids if int(i) in set(rec["shots"])]
-        if nine:
-            nj = self.jobs[nine]
+        if nine is not None:
+            from .nine import NineJob
+            nj = self.get_job(str(nine))
+            if (not isinstance(nj, NineJob) or nj.state.get("stage") != "完成" or nj.pid != pid
+                    or rec.get("profile") not in (None, nj.profile_name)):
+                raise ValueError("请在当前档案和项目里重新生成九图，等预览完成后再导出")
             st = nj.state
             ids = st["ids"]
+            require_shots(rec, ids)
             overrides = {sid: dict(style=nj.style, strength=nj.strength, delta=st["deltas"][str(sid)],
                                    name=f"{k + 1:02d}") for k, sid in enumerate(ids)}
-            self.profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
+        elif ids is not None:
+            ids = [int(i) for i in ids]
+            require_shots(rec, ids)
         job = ExportJob(self, pid, folder, size=size, xmp=xmp, ids=ids, overrides=overrides, version=version,
-                        quality=quality, naming=naming, **more).start()
-        jid = "e" + str(int(time.time() * 1000))
-        self.jobs[jid] = job
-        return jid
+                        quality=quality, naming=naming, **more)
+        profile = job.app.profile
+        if nine is not None:
+            if nj.profile_name != profile.name:
+                raise ValueError("请在当前档案和项目里重新生成九图，等预览完成后再导出")
+            profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
+        if isinstance(plan, dict) and not profile.settings.get("read_only"):
+            job.app.export_plans().set_last(plan)
+        return self._start_job(job)
 
     # ---------- 项目 ----------
-    def create_project(self, where: str, args=(), name=None, source="") -> dict:
-        rows = self.cat.db.execute(
-            f"SELECT s.id FROM shots s JOIN features f ON f.id=s.id WHERE length(f.emb)>2 AND ({where}) "
-            f"ORDER BY s.shot_time, s.subsec, s.stem", args).fetchall()
+    def create_project(self, where: str, args=(), name=None, source="", *, manual_notice="") -> dict:
+        join = "" if manual_notice else "JOIN features f ON f.id=s.id AND length(f.emb)>2"
+        with self.cat.lock:
+            rows = self.cat.db.execute(
+                f"SELECT s.id, s.shot_time FROM shots s {join} WHERE ({where}) "
+                f"ORDER BY s.shot_time, s.subsec, s.stem", args).fetchall()
         rec = self.projects.create([r[0] for r in rows], name, source)
-        rec["profile"] = self.profile.name          # 多人共用一台电脑：每个人只看到自己的项目
-        self.projects.save(rec)
-        self.compute(rec)
-        return rec
+        profile = self.profile.name
+        if manual_notice:
+            groups = {}
+            picks = []
+            for r in rows:
+                day = (r["shot_time"] or "")[:10]
+                group = groups.setdefault(day, len(groups))
+                picks.append(Pick(r["id"], group, 0.0, "rest", [] if picks else [manual_notice]).__dict__)
+
+            def init_manual(project):
+                project.update(profile=profile, auto_cull=False, picks=picks)
+                project.setdefault("selected", [])
+
+            return self.projects.update(rec["id"], init_manual)
+        rec = self.projects.update(rec["id"], lambda p: p.update(profile=profile))
+        return self.compute(rec)
 
     def compute(self, rec: dict):
         ids = rec["shots"]
         if not ids:
-            rec["picks"] = []
-            self.projects.save(rec)
             return rec
-        shots = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids))})")}
+        with self.cat.lock:
+            shots = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids))})")}
+            E, tj = self.cat.features(ids)
         rows = [dict(id=i, time=shots[i]["shot_time"] or "", day=(shots[i]["shot_time"] or "")[:10]) for i in ids]
-        E, tj = self.cat.features(ids)
         tech = [json.loads(t) for t in tj]
         picks = cull(rows, E, tech, self.profile.current_head())
-        rec["picks"] = [p.__dict__ for p in picks]
-        rec["selected"] = [p.id for p in picks if p.status == "pick"]
-        rec["computed"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        self.projects.save(rec)
-        return rec
+
+        def finish(project):
+            project["picks"] = [p.__dict__ for p in picks]
+            # 计算期间如果已经有人手动选片，保留他的选择。
+            project.setdefault("selected", [p.id for p in picks if p.status == "pick"])
+            project["computed"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+        return self.projects.update(rec["id"], finish)
 
     def project_view(self, pid: str) -> dict:
         rec = self.projects.get(pid)
         ids = rec["shots"]
-        meta = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")}
+        with self.cat.lock:
+            meta = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")}
         items = []
         for p in rec.get("picks", []):
             s = meta.get(p["id"])
@@ -279,11 +350,16 @@ class App:
         from .review import shoot_review
         rec = self.projects.get(pid)
         ids = rec["shots"]
+        if not ids:
+            return dict(sections=[], n=0, kept=0)
         with self.cat.lock:
             shots = [dict(id=r["id"], shot_time=r["shot_time"], focal=r["focal"], fnum=r["fnum"], exposure=r["exposure"])
                      for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")]
-            _, tj = self.cat.features(ids)
-        tech = {i: json.loads(t) for i, t in zip(ids, tj)}
+            # 重扫会清除已变化照片的特征。复盘只用仍有的技术指标，不加载整批向量。
+            stats = self.cat.db.execute(
+                f"SELECT id, tech FROM features WHERE tech IS NOT NULL AND id IN ({','.join(map(str, ids))})"
+            ).fetchall() if rec.get("auto_cull", True) else []
+        tech = {sid: json.loads(t) for sid, t in stats}
         # 你以往的留片率：同一个人的其他项目（至少 20 张）
         rates = [len(p.get("selected", [])) / len(p["shots"]) for p in self.projects.all()
                  if p["id"] != pid and len(p["shots"]) >= 20 and p.get("profile") in (None, self.profile.name)]
@@ -291,10 +367,10 @@ class App:
                             float(np.mean(rates)) if rates else None)
 
     def toggle(self, pid: str, sid: int, on: bool):
-        with _LOCK:
-            rec = self.projects.get(pid)
+        def change(rec):
+            require_shots(rec, [sid])
             sel = set(rec.get("selected", []))
-            status = next((p["status"] for p in rec["picks"] if p["id"] == sid), "rest")
+            status = next((p["status"] for p in rec.get("picks", []) if p["id"] == sid), "rest")
             if on and sid not in sel:
                 sel.add(sid)
                 self.profile.log("add" if status != "pick" else "keep", shot=sid, project=pid, was=status)
@@ -302,8 +378,8 @@ class App:
                 sel.discard(sid)
                 self.profile.log("remove" if status == "pick" else "unselect", shot=sid, project=pid, was=status)
             rec["selected"] = sorted(sel)
-            self.projects.save(rec)
-            return rec["selected"]
+
+        return self.projects.update(pid, change)["selected"]
 
     # ---------- 构图小测 ----------
     def quiz_questions(self, pid: str, n: int) -> list[dict]:
@@ -341,9 +417,16 @@ class App:
         return qs
 
     def quiz_crop(self, sid: int, x: float, y: float, w: float, h: float) -> bytes:
-        im = load_preview(self.path_of(sid), 900)
+        right, bottom = x + w, y + h
+        if not (0 <= x < right <= 1 and 0 <= y < bottom <= 1):
+            raise ValueError("裁剪范围必须在照片内，且宽高必须大于零")
+        preview_size = 900
+        im = load_preview(self.path_of(sid), preview_size)
         W, H = im.size
-        c = im.crop((round(x * W), round(y * H), round((x + w) * W), round((y + h) * H)))
+        x0, y0, x1, y1 = round(x * W), round(y * H), round(right * W), round(bottom * H)
+        if x0 == x1 or y0 == y1 or (x1 - x0) * (y1 - y0) > preview_size ** 2:
+            raise ValueError("裁剪区域像素数超出范围")
+        c = im.crop((x0, y0, x1, y1))
         c.thumbnail((520, 520))
         buf = io.BytesIO()
         c.save(buf, "JPEG", quality=88)
@@ -351,36 +434,53 @@ class App:
 
     def quiz_submit(self, answers: list[dict]) -> dict:
         from .compose import fit_pref
+        profile = self.profile
+        profile.require_writable()
         pref = fit_pref(answers)
-        (self.profile.dir / "compose.json").write_text(pref.to_json(), "utf-8")
-        self.profile.log("compose_quiz", n=pref.n, consistency=pref.consistency)
+        (profile.dir / "compose.json").write_text(pref.to_json(), "utf-8")
+        profile.log("compose_quiz", n=pref.n, consistency=pref.consistency)
         return dict(describe=pref.describe(), n=pref.n, consistency=pref.consistency)
 
     # ---------- 调色：本色 + 固定风格 ----------
-    _base_cache: dict = {}
+    def clear_base_cache(self):
+        with _CACHE_LOCK:
+            self._base_cache.clear()
 
-    def base_render(self, sid: int, size: int = 1400, cache: bool = True) -> np.ndarray:
+    def base_render(self, sid: int, size: int = 1400, cache: bool = True, *, raw16: bool = False) -> np.ndarray:
         """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张（导出大图不缓存）。"""
-        key = (sid, size, self.profile.name, self.profile.settings.get("active_style"))
-        if key in self._base_cache:
-            return self._base_cache[key]
-        from .benshe import develop
+        r = self._shot_files(sid)
+        profile = self.profile
+        slot = self._job_slot or profile.settings.get("active_style") or "默认"
+        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"))
+        # RAW 导出 TIFF 16 位不能复用已经量化到 8 位的预览。
+        if not raw16:
+            with _CACHE_LOCK:
+                cached = self._base_cache.get(key)
+            if cached is not None:
+                return cached
+        from .benshe import develop, develop_float
         bias = None
-        sb = self.profile.slot_dir() / "benshe_scene.npz"
+        sb = profile.slot_dir(slot) / "benshe_scene.npz"
         if sb.exists():          # 「自动学习」关掉只是不再学新的，已学到的照样用
             from .benshe_learn import SceneBias
-            with self.cat.lock:
-                E, _ = self.cat.features([sid])
-            bias = SceneBias.load(sb).predict(E[0])
-        with self.cat.lock:
-            r = self.cat.db.execute("SELECT raw, jpg FROM shots WHERE id=?", (sid,)).fetchone()
+            try:
+                with self.cat.lock:
+                    E, _ = self.cat.features([sid])
+                if E.shape[1] > 1:
+                    bias = SceneBias.load(sb).predict(E[0])
+            except KeyError:
+                pass  # 重扫已发现照片变化，可能还在重新分析画面。
+            cache = cache and bias is not None
+        if raw16 and r["raw"]:
+            return develop_float(r["raw"], bias, size)[0]
         im, _, _ = develop(r["raw"] or r["jpg"], bias, size)
         x = np.asarray(im, np.float32) / 255
         if not cache:
             return x
-        if len(self._base_cache) > 12:
-            self._base_cache.pop(next(iter(self._base_cache)))
-        self._base_cache[key] = x
+        with _CACHE_LOCK:
+            if len(self._base_cache) >= 12:
+                self._base_cache.pop(next(iter(self._base_cache)))
+            self._base_cache[key] = x
         return x
 
     def style_hint(self, sid: int) -> list[dict]:
@@ -388,9 +488,12 @@ class App:
         past = choices(self.profile.read_events())
         if not past:
             return []
-        with self.cat.lock:
-            Ep, _ = self.cat.features([p["shot"] for p in past])
-            e, _ = self.cat.features([sid])
+        try:
+            with self.cat.lock:
+                Ep, _ = self.cat.features([p["shot"] for p in past])
+                e, _ = self.cat.features([sid])
+        except KeyError:
+            return []
         return suggest(e[0], Ep, past)
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
@@ -453,23 +556,52 @@ class App:
                     describe=pref.describe() if pref.n else [], aspect=W / H)
 
     # ---------- 图片 ----------
-    def path_of(self, sid: int) -> str:
+    def _shot_files(self, sid: int):
         with self.cat.lock:
-            r = self.cat.db.execute("SELECT jpg, raw FROM shots WHERE id=?", (sid,)).fetchone()
+            return self.cat.db.execute(
+                "SELECT jpg, raw, jpg_size, jpg_mtime_ns, raw_size, raw_mtime_ns FROM shots WHERE id=?", (sid,)
+            ).fetchone()
+
+    def path_of(self, sid: int) -> str:
+        r = self._shot_files(sid)
         return r["jpg"] or r["raw"]
 
-    def thumb(self, sid: int, size: int) -> bytes:
-        p = self.thumbs / f"{sid}_{size}.jpg"
-        if not p.exists():
-            im = load_preview(self.path_of(sid), size)
-            im.save(p, quality=85)
-        return p.read_bytes()
+    def _cached_jpeg(self, name: str, stamps, render, quality: int) -> bytes:
+        version = sha256(repr(stamps).encode()).hexdigest()[:24]
+        p = self.thumbs / f"{name}_{version}.jpg"
+        with _CACHE_LOCK:
+            cached = _read_cached_jpeg(p)
+        if cached is not None:
+            return cached
+        buf = io.BytesIO()
+        render().save(buf, "JPEG", quality=quality)
+        data = buf.getvalue()
+        tmp = None
+        try:
+            with NamedTemporaryFile(dir=p.parent, suffix=".tmp", delete=False) as f:
+                tmp = Path(f.name)
+                f.write(data)
+            # Windows 上必须先关临时文件，再用正式文件名发布完整 JPEG。
+            with _CACHE_LOCK:
+                cached = _read_cached_jpeg(p)
+                if cached is not None:
+                    return cached
+                tmp.replace(p)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+        return data
 
-    def _region(self, sid: int) -> tuple[float, float, float]:
+    def thumb(self, sid: int, size: int) -> bytes:
+        row = self._shot_files(sid)
+        stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
+        return self._cached_jpeg(f"{sid}_{size}", stamp, lambda: load_preview(stamp[0], size), 85)
+
+    def _region(self, path: str) -> tuple[float, float, float]:
         """在参考照片上找「主体」区域：中等尺度的清晰结构 × 偏向画面中心，避开树叶这类细碎纹理。
         返回相对坐标 (cx, cy, 半边长)。"""
         import cv2
-        im = load_preview(self.path_of(sid), 1000)
+        im = load_preview(path, 1000)
         y = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2GRAY).astype(np.float32)
         dog = np.abs(cv2.GaussianBlur(y, (0, 0), 2) - cv2.GaussianBlur(y, (0, 0), 6))
         fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1))
@@ -484,17 +616,35 @@ class App:
     def crop(self, sid: int, ref: int | None = None) -> bytes:
         """主体放大：整组用同一块区域（在参考照片上选），放大后并排比较对焦和细节。"""
         ref = ref or sid
-        p = self.thumbs / f"{sid}_crop_{ref}.jpg"
-        if not p.exists():
-            cx, cy, r = self._region(ref)
-            im = load_preview(self.path_of(sid), 2400)
+        row = self._shot_files(sid)
+        ref_row = row if ref == sid else self._shot_files(ref)
+        stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
+        ref_stamp = file_stamp(ref_row, "jpg") or file_stamp(ref_row, "raw")
+
+        def render():
+            cx, cy, r = self._region(ref_stamp[0])
+            im = load_preview(stamp[0], 2400)
             s = r * max(im.size)
             box = (int(max(0, cx * im.width - s)), int(max(0, cy * im.height - s)),
                    int(min(im.width, cx * im.width + s)), int(min(im.height, cy * im.height + s)))
             c = im.crop(box)
             c.thumbnail((360, 360), Image.Resampling.LANCZOS)
-            c.save(p, quality=90)
-        return p.read_bytes()
+            return c
+
+        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp), render, 90)
+
+
+def _read_cached_jpeg(path: Path) -> bytes | None:
+    try:
+        data = path.read_bytes()
+        if data.endswith(b"\xff\xd9"):
+            with Image.open(io.BytesIO(data)) as im:
+                if im.format == "JPEG":
+                    im.load()
+                    return data
+    except (OSError, SyntaxError):
+        pass
+    return None
 
 
 def make_handler(app: App):
@@ -550,12 +700,12 @@ def make_handler(app: App):
                     return self._json(dict(projects=ps, profile=app.profile.name,
                                            experience=app.profile.settings.get("experience")))
                 if u.path == "/api/project":
-                    with app.cat.lock:
-                        return self._json(app.project_view(q["id"][0]))
+                    return self._json(app.project_view(q["id"][0]))
                 if u.path.startswith("/thumb/"):
-                    return self._send(200, app.thumb(int(u.path.split("/")[2]), int(q.get("s", ["440"])[0])), "image/jpeg")
+                    return self._send(200, app.thumb(int(u.path.split("/")[2]), int(q.get("s", ["440"])[0])),
+                                      "image/jpeg", no_cache=True)
                 if u.path == "/api/import/status":
-                    job = app.jobs.get(q["job"][0])
+                    job = app.get_job(q["job"][0])
                     return self._json(job.state if job else {"stage": "出错", "error": "找不到任务"})
                 if u.path == "/api/styles":
                     from .sharing import load_styles
@@ -581,7 +731,7 @@ def make_handler(app: App):
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
                 if u.path.startswith("/nine/"):
-                    job = app.jobs.get(u.path.split("/")[2])
+                    job = app.get_job(u.path.split("/")[2])
                     if not job or not getattr(job, "preview", None):
                         return self._json({"error": "not found"}, 404)
                     return self._send(200, job.preview, "image/jpeg")
@@ -592,7 +742,7 @@ def make_handler(app: App):
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    w, t, c), "image/jpeg")
+                                                    w, t, c), "image/jpeg", no_cache=True)
                 if u.path.startswith("/orig/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
@@ -613,12 +763,16 @@ def make_handler(app: App):
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_questions(q["project"][0], int(q.get("n", ["8"])[0])))
                 if u.path.startswith("/qcrop/"):
-                    sid = int(u.path.split("/")[2])
-                    x, y, w, h = (float(q[k][0]) for k in "xywh")
-                    return self._send(200, app.quiz_crop(sid, x, y, w, h), "image/jpeg")
+                    try:
+                        sid = int(u.path.split("/")[2])
+                        x, y, w, h = (float(q[k][0]) for k in "xywh")
+                        crop = app.quiz_crop(sid, x, y, w, h)
+                    except ValueError:
+                        return self._json({"error": "裁剪参数无效，请检查照片编号、裁剪范围和大小"}, 400)
+                    return self._send(200, crop, "image/jpeg")
                 if u.path.startswith("/crop/"):
                     ref = int(q["ref"][0]) if "ref" in q else None
-                    return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg")
+                    return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg", no_cache=True)
                 self._json({"error": "not found"}, 404)
             except FileNotFoundError:
                 self._json({"error": "找不到请求的资源"}, 404)
@@ -652,48 +806,45 @@ def make_handler(app: App):
                     from .sharing import import_profile, save_style, style_code, style_from_code
                     try:
                         act = u.path.rsplit("/", 1)[1]
-                        ro = app.profile.settings.get("read_only")
-                        if ro and (act in ("new_slot", "learning", "import_code") or
-                                   (act == "import_file" and not str(b.get("path", "")).strip().strip('"').lower().endswith(".paprofile"))):
-                            raise ValueError("这是只读的参考档案：请先切换到你自己的档案再导入风格")
+                        profile = app.profile
                         if act == "switch":
                             app.switch_profile(b["name"])
                         elif act == "create":
-                            from .prefs import list_profiles
                             name = str(b["name"]).strip()[:30]
-                            if not name or name in list_profiles(app.cfg.profiles):
-                                raise ValueError("名字不能为空，也不能和已有档案重名")
-                            app.switch_profile(name)
+                            if not name:
+                                raise ValueError("名字不能为空")
+                            app.switch_profile(name, create=True)
                         elif act == "new_slot":
-                            app.profile.new_slot(b.get("name") or None)
-                            app._base_cache.clear()
+                            profile.new_slot(b.get("name") or None)
+                            app.clear_base_cache()
                         elif act == "use_slot":
-                            app.profile.use_slot(b["name"])
-                            app._base_cache.clear()
+                            profile.use_slot(b["name"])
+                            app.clear_base_cache()
                         elif act == "code":
                             return self._json({"code": style_code(app.find_style(b["name"]))})
                         elif act == "import_code":
-                            return self._json({"name": save_style(app.profile, style_from_code(b["code"]))})
+                            profile.require_writable()
+                            return self._json({"name": save_style(profile, style_from_code(b["code"]))})
                         elif act == "import_file":
                             p = Path(str(b["path"]).strip().strip('"'))
+                            if p.suffix.lower() != ".paprofile":
+                                profile.require_writable()
                             if p.suffix.lower() == ".cube":
                                 from .styles import load_cube
-                                return self._json({"name": save_style(app.profile, load_cube(p))})
+                                return self._json({"name": save_style(profile, load_cube(p))})
                             if p.suffix.lower() == ".xmp":
                                 from .styles import load_lightroom_preset
-                                return self._json({"name": save_style(app.profile, load_lightroom_preset(p))})
+                                return self._json({"name": save_style(profile, load_lightroom_preset(p))})
                             if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff"):
                                 from .reference import style_from_reference
                                 im = load_preview(str(p), 800)
-                                return self._json({"name": save_style(app.profile, style_from_reference(im, p.stem + " 仿色"))})
+                                return self._json({"name": save_style(profile, style_from_reference(im, p.stem + " 仿色"))})
                             if p.suffix.lower() == ".paprofile":
                                 prof = import_profile(p.read_bytes(), app.cfg.profiles)
                                 return self._json({"name": prof.name, "profile": True})
                             raise ValueError("支持 .cube（LUT）、.xmp（Lightroom 预设）、照片（参考图仿色）和 .paprofile（档案）")
                         elif act == "learning":
-                            s = app.profile.settings
-                            s["learning"] = bool(b["on"])
-                            app.profile.save_settings(s)
+                            profile.update_settings(learning=bool(b["on"]))
                         else:
                             return self._json({"error": "not found"}, 404)
                         return self._json(app.profile_info())
@@ -714,9 +865,7 @@ def make_handler(app: App):
                         jid = app.start_export(
                             b["project"], b["folder"], bool(b.get("xmp", True)), b.get("nine"), b.get("version"),
                             size=int(b.get("size", 3000)), quality=int(b.get("quality", 95)),
-                            naming=str(b.get("naming", "stem")), ids=b.get("ids"), **more)
-                        if isinstance(b.get("plan"), dict):
-                            app.export_plans().set_last(b["plan"])      # 记住这次的设置，下次问要不要照用
+                            naming=str(b.get("naming", "stem")), ids=b.get("ids"), plan=b.get("plan"), **more)
                         return self._json({"job": jid})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
@@ -738,7 +887,7 @@ def make_handler(app: App):
                         return self._json({"error": str(e)}, 500)
                 if u.path == "/api/reveal":
                     # 只打开「导出任务」自己的文件夹，不接受任意路径
-                    job = app.jobs.get(str(b.get("job")))
+                    job = app.get_job(str(b.get("job")))
                     if type(job).__name__ != "ExportJob" or job.state.get("stage") != "完成":
                         return self._json({"error": "找不到这次导出"}, 404)
                     import subprocess
@@ -758,48 +907,56 @@ def make_handler(app: App):
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
                     from . import geometry as G
+                    from . import versions as V
+                    pid, sid = b["project"], int(b["shot"])
                     ed = dict(style=str(b["style"]), strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
-                    if b.get("log", True):          # 拖滑块时的自动保存不记录，离开这张时记一次
-                        app.profile.log("style_choice", shot=int(b["shot"]), **ed)
                     c = G.clean(b.get("crop"))
-                    if c:
-                        ed["crop"] = c
-                    if b.get("project"):
-                        from . import versions as V
-                        with _LOCK:                     # 写进当前调色版本，其他版本不受影响
-                            rec = app.projects.get(b["project"])
-                            V.set_edit(rec, int(b["shot"]), ed)
-                            app.projects.save(rec)
+
+                    def save_edit(rec):
+                        require_shots(rec, [sid])
+                        if "version" in b and not b["version"]:
+                            raise KeyError("version")
+                        V.set_edit(rec, sid, dict(ed, crop=c) if c else ed, b.get("version"))
+
+                    try:
+                        app.projects.update(pid, save_edit)
+                    except KeyError:
+                        return self._json({"error": "这个调色版本已不存在，请刷新项目后再试"}, 409)
+                    if b.get("log", True):          # 拖滑块时的自动保存不记录，离开这张时记一次
+                        app.profile.log("style_choice", shot=sid, **ed)
                     return self._json({"ok": True})
                 if u.path.startswith("/api/version/"):
                     from . import versions as V
                     act = u.path.rsplit("/", 1)[1]
+                    if act not in ("create", "switch", "rename", "delete"):
+                        return self._json({"error": "not found"}, 404)
+
+                    def change_version(rec):
+                        if act == "create":
+                            V.create(rec, str(b.get("name", "")), str(b.get("style", "本色")),
+                                     float(b.get("strength", 1.0)), b.get("copy_from"))
+                        elif act == "switch":
+                            V.switch(rec, str(b["id"]))
+                        elif act == "rename":
+                            V.rename(rec, str(b["id"]), str(b.get("name", "")))
+                        elif act == "delete":
+                            V.delete(rec, str(b["id"]))
+
                     try:
-                        with _LOCK:
-                            rec = app.projects.get(b["project"])
-                            if act == "create":
-                                V.create(rec, str(b.get("name", "")), str(b.get("style", "本色")),
-                                         float(b.get("strength", 1.0)), b.get("copy_from"))
-                            elif act == "switch":
-                                V.switch(rec, str(b["id"]))
-                            elif act == "rename":
-                                V.rename(rec, str(b["id"]), str(b.get("name", "")))
-                            elif act == "delete":
-                                V.delete(rec, str(b["id"]))
-                            else:
-                                return self._json({"error": "not found"}, 404)
-                            app.projects.save(rec)
+                        rec = app.projects.update(b["project"], change_version)
                         return self._json(dict(versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
                                                active=rec["active_version"]))
                     except (KeyError, ValueError) as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/sync":
                     from .intent import SyncJob
-                    job = SyncJob(app, b["project"], int(b["src"]), [int(x) for x in b.get("targets", [])],
-                                  bool(b.get("adapt"))).start()
-                    jid = "y" + str(int(time.time() * 1000))
-                    app.jobs[jid] = job
-                    return self._json({"job": jid})
+                    pid, src = b["project"], int(b["src"])
+                    targets = [int(x) for x in b.get("targets", [])]
+                    try:
+                        job = SyncJob(app, pid, src, targets, bool(b.get("adapt")), version=b.get("version"))
+                    except KeyError:
+                        return self._json({"error": "这个调色版本已不存在，请刷新项目后再试"}, 409)
+                    return self._json({"job": app._start_job(job)})
                 if u.path == "/api/tweak":
                     from .tweak import merge, parse
                     ops, ok, bad = parse(str(b.get("text", ""))[:200])
@@ -809,16 +966,18 @@ def make_handler(app: App):
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
                 if u.path == "/api/settings":
-                    s = app.profile.settings
-                    s.update({k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets")})
-                    app.profile.save_settings(s)
-                    return self._json(s)
+                    changes = {k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets")}
+                    return self._json(app.profile.update_settings(**changes))
                 if u.path == "/api/learn":
                     from .learn import update_from_events
                     return self._json(dict(message=update_from_events(app)))
                 self._json({"error": "not found"}, 404)
+            except ReadOnlyProfile as e:
+                self._json({"error": str(e)}, 400)
             except FileNotFoundError:
                 self._json({"error": "找不到请求的资源"}, 404)
+            except ValueError as e:
+                self._json({"error": str(e)}, 400)
             except KeyError as e:
                 self._json({"error": f"缺少或无法识别的参数：{e}"}, 400)
             except Exception as e:
@@ -826,8 +985,24 @@ def make_handler(app: App):
     return H
 
 
+class _Server(ThreadingHTTPServer):
+    def __init__(self, address, app, handler=None):
+        super().__init__(address, handler or make_handler(app))
+        self.app = app
+        self._next_cleanup = 0
+
+    def service_actions(self):
+        # 没人再轮询时也要释放已过期的九图预览。
+        now = time.monotonic()
+        if now >= self._next_cleanup:
+            if self.app is not None:
+                with self.app._jobs_lock:
+                    self.app._prune_jobs()
+            self._next_cleanup = now + 60
+
+
 def serve(cfg, profile="default", port=8765, log=print):
     app = App(cfg, profile)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    srv = _Server(("127.0.0.1", port), app)
     log(f"选片界面：http://127.0.0.1:{port}  （档案：{profile}，按 Ctrl+C 退出）")
     srv.serve_forever()

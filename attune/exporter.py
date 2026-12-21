@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
-import threading
-import time
+import stat
+from contextlib import ExitStack, contextmanager
+from itertools import count
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +23,10 @@ from PIL import Image
 from . import geometry as G
 from . import outfmt
 from . import versions as V
+from .exportfiles import atomic_output
+from .exportplan import long_side
+from .jobs import Job
+from .imageio import parse_shot_time
 from .style_pref import choices
 from .styles import apply
 from .xmp import sidecar_path, write_rating
@@ -64,31 +70,66 @@ def _safe(name: str) -> str:
     return cleaned
 
 
-def _free(folder: Path, stem: str, ext: str) -> Path:
-    # 默认文件名和九图指定的文件名也要经过同一套规则。
+@contextmanager
+def _reserve(folder: Path, stem: str, extensions: list[str], with_xmp: bool):
+    """同一次拍摄的照片和旁车共用编号。冲突或写入失败时只清理自己占用的文件。"""
     stem = _safe(stem)
-    out = folder / f"{stem}{ext}"
-    n = 1
-    while out.exists():
-        out = folder / f"{stem}（{n}）{ext}"
-        n += 1
-    return out
+    for n in count():
+        name = f"{stem}（{n}）" if n else stem
+        photos = [folder / (name + ext) for ext in extensions]
+        side = folder / (name + ".xmp")
+        paths = photos + ([side] if with_xmp else [])
+        if len(set(paths)) != len(paths):
+            raise ValueError("同一张照片的原片和旁车文件名重复，无法导出")
+        if any(p.exists() for p in photos) or sidecar_path(photos[0], None).exists():
+            continue
+        with ExitStack() as rollback:
+            try:
+                for path in paths:
+                    path.open("x").close()
+                    rollback.callback(path.unlink, missing_ok=True)
+            except FileExistsError:
+                continue
+            yield photos, side
+            rollback.pop_all()
+            return
+
+
+def _copy_to(src: Path, dst: Path):
+    with atomic_output(dst, ".part") as tmp:
+        shutil.copy2(src, tmp)
+        # Windows 的只读属性会阻止写入旁车和失败回滚。只改导出目录里的临时副本。
+        if os.name == "nt" and not tmp.stat().st_mode & stat.S_IWRITE:
+            tmp.chmod(stat.S_IWRITE)
+        if tmp.stat().st_size != src.stat().st_size:
+            raise OSError(f"复制 {src.name} 时大小不一致，已放弃这个文件")
 
 
 def copy_verified(src: Path, folder: Path, name: str | None = None) -> Path:
     """复制一个原片文件：先写 .part，核对大小后再改名。原文件只读不动。"""
     safe = Path(_safe(name or src.name))       # 原片在其他系统上可能有 Windows 禁用的字符
-    dst = _free(folder, safe.stem, safe.suffix)
-    tmp = dst.with_name(dst.name + ".part")
-    shutil.copy2(src, tmp)
-    if tmp.stat().st_size != src.stat().st_size:
-        tmp.unlink(missing_ok=True)
-        raise OSError(f"复制 {src.name} 时大小不一致，已放弃这个文件")
-    tmp.replace(dst)
-    return dst
+    with _reserve(folder, safe.stem, [safe.suffix], False) as (photos, _):
+        _copy_to(src, photos[0])
+        return photos[0]
 
 
-class ExportJob:
+def _check_folders(cat, targets):
+    # 只取每个目录的一条记录，分批检查，避免把所有照片读入内存。
+    limit, offset = 512, 0
+    while True:
+        with cat.lock:
+            batch = cat.shots("id IN (SELECT MIN(id) FROM shots WHERE folder IS NOT NULL "
+                              f"GROUP BY folder ORDER BY folder LIMIT {limit} OFFSET {offset})")
+        for row in batch:
+            folder = Path(row["folder"]).resolve()
+            if folder in targets or (folder.exists() and any(p.exists() and p.samefile(folder) for p in targets)):
+                raise ValueError("请选一个新的文件夹：不能导出到原片所在的文件夹（原图永远不动）")
+        if len(batch) < limit:
+            return
+        offset += len(batch)
+
+
+class ExportJob(Job):
     def __init__(self, app, pid: str, folder: str, size: int = 3000, xmp: bool = True,
                  ids: list[int] | None = None, overrides: dict | None = None, version: str | None = None,
                  quality: int = 95, naming: str = "stem", fmt: str = "jpeg", originals: str = "none",
@@ -106,8 +147,9 @@ class ExportJob:
             raise ValueError("原片选项不对")
         if fmt == "none" and originals == "none":
             raise ValueError("成片和原片至少要导出一样")
-        self.app, self.pid, self.xmp = app, pid, xmp
-        self.size = 0 if not size or size <= 0 else max(320, min(12000, int(size)))
+        from .server import job_app
+        self.app, self.pid, self.xmp = job_app(app), pid, xmp
+        self.size = long_side(size)
         self.quality = max(60, min(100, int(quality)))
         self.naming = naming if naming in NAMINGS else "stem"
         self.prefix = _safe(outfmt._clean_text(prefix, 60)) if prefix else ""
@@ -122,11 +164,7 @@ class ExportJob:
         self.out_dir = self.folder / "成片" if both else self.folder
         self.orig_dir = self.folder / "原片" if both else self.folder
         self.state = dict(stage="排队中", done=0, total=0, error=None, folder=str(self.folder))
-        self.thread = threading.Thread(target=self._run, daemon=True)
-
-    def start(self):
-        self.thread.start()
-        return self
+        super().__init__()
 
     def _name(self, k: int, r: dict, ov: dict, rec: dict) -> str:
         if ov.get("name"):
@@ -135,23 +173,29 @@ class ExportJob:
             return f"{_safe(rec['name'])}_{k + 1:03d}"
         if self.naming == "custom":
             return f"{self.prefix or _safe(rec['name'])}_{k + 1:03d}"
-        if self.naming == "date" and "shot_time" in r.keys() and r["shot_time"]:
-            return f"{str(r['shot_time'])[:10].replace('-', '').replace(':', '')}_{r['stem']}"
+        if self.naming == "date" and "shot_time" in r.keys():
+            t = parse_shot_time(r["shot_time"])
+            if t:
+                return f"{t.date().isoformat().replace('-', '')}_{r['stem']}"
         return r["stem"]
 
     def _preview_aspect(self, sid: int) -> float:
         with Image.open(io.BytesIO(self.app.thumb(sid, 440))) as t:
             return t.width / t.height
 
-    def _render(self, sid: int, ov: dict, c: dict | None, geo: dict | None):
+    def _render(self, row, ov: dict, c: dict | None, geo: dict | None):
         app = self.app
+        sid = row["id"]
         # 裁剪后还要有目标尺寸：按裁剪框放大解码尺寸
         need = 100000 if not self.size else self.size
         if geo and self.size:
             ar = self._preview_aspect(sid)
             wn, hn = (1.0, 1 / ar) if ar >= 1 else (ar, 1.0)          # 以长边 = 1 计
             need = min(100000, int(self.size / max(geo["w"] * wn, geo["h"] * hn, 0.05)) + 1)
-        x = app.base_render(sid, need, cache=False)
+        if self.fmt == "tiff16" and row["raw"]:
+            x = app.base_render(sid, need, cache=False, raw16=True)
+        else:
+            x = app.base_render(sid, need, cache=False)
         aspect = x.shape[1] / x.shape[0]
         x = G.apply(x, geo)   # 先裁剪 / 拉直，和预览一致
         if ov.get("delta") is not None:
@@ -182,22 +226,40 @@ class ExportJob:
             x = np.clip(_sharpen(x, self.sharpen, radius=1.0 / max(_detail_scale(x), 1e-3)), 0, 1)              # 输出锐化：缩小之后做
         return x
 
+    def _copy_originals(self, r, rating, crop):
+        files = [r["raw"], r["jpg"]] if self.originals == "all" else [r["raw"] or r["jpg"]]
+        # 同目录同名的 RAW 和 JPG 共用一个旁车，也要一起避重。
+        groups = {}
+        for src in map(Path, filter(None, files)):
+            groups.setdefault(src.with_suffix(""), []).append(src)
+        copied = 0
+        for sources in groups.values():
+            side = sidecar_path(sources[0], None)
+            existing = side.exists()
+            extensions = [Path(_safe(src.name)).suffix for src in sources]
+            with _reserve(self.orig_dir, sources[0].stem, extensions, existing or self.xmp) as (photos, dst):
+                for src, photo in zip(sources, photos):
+                    _copy_to(src, photo)
+                    copied += 1
+                if existing:
+                    _copy_to(side, dst)
+                if self.xmp:
+                    write_rating(dst, rating, "Green", crop=crop, new=not existing)
+        return copied
+
     def _run(self):
         try:
             app = self.app
             rec = app.projects.get(self.pid)
             sel = self.ids if self.ids is not None else rec.get("selected", [])
             picks = {p["id"]: p for p in rec.get("picks", [])}
-            style_of = {c["shot"]: c for c in choices(app.profile.read_events())}
+            style_of = {}
+            if not rec.get("versions"):
+                style_of = {c["shot"]: c for c in choices(app.profile.read_events())}
             self.state.update(stage="导出", total=len(sel))
             with app.cat.lock:
                 rows = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, sel)) or '0'})")}
-            targets = {p.resolve() for p in (self.folder, self.out_dir, self.orig_dir)}
-            for r in rows.values():
-                f = Path(r["folder"]).resolve()
-                # 忽略大小写的文件系统上，不同拼写也可能指向同一个原片文件夹。
-                if f in targets or (f.exists() and any(p.exists() and p.samefile(f) for p in targets)):
-                    raise ValueError("请选一个新的文件夹：不能导出到原片所在的文件夹（原图永远不动）")
+            _check_folders(app.cat, {p.resolve() for p in (self.folder, self.out_dir, self.orig_dir)})
             if self.fmt != "none":
                 self.out_dir.mkdir(parents=True, exist_ok=True)
             if self.originals != "none":
@@ -219,28 +281,18 @@ class ExportJob:
                     edit = style_of.get(sid)  # 老项目按调色记录导出
                 aspect = None
                 rating = 4 if picks.get(sid, {}).get("status") == "pick" else 3
-                rated = set()
                 if self.fmt != "none":
-                    x, aspect = self._render(sid, ov, edit, geo)
+                    x, aspect = self._render(r, ov, edit, geo)
                     sizes.append((x.shape[1], x.shape[0]))
-                    out = _free(self.out_dir, self._name(k, r, ov, rec), ext)
-                    outfmt.save(x, out, self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
-                                self.artist, self.copyright)
-                    if self.originals == "none":
-                        rated.add(out.with_suffix(".xmp"))
+                    name = self._name(k, r, ov, rec)
+                    rate = self.xmp and self.originals == "none"
+                    with _reserve(self.out_dir, name, [ext], rate) as (photos, side):
+                        outfmt.save(x, photos[0], self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
+                                    self.artist, self.copyright)
+                        if rate:
+                            write_rating(side, rating, "Green", new=True)
                 if self.originals != "none":
-                    files = [r["raw"], r["jpg"]] if self.originals == "all" else [r["raw"] or r["jpg"]]
-                    for f in filter(None, files):
-                        dst = copy_verified(Path(f), self.orig_dir)
-                        copied += 1
-                        # 旁车跟随清理或避重后的导出名，原片及其旁车只读。
-                        side = sidecar_path(Path(f), None)
-                        side_dst = dst.with_suffix(".xmp")
-                        if side.exists() and not side_dst.exists():
-                            copy_verified(side, self.orig_dir, side_dst.name)
-                        rated.add(side_dst)
-                if self.xmp:
-                    crop = geo if self.originals != "none" else None
+                    crop = geo if self.xmp else None
                     if crop and crop["angle"]:
                         # 只复制原片时不渲染。导入尺寸和预览都已按拍摄方向摆正。
                         if aspect is None:
@@ -248,8 +300,7 @@ class ExportJob:
                             w, h = row.get("width"), row.get("height")
                             aspect = w / h if w and h else self._preview_aspect(sid)
                         crop = dict(crop, aspect=aspect)
-                    for side_dst in rated:
-                        write_rating(side_dst, rating, "Green", out_dir=side_dst.parent, crop=crop)
+                    copied += self._copy_originals(r, rating, crop)
                 self.state.update(done=k + 1)
             if sizes:
                 longs = sorted(max(s) for s in sizes)

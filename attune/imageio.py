@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import re
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 
@@ -12,6 +13,19 @@ RAW_EXT = {".nef", ".nrw", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".rw2", ".orf
 JPG_EXT = {".jpg", ".jpeg"}
 IMG_EXT = RAW_EXT | JPG_EXT | {".png", ".tif", ".tiff", ".heic", ".webp"}
 _SRGB = ImageCms.createProfile("sRGB")
+EXIF_FIELDS = ("shot_time", "subsec", "model", "serial", "lens", "focal", "fnum", "exposure", "iso", "width", "height")
+
+
+def parse_shot_time(value) -> datetime | None:
+    if not value:
+        return None
+    t = str(value).strip("\x00 ")
+    if t[4:5] == ":" and t[7:8] == ":":
+        t = t.replace(":", "-", 2)
+    try:
+        return datetime.strptime(t, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
 
 
 def _num(v):
@@ -26,16 +40,16 @@ def _num(v):
 
 def _exif_summary(im: Image.Image) -> dict:
     """拍摄时间、相机、镜头和曝光参数。不读取 GPS。"""
-    out = dict(shot_time=None, subsec=None, model=None, serial=None, lens=None,
-               focal=None, fnum=None, exposure=None, iso=None, width=im.width, height=im.height)
+    out = dict.fromkeys(EXIF_FIELDS)
+    out.update(width=im.width, height=im.height)
     try:
         e = im.getexif()
         d = e.get_ifd(0x8769)
         if e.get(0x0112, 1) in (5, 6, 7, 8):
             out.update(width=im.height, height=im.width)
-        t = d.get(36867) or d.get(36868) or e.get(306)
+        t = parse_shot_time(d.get(36867) or d.get(36868) or e.get(306))
         out.update(
-            shot_time=str(t).strip("\x00 ").replace(":", "-", 2) if t else None,
+            shot_time=t.isoformat(sep=" ") if t else None,
             subsec=str(d.get(37521) or d.get(37520) or "").strip("\x00 ") or None,
             model=str(e.get(272) or "").strip("\x00 ") or None,
             serial=str(d.get(42033) or "").strip("\x00 ") or None,
@@ -53,8 +67,7 @@ def exif_summary(path: str | Path) -> dict:
         with Image.open(path) as im:
             return _exif_summary(im)
     except Exception:
-        return dict(shot_time=None, subsec=None, model=None, serial=None, lens=None,
-                    focal=None, fnum=None, exposure=None, iso=None, width=None, height=None)
+        return dict.fromkeys(EXIF_FIELDS)
 
 
 def _raw_thumb(path: Path, paired: bool = False):

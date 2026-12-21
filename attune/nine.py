@@ -8,32 +8,50 @@
 """
 from __future__ import annotations
 
-import datetime as dt
-
 import cv2
 import numpy as np
 from PIL import Image
 
 from .compose import saliency
+from .imageio import parse_shot_time
+from .jobs import Job
+
+
+def _similarity_stats(En: np.ndarray) -> tuple[float, float]:
+    """分块累计上三角的和与平方和，每对不同照片只计一次。"""
+    size = len(En)
+    step = 512
+    total = squares = 0.0
+    for i in range(0, size, step):
+        for j in range(i, size, step):
+            block = En[i:i + step] @ En[j:j + step].T
+            if i == j:
+                block = np.triu(block, 1)
+            total += float(block.sum(dtype=np.float64))
+            squares += float(np.einsum("ij,ij->", block, block, dtype=np.float64))
+    count = size * (size - 1) // 2
+    mean = total / count
+    return mean, max(0.0, squares / count - mean ** 2) ** 0.5 + 1e-6
 
 
 def select(ids: list[int], E: np.ndarray, scores: np.ndarray, groups: list[int], n: int = 9,
            diversity: float = 0.5, dup: float = 0.92) -> list[int]:
     """MMR：分数高、又和已挑的不太像。返回挑中的 id（按挑选顺序）。"""
+    if n <= 0:
+        return []
     if len(ids) <= n:
         return list(ids)
     En = E / (np.linalg.norm(E, axis=1, keepdims=True) + 1e-9)
-    S = En @ En.T
-    off = S[np.triu_indices(len(ids), 1)]
-    mu, sd = float(off.mean()), float(off.std()) + 1e-6       # 相似度按这一批照片自己的分布标准化
+    mu, sd = _similarity_stats(En)       # 相似度按这一批照片自己的分布标准化
     s = (scores - scores.mean()) / (scores.std() + 1e-9)
     chosen, used_groups, strict = [], set(), True
+    max_sim = np.full(len(ids), -np.inf)
     while len(chosen) < n:
         best, bv = None, -1e9
         for i in range(len(ids)):
             if i in chosen or (strict and groups[i] in used_groups):
                 continue
-            sim = max((S[i, j] for j in chosen), default=mu)
+            sim = max_sim[i] if chosen else mu
             if strict and sim > max(dup, mu + 2.5 * sd):  # 几乎一样的画面（不同组也算）
                 continue
             v = s[i] - diversity * 2 * max(0.0, (sim - mu) / sd)
@@ -46,6 +64,7 @@ def select(ids: list[int], E: np.ndarray, scores: np.ndarray, groups: list[int],
             continue
         chosen.append(best)
         used_groups.add(groups[best])
+        np.maximum(max_sim, En @ En[best], out=max_sim)
     return [ids[i] for i in chosen]
 
 
@@ -109,21 +128,18 @@ def grid(images: list[np.ndarray], cell: int = 360, gap: int = 6) -> Image.Image
 
 # ---------------------------------------------------------------- 后台任务
 
-class NineJob:
+class NineJob(Job):
     """在一个项目里挑九图、渲染预览（后台线程）。结果：ids（排好版的顺序）、deltas、配文、预览图。"""
 
     def __init__(self, app, pid: str, n: int = 9, unify_tone: bool = True, style: str = "本色",
                  strength: float = 1.0):
-        import threading
-        self.app, self.pid, self.n = app, pid, max(1, min(int(n), 9))
+        from .server import job_app
+        self.app, self.pid, self.n = job_app(app), pid, max(1, min(int(n), 9))
+        self.profile_name = self.app.profile.name
         self.unify_tone, self.style, self.strength = unify_tone, style, float(strength)
         self.state = dict(stage="挑选", done=0, total=self.n, error=None)
         self.preview: bytes | None = None
-        self.thread = threading.Thread(target=self._run, daemon=True)
-
-    def start(self):
-        self.thread.start()
-        return self
+        super().__init__()
 
     def _run(self):
         import io
@@ -138,11 +154,16 @@ class NineJob:
             if not pool:
                 raise ValueError("这个项目里还没有选中的照片")
             with app.cat.lock:
-                E, _ = app.cat.features(pool)
                 meta = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, pool))})")}
-            scores = np.array([picks.get(i, {}).get("score", 0.0) for i in pool], float)
-            groups = [picks.get(i, {}).get("group", -1 - k) for k, i in enumerate(pool)]
-            ids = select(pool, E, scores, groups, self.n)
+                if len(pool) > self.n:
+                    if not rec.get("auto_cull", True):
+                        raise ValueError(f"这个项目没有画面分析数据，请手动选出最多 {self.n} 张照片再生成组图")
+                    E, _ = app.cat.features(pool)
+            ids = pool
+            if len(pool) > self.n:
+                scores = np.array([picks.get(i, {}).get("score", 0.0) for i in pool], float)
+                groups = [picks.get(i, {}).get("group", -1 - k) for k, i in enumerate(pool)]
+                ids = select(pool, E, scores, groups, self.n)
             self.state.update(stage="渲染", total=len(ids))
             imgs = {}
             for k, sid in enumerate(ids):
@@ -184,7 +205,7 @@ def _period(hours: list[int]) -> str:
 
 def captions(times: list[str], tones: list[np.ndarray], n_photos: int) -> list[str]:
     """几条朴素的配文建议。只用拍摄时间和整体色调。"""
-    ts = [dt.datetime.strptime(t[:19], "%Y-%m-%d %H:%M:%S") for t in times if t]
+    ts = [parsed for t in times if (parsed := parse_shot_time(t)) is not None]
     T = np.array(tones)
     L, b = float(np.median(T[:, 0])), float(np.median(T[:, 2]))
     mood = "暗调" if L < 35 else "明亮" if L > 65 else ""

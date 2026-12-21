@@ -9,7 +9,17 @@ import time
 from datetime import date
 from pathlib import Path
 
+from . import versions
+from .imageio import parse_shot_time
+
+# Windows 上读文件期间不能替换它。更新也会调用 get，共用同一把可重入锁。
+_UPDATE_LOCK = threading.RLock()
 _PID = re.compile(r"\d{8}-\d{6}(-\d{1,3})?")
+
+
+def require_shots(rec: dict, ids):
+    if not set(ids).issubset(rec["shots"]):
+        raise ValueError("有照片不属于这个项目")
 
 
 def default_name(existing: set[str], today: date | None = None) -> str:
@@ -25,12 +35,12 @@ def default_name(existing: set[str], today: date | None = None) -> str:
 
 def shoot_date_name(times: list[str]) -> str | None:
     """可选：按拍摄日期命名，跨多天时写成「2026年12月19日–21日」。"""
-    ds = sorted({t[:10] for t in times if t})
+    ds = sorted({t.date() for s in times if (t := parse_shot_time(s)) is not None})
     if not ds:
         return None
     a, b = ds[0], ds[-1]
-    ya, ma, da = map(int, a.split("-"))
-    yb, mb, db = map(int, b.split("-"))
+    ya, ma, da = a.year, a.month, a.day
+    yb, mb, db = b.year, b.month, b.day
     if a == b:
         return f"{ya}年{ma}月{da}日"
     if ya == yb and ma == mb:
@@ -48,7 +58,12 @@ class Projects:
     def all(self) -> list[dict]:
         out = []
         for p in sorted(self.dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            rec = json.loads(p.read_text("utf-8"))
+            with _UPDATE_LOCK:
+                # 独占创建后、写入 {} 前，其他请求可能看到空文件。
+                data = p.read_text("utf-8")
+            if not data:
+                continue
+            rec = json.loads(data)
             if rec.get("id"):              # 刚占住编号、还没写完的项目先跳过
                 out.append(rec)
         return out
@@ -83,15 +98,30 @@ class Projects:
         return self.dir / f"{pid}.json"
 
     def get(self, pid: str) -> dict:
-        return json.loads(self._path(pid).read_text("utf-8"))
+        with _UPDATE_LOCK:
+            return json.loads(self._path(pid).read_text("utf-8"))
 
     def save(self, rec: dict):
+        """新项目第一次落盘就有自己的本色版本，不能继承同一张照片的历史调色。"""
+        versions.ensure(rec)
+        if not rec["shots"]:
+            rec.update(picks=[], selected=[])
+        with _UPDATE_LOCK:
+            self._write(rec)
+
+    def _write(self, rec: dict):
         p = self._path(rec["id"])
         tmp = p.with_name(f"{p.stem}.{threading.get_ident()}.{os.getpid()}.tmp")   # 并发保存不争同一个临时文件
         tmp.write_text(json.dumps(rec, ensure_ascii=False), "utf-8")
         tmp.replace(p)
 
+    def update(self, pid: str, change) -> dict:
+        """读到写共用一把锁。老项目改名、选片时保留原来的调色格式。"""
+        with _UPDATE_LOCK:
+            rec = self.get(pid)
+            change(rec)
+            self._write(rec)
+            return rec
+
     def rename(self, pid: str, name: str):
-        rec = self.get(pid)
-        rec["name"] = name
-        self.save(rec)
+        self.update(pid, lambda rec: rec.update(name=name))

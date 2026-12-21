@@ -192,12 +192,17 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     return linear_to_srgb(out)
 
 
-def develop(path, bias: Bias | None = None, size: int = 1600) -> tuple[Image.Image, Params, bool]:
+def develop_float(path, bias: Bias | None = None, size: int = 1600) -> tuple[np.ndarray, Params, bool]:
+    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。"""
     x, raw = decode_linear(path, size)
     p = analyze(x, raw)
     if bias is not None:
         p = p + bias.clamp(raw)
-    out = render(x, p, raw)
+    return render(x, p, raw), p, raw
+
+
+def develop(path, bias: Bias | None = None, size: int = 1600) -> tuple[Image.Image, Params, bool]:
+    out, p, raw = develop_float(path, bias, size)
     return Image.fromarray(np.rint(out * 255).astype(np.uint8)), p, raw
 
 

@@ -53,17 +53,19 @@ def save_style(profile: Profile, style: Style) -> str:
     """存成这个档案的一个新风格；重名就加（1）（2），从不覆盖。"""
     import numpy as np
     from .styles import BUILTIN
-    taken = {s.name for s in BUILTIN} | {"本色"}
-    base = style.name
-    name, i = base, 1
-    while name in taken or (profile.dir / "styles" / f"{_SAFE.sub('_', name)}.json").exists():
-        name = f"{base}（{i}）"
-        i += 1
-    style.name = name
-    stem = _SAFE.sub("_", name)
-    (profile.dir / "styles" / f"{stem}.json").write_text(style.to_json(), "utf-8")
-    if style.lut is not None:
-        np.save(profile.dir / "styles" / f"{stem}.lut.npy", style.lut)
+    with profile.lock:
+        profile.require_writable()
+        taken = {s.name for s in BUILTIN} | {"本色"}
+        base = style.name
+        name, i = base, 1
+        while name in taken or (profile.dir / "styles" / f"{_SAFE.sub('_', name)}.json").exists():
+            name = f"{base}（{i}）"
+            i += 1
+        style.name = name
+        stem = _SAFE.sub("_", name)
+        (profile.dir / "styles" / f"{stem}.json").write_text(style.to_json(), "utf-8")
+        if style.lut is not None:
+            np.save(profile.dir / "styles" / f"{stem}.lut.npy", style.lut)
     return name
 
 
@@ -123,25 +125,18 @@ def import_profile(data: bytes, root: Path) -> Profile:
         if "manifest.json" not in names:
             raise ValueError("这不是有效的档案文件")
         man = json.loads(z.read("manifest.json"))
-        base = f"{man.get('name', '分享的档案')}（参考）"
-        name, i = base, 1
-        while (Path(root) / (_SAFE.sub("_", name))).exists():
-            name = f"{base}{i}"
-            i += 1
-        prof = Profile(root, name)
+        prof = Profile.create(root, f"{man.get('name', '分享的档案')}（参考）")
         try:
             _unpack(z, names, prof)
         except Exception:
             import shutil
             shutil.rmtree(prof.dir, ignore_errors=True)      # 导入失败不留半成品
             raise
-        s = prof.settings
+        changes = {}
         if "settings.json" in names:
             src = json.loads(z.read("settings.json"))
-            s["active_style"] = src.get("active_style", s["active_style"])
-            s["two_layer_presets"] = src.get("two_layer_presets", True)
-        s.update(name=name, read_only=True, learning=False, imported_from=man.get("name"))
-        prof.save_settings(s)
+            changes = {k: src[k] for k in _SHARE_SETTINGS if k in src}
+        prof.update_settings(read_only=True, learning=False, imported_from=man.get("name"), **changes)
         return prof
 
 

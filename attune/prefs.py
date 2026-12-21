@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -199,6 +201,34 @@ class Head:
 # ---------------------------------------------------------------- 档案
 
 _SAFE = re.compile(r"[^\w\-]+", re.UNICODE)
+_profiles_lock = threading.RLock()
+_locks = {}
+
+
+def profile_lock(folder: Path):
+    # 切走再切回时，后台任务可能还持有同一档案的旧对象。导出方案也共用这把锁。
+    with _profiles_lock:
+        return _locks.setdefault(folder.resolve(), threading.RLock())
+
+
+class ReadOnlyProfile(ValueError):
+    def __init__(self):
+        super().__init__("这是只读的参考档案，请先切换到你自己的档案再修改。")
+
+
+def _available(parent: Path, name: str) -> str:
+    base = _SAFE.sub("_", name)
+    candidate, i = base, 1
+    while (parent / candidate).exists():
+        candidate = f"{base}_{i}"
+        i += 1
+    return candidate
+
+
+def _write_json(path: Path, data: dict):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    tmp.replace(path)
 
 
 class Profile:
@@ -206,93 +236,139 @@ class Profile:
 
     def __init__(self, root: Path, name: str):
         self.name = name
-        self.dir = Path(root) / (_SAFE.sub("_", name) or "default")
-        (self.dir / "heads").mkdir(parents=True, exist_ok=True)
-        (self.dir / "styles").mkdir(exist_ok=True)       # 导入 / 分享来的风格（固定，不学习）
-        (self.dir / "slots").mkdir(exist_ok=True)        # 「本色」偏好档位：学习只更新当前档位
-        self.events = self.dir / "events.jsonl"
-        self.settings_path = self.dir / "settings.json"
-        if not self.settings_path.exists():
-            self.save_settings(dict(name=name, learning=True, two_layer_presets=True, experience=None,
-                                    active_style="默认", read_only=False,
-                                    created=time.strftime("%Y-%m-%d %H:%M:%S")))
+        root = Path(root)
+        with _profiles_lock:
+            root.mkdir(parents=True, exist_ok=True)
+            # 显示名不变。先找旧档案，只有新档案才分配带序号的目录。
+            self.dir = next((d for d, n in _profiles(root) if n == name), None)
+            if self.dir is None:
+                self.dir = root / _available(root, name or "default")
+                self.dir.mkdir()
+            self.events = self.dir / "events.jsonl"
+            self.settings_path = self.dir / "settings.json"
+            self.lock = profile_lock(self.dir)
+            new = not self.settings_path.exists()
+            if new or not self.settings.get("read_only"):
+                for folder in ("heads", "styles", "slots"):
+                    (self.dir / folder).mkdir(exist_ok=True)
+            if new:
+                _write_json(self.settings_path, dict(name=name, learning=True, two_layer_presets=True,
+                                                    experience=None, active_style="默认", read_only=False,
+                                                    created=time.strftime("%Y-%m-%d %H:%M:%S")))
+
+    @classmethod
+    def create(cls, root: Path, name: str):
+        with _profiles_lock:
+            taken = set(list_profiles(root))
+            base, i = name, 1
+            while name in taken:
+                name = f"{base}（{i}）"
+                i += 1
+            return cls(root, name)
 
     # 「本色」偏好档位
     def slot_dir(self, slot: str | None = None) -> Path:
         s = slot or self.settings.get("active_style") or "默认"
         d = self.dir / "slots" / (_SAFE.sub("_", s) or "默认")
-        d.mkdir(parents=True, exist_ok=True)
+        if not d.exists() and not self.settings.get("read_only"):
+            d.mkdir(parents=True, exist_ok=True)
         return d
 
     def slots(self) -> list[str]:
-        self.slot_dir()                                   # 当前档位总是存在
-        return sorted(p.name for p in (self.dir / "slots").iterdir() if p.is_dir())
+        current = self.slot_dir().name
+        return sorted({current} | {p.name for p in (self.dir / "slots").glob("*") if p.is_dir()})
 
     def new_slot(self, name: str | None = None) -> str:
         """「重新开始」：新建一个空的档位并切换过去，旧档位原样保留，随时可以切回。"""
-        base = _SAFE.sub("_", name or time.strftime("新的开始%Y-%m-%d")) or "新的开始"
-        n, i = base, 1
-        while (self.dir / "slots" / n).exists():
-            n = f"{base}（{i}）"
-            i += 1
-        self.slot_dir(n)
-        s = self.settings
-        s["active_style"] = n
-        self.save_settings(s)
-        self.log("settings", active_style=n)
-        return n
+        with self.lock:
+            self.require_writable()
+            self.slot_dir()  # 原档位即使还没学过，也要保留
+            n = _available(self.dir / "slots", name or time.strftime("新的开始%Y-%m-%d"))
+            self.slot_dir(n)
+            self.update_settings(active_style=n)
+            self.log("settings", active_style=n)
+            return n
 
     def use_slot(self, name: str):
-        if name not in self.slots():
-            raise KeyError(name)
-        s = self.settings
-        s["active_style"] = name
-        self.save_settings(s)
+        with self.lock:
+            self.require_writable()
+            name = _SAFE.sub("_", name)
+            if name not in self.slots():
+                raise KeyError(name)
+            self.update_settings(active_style=name)
 
     # 设置
     @property
     def settings(self) -> dict:
-        return json.loads(self.settings_path.read_text("utf-8"))
+        with self.lock:
+            s = json.loads(self.settings_path.read_text("utf-8"))
+            # 旧档位的设置里可能带全角括号，磁盘上一直用下划线。
+            s["active_style"] = _SAFE.sub("_", s.get("active_style") or "默认")
+            return s
+
+    def require_writable(self) -> dict:
+        s = self.settings
+        if s.get("read_only"):
+            raise ReadOnlyProfile()
+        return s
+
+    def update_settings(self, **changes) -> dict:
+        with self.lock:
+            s = self.require_writable()
+            s.update(changes)
+            _write_json(self.settings_path, s)
+            return s
 
     def save_settings(self, s: dict):
-        tmp = self.settings_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(s, ensure_ascii=False, indent=2), "utf-8")
-        tmp.replace(self.settings_path)
+        self.update_settings(**s)
 
     # 反馈事件（只追加）
     def log(self, kind: str, **data):
         """kind: keep / reject / add(用户把漏选的加回) / remove(用户去掉推荐) / pick_in_group / ab / slider ..."""
-        s = self.settings
-        if s.get("read_only"):
-            return                      # 别人分享来的参考档案：只看不学
-        if not s.get("learning", True) and kind not in ("settings",):
-            return
-        rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), kind=kind, **data)
-        with self.events.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        with self.lock:
+            s = self.settings
+            if s.get("read_only") or (not s.get("learning", True) and kind != "settings"):
+                return  # 浏览、选片和导出时的附带记录不写入参考档案
+            rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), kind=kind, **data)
+            with self.events.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def read_events(self) -> list[dict]:
-        if not self.events.exists():
-            return []
-        return [json.loads(l) for l in self.events.read_text("utf-8").splitlines() if l.strip()]
+        with self.lock:
+            if not self.events.exists():
+                return []
+            data = self.events.read_text("utf-8")
+        return [json.loads(line) for line in data.split("\n") if line.strip()]
 
     # 偏好头版本：新版本只在不比旧版本差时才启用
     def save_head(self, head: Head, score: float | None = None, activate: bool | None = None) -> Path:
         """保存一个新版本。activate=None 时：分数不比当前版本差才启用。"""
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        p = self.dir / "heads" / f"head-{stamp}.npz"
-        head.meta["holdout"] = score
-        head.save(p)
-        if activate is None:
+        with self.lock:
+            self.require_writable()
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            p = self.dir / "heads" / f"head-{stamp}-{uuid.uuid4().hex}.npz"
+            head.meta["holdout"] = score
+            with p.open("xb") as f:
+                head.save(f)
             cur = self.current_head_meta()
-            activate = cur is None or score is None or cur.get("holdout") is None or score >= cur["holdout"] - 1e-9
-        if activate:
-            (self.dir / "heads" / "current.json").write_text(json.dumps(dict(file=p.name, holdout=score)), "utf-8")
-        return p
+            if activate is None:
+                old = cur.get("holdout") if cur else None
+                activate = old is None or score is None or score >= old - 1e-9
+            if activate:
+                history = self._history(cur) + [cur["file"]] if cur else []
+                _write_json(p.parent / "current.json", dict(file=p.name, holdout=score, history=history))
+            return p
 
     def current_head_meta(self) -> dict | None:
-        c = self.dir / "heads" / "current.json"
-        return json.loads(c.read_text("utf-8")) if c.exists() else None
+        with self.lock:
+            c = self.dir / "heads" / "current.json"
+            return json.loads(c.read_text("utf-8")) if c.exists() else None
+
+    def _history(self, cur: dict) -> list[str]:
+        # 新版本只回退到真正启用过的模型。旧档案没有记录，沿用原来的时间顺序。
+        if "history" in cur:
+            return cur["history"]
+        return sorted(p.name for p in (self.dir / "heads").glob("head-*.npz") if p.name < cur["file"])
 
     def current_head(self) -> Head | None:
         m = self.current_head_meta()
@@ -300,18 +376,31 @@ class Profile:
 
     def rollback(self) -> str | None:
         """回到上一个版本的偏好头。"""
-        heads = sorted((self.dir / "heads").glob("head-*.npz"))
-        cur = self.current_head_meta()
-        if not cur or len(heads) < 2:
-            return None
-        i = [h.name for h in heads].index(cur["file"])
-        if i == 0:
-            return None
-        prev = heads[i - 1]
-        (self.dir / "heads" / "current.json").write_text(json.dumps(dict(file=prev.name, holdout=None)), "utf-8")
-        return prev.name
+        with self.lock:
+            self.require_writable()
+            cur = self.current_head_meta()
+            history = self._history(cur) if cur else []
+            if not history:
+                return None
+            heads = self.dir / "heads"
+            prev = {p.name: p for p in heads.glob("head-*.npz")}[history.pop()]
+            score = Head.load(prev).meta.get("holdout")
+            _write_json(heads / "current.json", dict(file=prev.name, holdout=score, history=history))
+            return prev.name
+
+
+def _profiles(root: Path):
+    for path in Path(root).glob("*/settings.json"):
+        try:
+            with profile_lock(path.parent):
+                name = json.loads(path.read_text("utf-8"))["name"]
+        except (ValueError, KeyError, TypeError):
+            # 单个档案的设置不完整时，保留原目录，其他档案仍可使用。
+            continue
+        if isinstance(name, str):
+            yield path.parent, name
 
 
 def list_profiles(root: Path) -> list[str]:
-    return sorted(json.loads((p / "settings.json").read_text("utf-8"))["name"]
-                  for p in Path(root).iterdir() if (p / "settings.json").exists())
+    with _profiles_lock:
+        return sorted(name for _, name in _profiles(root))

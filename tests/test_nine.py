@@ -32,6 +32,19 @@ def test_unify_pulls_toward_median_but_limited():
     assert tone(c)[2] < tone(warm)[2]                                        # 偏暖的那张往中间拉
 
 
+def test_select_bounds_similarity_blocks():
+    class BoundedArray(np.ndarray):
+        def __matmul__(self, other):
+            output_size = self.shape[0] * (other.shape[1] if other.ndim == 2 else 1)
+            assert output_size <= 512 ** 2, "相似度乘积超过分块上限"
+            return super().__matmul__(other)
+
+    ids = list(range(1025))
+    E = np.eye(4, dtype=np.float32)[np.arange(len(ids)) % 4].view(BoundedArray)
+    scores = np.linspace(1, 0, len(ids))
+    assert select(ids, E, scores, ids) == ids[:9]
+
+
 def test_arrange_grid_captions():
     ids = list(range(9))
     scores = {i: float(i == 3) for i in ids}
