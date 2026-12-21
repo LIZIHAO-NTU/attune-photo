@@ -91,7 +91,7 @@ def save(x: np.ndarray, path: Path, fmt: str, quality: int = 95, exif: Image.Exi
     if fmt == "jpeg":
         im.save(path, "JPEG", quality=quality, subsampling=0 if quality >= 90 else 2, optimize=True, **kw)
     elif fmt == "webp":
-        im.save(path, "WEBP", quality=quality, method=5, **kw)
+        im.save(path, "WEBP", quality=quality, method=2, **kw)
     elif fmt == "avif":
         im.save(path, "AVIF", quality=max(40, quality - 15), **kw)
     return path

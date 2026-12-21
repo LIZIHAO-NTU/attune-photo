@@ -21,6 +21,7 @@ def test_every_format_has_srgb_and_author():
         p = d / f"{f}{ext}"
         O.save(_img(), p, f, 90, ex, "测试作者", "© 2026 测试")
         with Image.open(p) as im:
+            im.load()
             assert im.size == (180, 120), f
             assert im.info.get("icc_profile") == O.srgb_icc(), f
             xmp = im.info.get("xmp") or im.info.get("XML:com.adobe.xmp") or (im.tag_v2.get(700) if f.startswith("tiff") else b"")
