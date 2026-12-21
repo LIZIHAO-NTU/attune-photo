@@ -13,7 +13,7 @@ import numpy as np
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shots (
     id INTEGER PRIMARY KEY,
-    key TEXT UNIQUE,            -- 文件夹 + 文件名主干（小写）
+    key TEXT UNIQUE,            -- 文件夹 + 文件名主干（Windows 沿用小写键）
     source TEXT,                -- 'card' 原片 / 'final' 成片 / 'import' 普通导入
     tag TEXT,                   -- 来源分组：存储卡备份名、成片事件文件夹名、项目名
     folder TEXT, stem TEXT,

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .catalog import Catalog
 from .embed import Embedder, extract
@@ -25,10 +25,14 @@ def _embedder(cfg) -> Embedder:
 
 
 def folder_where(folder: Path, alias: str = "s") -> tuple[str, tuple]:
-    """SQL 条件：这个文件夹本身或它的子文件夹（LIKE 里转义 \\ % _）。"""
-    like = str(folder).rstrip("\\/").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return (f"({alias}.folder = ? OR {alias}.folder LIKE ? ESCAPE '\\')",
-            (str(folder).rstrip("\\/"), like + "\\\\%"))   # 转义后的路径分隔符 + 通配符
+    """SQL 条件：这个文件夹本身或它的子文件夹。"""
+    # 按路径类型选分隔符，逐字比较前缀，避免 LIKE 忽略大小写或把 % 和 _ 当通配符。
+    name = str(folder)
+    sep, collation = ("\\", "NOCASE") if isinstance(folder, PureWindowsPath) else ("/", "BINARY")
+    prefix = name if name.endswith(sep) else name + sep
+    column = f"{alias}.folder"
+    return (f"({column} COLLATE {collation} = ? OR substr({column}, 1, length(?)) COLLATE {collation} = ?)",
+            (name, prefix, prefix))
 
 
 def check_folder(path: str) -> Path:

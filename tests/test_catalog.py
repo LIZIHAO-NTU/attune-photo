@@ -1,4 +1,4 @@
-from pathlib import Path
+from pathlib import PureWindowsPath
 
 import numpy as np
 from PIL import Image
@@ -14,13 +14,14 @@ def _src(cat, name):
 def test_folder_where_includes_subfolders_only(tmp):
     from attune.importer import folder_where
     cat = Catalog(tmp / "c.sqlite")
-    for i, f in enumerate([r"I:\卡 2025\103NZ_30", r"I:\卡 2025", r"I:\卡 2025x\a", r"I:\卡 2025\sub\deep", r"I:\other"]):
+    # 这里只测试数据库里的 Windows 路径字符串，任何平台上都不访问这些路径。
+    for i, f in enumerate([r"Z:\卡 2025\103NZ_30", r"Z:\卡 2025", r"Z:\卡 2025x\a", r"Z:\卡 2025\sub\deep", r"Z:\other"]):
         cat.db.execute("INSERT INTO shots (key, source, folder, stem) VALUES (?, 'card', ?, ?)", (str(i), f, f"s{i}"))
-    w, a = folder_where(Path(r"I:\卡 2025"))
+    w, a = folder_where(PureWindowsPath(r"Z:\卡 2025"))
     got = {r[0] for r in cat.db.execute(f"SELECT folder FROM shots s WHERE {w}", a)}
-    assert got == {r"I:\卡 2025\103NZ_30", r"I:\卡 2025", r"I:\卡 2025\sub\deep"}   # 不含「卡 2025x」
-    w, a = folder_where(Path(r"I:\卡 2025\103NZ_30"))
-    assert {r[0] for r in cat.db.execute(f"SELECT folder FROM shots s WHERE {w}", a)} == {r"I:\卡 2025\103NZ_30"}
+    assert got == {r"Z:\卡 2025\103NZ_30", r"Z:\卡 2025", r"Z:\卡 2025\sub\deep"}   # 不含「卡 2025x」
+    w, a = folder_where(PureWindowsPath(r"Z:\卡 2025\103NZ_30"))
+    assert {r[0] for r in cat.db.execute(f"SELECT folder FROM shots s WHERE {w}", a)} == {r"Z:\卡 2025\103NZ_30"}
     cat.close()
 
 

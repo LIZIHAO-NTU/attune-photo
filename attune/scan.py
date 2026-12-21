@@ -13,6 +13,13 @@ from .imageio import IMG_EXT, JPG_EXT, RAW_EXT, exif_summary, raw_exif_summary
 _RATING = re.compile(rb'xmp:Rating(?:="|>)(-?\d)')
 
 
+def _shot_key(p: Path) -> str:
+    # 保留 Windows 旧目录键，其他平台保留路径大小写，避免覆盖仅大小写不同的照片。
+    if os.name == "nt":
+        return f"{str(p.parent).lower()}|{p.stem.lower()}"
+    return f"posix:{p.with_suffix('')}"
+
+
 def _xmp_rating(p: Path) -> int | None:
     try:
         m = _RATING.search(p.read_bytes()[:200_000])
@@ -33,7 +40,7 @@ def collect(root: Path, skip=lambda p: False) -> dict[str, dict]:
             if skip(p):
                 continue
             ext = p.suffix.lower()
-            k = f"{str(p.parent).lower()}|{p.stem.lower()}"
+            k = _shot_key(p)
             if ext in JPG_EXT:
                 shots[k]["jpg"] = p
             elif ext in RAW_EXT:
@@ -56,6 +63,14 @@ def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p
     for k, v in shots.items():
         main = v.get("jpg") or v["raw"]
         st = main.stat()
+        if os.name != "nt" and k not in known:
+            # 旧目录只在路径和文件名完全相符时换键，保留已有项目引用的照片编号。
+            legacy = f"{str(main.parent).lower()}|{main.stem.lower()}"
+            if legacy in known:
+                changed = cat.db.execute("UPDATE shots SET key=? WHERE key=? AND folder=? AND stem=?",
+                                         (k, legacy, str(main.parent), main.stem))
+                if changed.rowcount:
+                    known[k] = known.pop(legacy)
         if known.get(k) == (st.st_size, int(st.st_mtime)):
             if source != "import":            # 以前「导入」过的照片，现在被指定为原片 / 成片（迁移向导）
                 upgrade.append((source, tag_of(main) if tag_of else root.name, k))

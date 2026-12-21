@@ -69,8 +69,8 @@ function rolls(){const d=HOME,q=HQ.trim().toLowerCase();
   <span class="acts"><button class="${p.exported?'':'primary'}" onclick="event.stopPropagation();openP('${esc(p.id)}')">${p.exported?'打开':'继续选片'}</button><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></span></div>`}
  $('#rolls').innerHTML=h}
 function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
- <p>把照片文件夹的路径粘贴到这里（在资源管理器里选中文件夹，按 Ctrl+Shift+C 复制路径）。</p>
- <p><input id="impP" style="width:min(70vw,640px);padding:6px;border-radius:6px" placeholder="例如 D:\\照片\\2026-12-21"></p>
+ <p>从系统文件管理器复制照片文件夹的路径，粘贴到这里。</p>
+ <p><input id="impP" style="width:min(70vw,640px);padding:6px;border-radius:6px" placeholder="照片所在文件夹的完整路径"></p>
  <p><label><input type="checkbox" id="impD"> 用拍摄日期命名项目（默认用今天的导入日期）</label></p>
  <p class="mut">只分析你选的这个文件夹，不会扫描其他地方，也不会改动、移动原图。</p>
  <p id="impMsg" class="mut"></p><p><button onclick="impGo()">开始导入</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on');$('#impP').focus()}
@@ -82,8 +82,8 @@ async function impGo(){const r=await api('/api/import',{folder:$('#impP').value,
   $('#mb').innerHTML=`<h2>正在导入…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">第一次分析每张照片要一点时间，之后会很快。</p>`;setTimeout(poll,800)};poll()}
 function migOpen(){$('#mb').innerHTML=`<h2>从老照片学习 <span class="q" onclick="modal(HELP.migrate)">?</span></h2>
  <p>如果你以前就有「相机原片」和「修好的成片」，指给我这两个文件夹，就能直接学到你的选片和调色习惯，不用从零做题。</p>
- <p>原片文件夹（存储卡备份，RAW 或 JPG）：<br>${inp('mgC','例如 D:\\\\相机备份\\\\2025')}</p>
- <p>成片文件夹（你导出的成片）：<br>${inp('mgF','例如 D:\\\\作品\\\\2025')}</p>
+ <p>原片文件夹（存储卡备份，RAW 或 JPG）：<br>${inp('mgC','相机备份文件夹的完整路径')}</p>
+ <p>成片文件夹（你导出的成片）：<br>${inp('mgF','成片文件夹的完整路径')}</p>
  <p><label><input type="checkbox" id="mgB" checked> 同时学习「本色」调色偏好（需要 RAW 原片，多花 10–20 分钟）</label></p>
  <p class="mut">只分析这两个文件夹，原图不会被改动。照片越多学得越准；时间主要花在第一次分析画面上（大约每分钟 300–400 张）。</p>
  <p id="mgMsg" class="mut"></p><p><button onclick="migGo()">开始</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on')}
@@ -109,7 +109,7 @@ async function nineGo(){const r=await api('/api/nine',{project:P.id,n:+$('#nN').
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
   if(s.stage==='完成'){NJ=r.job;$('#nOut').innerHTML=`<p><img src="/nine/${r.job}" style="max-width:min(80vw,560px);max-height:60vh;border-radius:6px"></p>
    <p class="mut">配文建议（只用拍摄时间和整体色调，不读位置；点一下复制）：</p>${s.captions.map(c=>`<p><span class="tab" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.textContent);this.classList.add('on')">${esc(c)}</span></p>`).join('')}
-   <p>导出到：${inp('nF','一个新的文件夹，例如 D:\\\\导出\\\\九图')} <button onclick="nineExp()">导出这组（01–${String(s.ids.length).padStart(2,'0')}）</button></p><p id="nMsg" class="mut"></p>`;return}
+   <p>导出到：${inp('nF','新文件夹的完整路径')} <button onclick="nineExp()">导出这组（01–${String(s.ids.length).padStart(2,'0')}）</button></p><p id="nMsg" class="mut"></p>`;return}
   if(s.stage==='出错'){$('#nOut').innerHTML=`<p>${esc(s.error)}</p>`;return}
   $('#nOut').innerHTML=`<p class="mut">${esc(s.stage)}… ${s.done} / ${s.total}</p>`;setTimeout(poll,700)};poll()}
 async function nineExp(){const r=await api('/api/export',{project:P.id,folder:$('#nF').value,xmp:false,nine:NJ});
@@ -511,8 +511,14 @@ const ORIG=[['none','不复制原片',''],['raw','复制 RAW','没有 RAW 的照
 const NAMES=[['stem','原文件名'],['date','拍摄日期_原文件名'],['seq','项目名_序号'],['custom','自定义文字_序号']];
 const SHARP=[['none','不锐化'],['screen','屏幕'],['print','打印']];
 const vOf=()=>(P.vedits||{})[X.version]||{edits:P.edits||{},default:P.version_default||{}};
-const safeName=n=>(n.replace(/[<>:"\/\\|?*\x00-\x1f]/g,'_').replace(/^[ .]+|[ .]+$/g,'')||'照片');
-function xFolder(){const b=(X.base||(XP&&XP.downloads)||'').replace(/[\\\/]+$/,'');if(!X.sub||!b)return b;const sep=b.includes('/')&&!b.includes('\\')?'/':'\\';return b+sep+safeName(P.name)}
+// 和后端用同一套导出命名规则，预览也要避开 Windows 设备名。
+function safeName(n){const s=n.replace(/[<>:"\/\\|?*\x00-\x1f]/g,'_').replace(/^[ .]+|[ .]+$/g,'')||'照片';
+ const dot=s.indexOf('.'),stem=(dot<0?s:s.slice(0,dot)).replace(/ +$/,'');
+ return /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/.test(stem.toUpperCase())
+  ?stem+'_'+(dot<0?'':s.slice(dot)):s}
+// 分隔符由本地服务提供，保留根目录和 POSIX 路径里合法的反斜杠。
+function xFolder(){const b=X.base||(XP&&XP.downloads)||'';if(!X.sub||!b)return b;const sep=XP.path_sep;
+ return b+(b.endsWith(sep)||(sep==='\\'&&b.endsWith('/'))?'':sep)+safeName(P.name)}
 const xPlan=()=>Object.fromEntries(Object.keys(XDEF).map(k=>[k,X[k]]));
 function xPlanText(p){const f=XP.formats.find(x=>x[0]===p.fmt);
  return [p.fmt==='none'?'只导出原片':(f?f[1]:p.fmt),p.fmt!=='none'?(p.size?`长边 ${p.size}`:'原尺寸'):'',p.originals!=='none'?(p.originals==='raw'?'+ 复制 RAW':'+ 复制 RAW 和 JPG'):'',
@@ -581,7 +587,7 @@ function xSetFmt(v){xSet('fmt',v)}
 function xSetOrig(v){xSet('originals',v)}
 function xEg(){const it=P.items.find(t=>t.id===P.selected[0])||{},n=it.name||'DSC_0001',ext=({jpeg:'.jpg',tiff16:'.tif',tiff8:'.tif',png:'.png',webp:'.webp',avif:'.avif'})[X.fmt]||'';
  const d=(it.time||'').slice(0,10).replace(/[-:]/g,'')||'20260101';
- return ({stem:n,date:d+'_'+n,seq:safeName(P.name)+'_001',custom:safeName(X.prefix||P.name)+'_001'})[X.naming]+ext}
+ return ({stem:safeName(n),date:safeName(d+'_'+n),seq:safeName(P.name)+'_001',custom:safeName(X.prefix||P.name)+'_001'})[X.naming]+ext}
 function xRun(){const j=X.job;
  if(j&&j.state){const s=j.state;
   if(s.stage==='完成'){const ls=s.long_side;return `<p><b>导出完成</b>：${s.done} 张${ls?`，长边 ${ls[0]===ls[1]?ls[0]:ls.join('–')} 像素`:''}${s.copied?`；复制了 ${s.copied} 个原片文件`:''}</p><p class="mut small">${esc(s.folder)}</p><p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">打开文件夹</button><button onclick="X.job=null;xSide()">再导出一次</button></p>`}

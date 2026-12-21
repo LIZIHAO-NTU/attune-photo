@@ -21,13 +21,13 @@ from PIL import Image
 from . import outfmt
 from .style_pref import choices
 from .styles import apply
-from .xmp import write_rating
+from .xmp import sidecar_path, write_rating
 
 NAMINGS = ("stem", "seq", "date", "custom")
 ORIGINALS = ("none", "raw", "all")
 SHARPEN = {"none": 0.0, "screen": 0.25, "print": 0.55}
-_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
-    f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"
 }
 
 
@@ -55,12 +55,16 @@ def _safe(name: str) -> str:
     """用作文件名 / 文件夹名：替换 Windows 不允许的字符，避开保留名。"""
     cleaned = "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or "照片"
     stem, dot, rest = cleaned.partition(".")
+    # Windows 判断设备名时也会忽略扩展名前的空格。
+    stem = stem.rstrip(" ")
     if stem.upper() in _WINDOWS_RESERVED:
         return f"{stem}_{dot}{rest}"
     return cleaned
 
 
 def _free(folder: Path, stem: str, ext: str) -> Path:
+    # 默认文件名和九图指定的文件名也要经过同一套规则。
+    stem = _safe(stem)
     out = folder / f"{stem}{ext}"
     n = 1
     while out.exists():
@@ -69,9 +73,10 @@ def _free(folder: Path, stem: str, ext: str) -> Path:
     return out
 
 
-def copy_verified(src: Path, folder: Path) -> Path:
+def copy_verified(src: Path, folder: Path, name: str | None = None) -> Path:
     """复制一个原片文件：先写 .part，核对大小后再改名。原文件只读不动。"""
-    dst = _free(folder, src.stem, src.suffix)
+    safe = Path(_safe(name or src.name))       # 原片在其他系统上可能有 Windows 禁用的字符
+    dst = _free(folder, safe.stem, safe.suffix)
     tmp = dst.with_name(dst.name + ".part")
     shutil.copy2(src, tmp)
     if tmp.stat().st_size != src.stat().st_size:
@@ -110,7 +115,7 @@ class ExportJob:
         self.ids, self.overrides, self.version = ids, overrides or {}, version
         self.folder = Path(folder.strip().strip('"')).expanduser()
         if not self.folder.is_absolute() or not Path(self.folder.anchor).exists():
-            raise ValueError("请填写完整的文件夹路径，例如 D:\\导出\\这次旅行")
+            raise ValueError("请填写完整的文件夹路径，并确认所在的磁盘已连接")
         both = fmt != "none" and originals != "none"
         self.out_dir = self.folder / "成片" if both else self.folder
         self.orig_dir = self.folder / "原片" if both else self.folder
@@ -183,10 +188,11 @@ class ExportJob:
             self.state.update(stage="导出", total=len(sel))
             with app.cat.lock:
                 rows = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, sel)) or '0'})")}
-            target = self.folder.resolve()
+            targets = {p.resolve() for p in (self.folder, self.out_dir, self.orig_dir)}
             for r in rows.values():
                 f = Path(r["folder"]).resolve()
-                if f == target or f in (self.out_dir.resolve(), self.orig_dir.resolve()):
+                # 忽略大小写的文件系统上，不同拼写也可能指向同一个原片文件夹。
+                if f in targets or (f.exists() and any(p.exists() and p.samefile(f) for p in targets)):
                     raise ValueError("请选一个新的文件夹：不能导出到原片所在的文件夹（原图永远不动）")
             if self.fmt != "none":
                 self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -196,27 +202,31 @@ class ExportJob:
             ext = outfmt.FORMATS[self.fmt][1] if self.fmt != "none" else ""
             for k, sid in enumerate(sel):
                 r = rows[sid]
-                src = r["raw"] or r["jpg"]
                 ov = self.overrides.get(sid, {})
                 rating = 4 if picks.get(sid, {}).get("status") == "pick" else 3
+                rated = set()
                 if self.fmt != "none":
                     x = self._render(sid, rec, ov, style_of)
                     sizes.append((x.shape[1], x.shape[0]))
                     out = _free(self.out_dir, self._name(k, r, ov, rec), ext)
                     outfmt.save(x, out, self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
                                 self.artist, self.copyright)
+                    if self.originals == "none":
+                        rated.add(out.with_suffix(".xmp"))
                 if self.originals != "none":
                     files = [r["raw"], r["jpg"]] if self.originals == "all" else [r["raw"] or r["jpg"]]
                     for f in filter(None, files):
-                        copy_verified(Path(f), self.orig_dir)
+                        dst = copy_verified(Path(f), self.orig_dir)
                         copied += 1
-                        side = Path(f).with_suffix(".xmp")               # 已有的修图记录（Lightroom 等）一起带上
-                        if side.exists() and not (self.orig_dir / side.name).exists():
-                            copy_verified(side, self.orig_dir)
+                        # 旁车跟随清理或避重后的导出名，原片及其旁车只读。
+                        side = sidecar_path(Path(f), None)
+                        side_dst = dst.with_suffix(".xmp")
+                        if side.exists() and not side_dst.exists():
+                            copy_verified(side, self.orig_dir, side_dst.name)
+                        rated.add(side_dst)
                 if self.xmp:
-                    # 复制了原片：星级写在原片旁边（Lightroom 导入原片时就能读到）；否则写在成片旁边
-                    write_rating(src, rating, "Green",
-                                 out_dir=self.orig_dir if self.originals != "none" else self.out_dir)
+                    for side_dst in rated:
+                        write_rating(side_dst, rating, "Green", out_dir=side_dst.parent)
                 self.state.update(done=k + 1)
             if sizes:
                 longs = sorted(max(s) for s in sizes)

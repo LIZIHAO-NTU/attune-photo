@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -594,7 +595,7 @@ def make_handler(app: App):
                                                   float(q.get("s", ["1"])[0]), c, float(q["x"][0]), float(q["y"][0])))
                 if u.path == "/api/export/plans":
                     from .outfmt import FORMATS
-                    return self._json(dict(app.export_plans().read(), downloads=str(app._downloads()),
+                    return self._json(dict(app.export_plans().read(), downloads=str(app._downloads()), path_sep=os.sep,
                                            formats=[[k, v[0], v[2]] for k, v in FORMATS.items()]))
                 if u.path == "/api/crop/suggest":
                     a = q.get("aspect", [""])[0]
@@ -723,17 +724,17 @@ def make_handler(app: App):
                     from .exportplan import pick_folder
                     try:
                         return self._json({"path": pick_folder(str(b.get("start", "")))})
-                    except Exception as e:
-                        return self._json({"error": f"没能打开选择文件夹的窗口：{e}。可以直接把路径粘贴到框里。"}, 500)
+                    except RuntimeError as e:
+                        return self._json({"error": str(e)}, 500)
                 if u.path == "/api/reveal":
                     # 只打开「导出任务」自己的文件夹，不接受任意路径
                     job = app.jobs.get(str(b.get("job")))
                     if type(job).__name__ != "ExportJob" or job.state.get("stage") != "完成":
                         return self._json({"error": "找不到这次导出"}, 404)
-                    import os
                     import subprocess
                     import sys
                     folder = str(job.folder)
+                    # 打开目录的外壳命令随平台而异。
                     if sys.platform == "win32":
                         os.startfile(folder)
                     else:
