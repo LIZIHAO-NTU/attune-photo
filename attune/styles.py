@@ -276,11 +276,15 @@ def _basic(x, o):
     """按原顺序完成降噪、曝光和白平衡、去雾、明暗调整与曲线。"""
     light = o.get("exposure") or o.get("temp") or o.get("tint")
     denoise = o.get("denoise") or o.get("denoise_color")
-    whole = denoise or o.get("dehaze")
+    fringe = o.get("defringe") or o.get("defringe_green")
+    whole = denoise or fringe or o.get("dehaze")
     if whole:
         x = x.astype(np.float32)
     if denoise:
         x = _denoise(x, max(0.0, o.get("denoise", 0.0)), max(0.0, o.get("denoise_color", 0.0)))
+    if fringe:          # 要看整张图（边缘旁边一大片的颜色），也要在改色之前做
+        from .fringe import defringe
+        x = defringe(x, max(0.0, o.get("defringe", 0.0)), max(0.0, o.get("defringe_green", 0.0)))
     if o.get("dehaze"):  # 去雾需要整图统计，不能和前后步骤一起分块。
         if light:
             _by_rows(x, lambda rows: _expose(x[rows], o))

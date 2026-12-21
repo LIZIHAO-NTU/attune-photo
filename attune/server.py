@@ -40,8 +40,9 @@ _WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"
 
 _TWEAK_KEYS = {"temp": 2, "tint": 2, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
                "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,
-               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1}
-_NONNEG = {"fade", "grain", "sharpen", "denoise", "denoise_color"}
+               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1,
+               "defringe": 1, "defringe_green": 1}
+_NONNEG = {"fade", "grain", "sharpen", "denoise", "denoise_color", "defringe", "defringe_green"}
 
 
 def _clean_curve(c):

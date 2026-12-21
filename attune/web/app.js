@@ -559,7 +559,7 @@ const HUEG='linear-gradient(90deg,#e84c4c,#e8c23a,#4cc96b,#4cc9c9,#4c6de8,#b04ce
 const SL=()=>[['明暗',[['exposure',t("曝光"),-2,2,.05,1],['contrast',t("对比度"),-100,100,1,.01],['highlights',t("高光"),-100,100,1,.01],['shadows',t("阴影"),-100,100,1,.01],['whites',t("白色"),-100,100,1,.02],['blacks',t("黑色"),-100,100,1,.02]]],
  ['白平衡与色彩',[['temp',t("色温"),-100,100,1,.02,'linear-gradient(90deg,#3d6bd8,#bbb,#e8c23a)'],['tint',t("色调"),-100,100,1,.02,'linear-gradient(90deg,#3cae4a,#bbb,#c94fc9)'],['vibrance',t("自然饱和度"),-100,100,1,.01,SATG],['saturation',t("饱和度"),-100,100,1,.01,SATG]]],
  ['质感',[['texture',t("纹理"),-100,100,1,.01],['clarity',t("清晰度"),-100,100,1,.01],['dehaze',t("去除薄雾"),-100,100,1,.01]]],
- ['锐化与降噪',[['sharpen',t("锐化"),0,100,1,.01],['denoise',t("降噪"),0,100,1,.01],['denoise_color',t("颜色噪点"),0,100,1,.01]]],
+ ['锐化与降噪',[['sharpen',t("锐化"),0,100,1,.01],['denoise',t("降噪"),0,100,1,.01],['denoise_color',t("颜色噪点"),0,100,1,.01],['defringe',t("去紫边"),0,100,1,.01],['defringe_green',t("去绿边"),0,100,1,.01]]],
  ['效果',[['vignette',t("暗角"),-100,100,1,.01],['grain',t("颗粒"),0,100,1,.01],['fade',t("褪色"),0,100,1,.002]]]];
 const BANDS=()=>[['Red',t("红"),'#e84c4c'],['Orange',t("橙"),'#e8913a'],['Yellow',t("黄"),'#e8d23a'],['Green',t("绿"),'#4cc96b'],['Aqua',t("青"),'#4cc9c9'],['Blue',t("蓝"),'#4c6de8'],['Purple',t("紫"),'#9a4ce8'],['Magenta',t("品红"),'#e84cc0']];
 const HSLM=()=>[[t("色相"),0,.3],[t("饱和度"),1,.01],[t("明度"),2,.01]];
@@ -622,7 +622,7 @@ function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
 function toast(msg){let el=$('#toast');if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');document.body.appendChild(el)}
  el.textContent=msg;el.classList.add('on');clearTimeout(el.tm);el.tm=setTimeout(()=>el.classList.remove('on'),2600)}
 // ---- 复制 / 粘贴调整（像 Lightroom：可以只挑几项） ----
-const CLIPK={light:['exposure','contrast','highlights','shadows','whites','blacks'],detail:['texture','clarity','dehaze','sharpen','denoise','denoise_color'],effects:['vignette','grain','fade']};
+const CLIPK={light:['exposure','contrast','highlights','shadows','whites','blacks'],detail:['texture','clarity','dehaze','sharpen','denoise','denoise_color','defringe','defringe_green'],effects:['vignette','grain','fade']};
 const clipGroups=()=>[['style',t("风格和强度")],['light',t("明暗")],['color',t("颜色（白平衡、饱和度、曲线、HSL、三区着色）")],['detail',t("质感、锐化与降噪")],['effects',t("效果")],['masks',t("蒙版")],['heal',t("去污点")],['crop',t("裁剪与拉直")]];
 const CLIPDEF={style:1,light:1,color:1,detail:1,effects:1,masks:1,heal:0,crop:0};
 function clipGroup(k){for(const g in CLIPK)if(CLIPK[g].includes(k))return g;return 'color'}
