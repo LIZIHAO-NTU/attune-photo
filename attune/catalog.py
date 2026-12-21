@@ -74,8 +74,9 @@ class Catalog:
         self.db.execute(q, [rec[c] for c in cols])
         return self.db.execute("SELECT id FROM shots WHERE key=?", (rec["key"],)).fetchone()[0]
 
-    def known(self) -> dict[str, tuple[int, int]]:
-        return {r["key"]: (r["size"], r["mtime"]) for r in self.db.execute("SELECT key,size,mtime FROM shots")}
+    def known(self) -> dict[str, tuple[int, int, str | None, str | None]]:
+        return {r["key"]: (r["size"], r["mtime"], r["jpg"], r["raw"])
+                for r in self.db.execute("SELECT key,size,mtime,jpg,raw FROM shots")}
 
     def shots(self, where: str = "1", args=()) -> list[sqlite3.Row]:
         return self.db.execute(f"SELECT * FROM shots WHERE {where} ORDER BY shot_time, subsec, stem", args).fetchall()

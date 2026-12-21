@@ -77,7 +77,13 @@ function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
 async function impGo(){const r=await api('/api/import',{folder:$('#impP').value,by_shoot_date:$('#impD').checked});
  if(r.error){$('#impMsg').textContent=r.error;return}
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
-  if(s.stage==='完成'){closeM();openP(s.project);return}
+  if(s.stage==='完成'){
+   if(!s.skipped_total){closeM();openP(s.project);return}
+   $('#mb').innerHTML=`<h2>导入完成</h2><details class="mut"><summary>有 ${s.skipped_total} 个文件没法读，已跳过</summary>
+    <ul>${s.skipped.map(x=>`<li>${esc(x.file)}：${esc(x.why)}</li>`).join('')}</ul>
+    ${s.skipped_total>s.skipped.length?`<p>这里只列出前 ${s.skipped.length} 个文件。</p>`:''}</details>
+    <p><button id="impDone" class="primary">打开项目</button></p>`;
+   $('#impDone').onclick=()=>{closeM();openP(s.project)};return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>导入没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
   $('#mb').innerHTML=`<h2>正在导入…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">第一次分析每张照片要一点时间，之后会很快。</p>`;setTimeout(poll,800)};poll()}
 function migOpen(){$('#mb').innerHTML=`<h2>从老照片学习 <span class="q" onclick="modal(HELP.migrate)">?</span></h2>
