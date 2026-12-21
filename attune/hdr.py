@@ -236,6 +236,11 @@ class HdrJob(Job):
         super().__init__()
 
     def _run(self):
+        from .jobs import HEAVY
+        with HEAVY:
+            self._work()
+
+    def _work(self):
         from .benshe import decode_linear
         from .panorama import store_merged
         try:

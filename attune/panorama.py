@@ -329,11 +329,13 @@ class PanoJob(Job):
         super().__init__()
 
     def _run(self):
-        from contextlib import closing
+        from .jobs import HEAVY
+        with HEAVY:
+            self._work()
+
+    def _work(self):
         from .benshe import decode_linear, linear_to_srgb
-        from .catalog import Catalog
         from .i18n import source
-        from .scan import scan
         try:
             n = len(self.rows)
             size = 6000 if n <= 5 else 4200        # 张数多时每张小一点，免得内存不够

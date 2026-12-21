@@ -67,3 +67,30 @@ def test_fit_keeps_midtones_and_brings_highlights_under_white():
     assert np.median(np.abs(np.log2(y[g].mean(-1) / x[g].mean(-1)))) < 0.05
     sky = y[20:160, 20:520].mean(-1)
     assert sky.std() > 0.02                                # 天上还有层次，没压成一片
+
+
+def test_big_merges_wait_for_each_other():
+    import threading
+    import time
+    from attune.jobs import HEAVY
+    order = []
+
+    class Fake(H.HdrJob):
+        def __init__(self, name):
+            self.name = name
+            from attune.jobs import Job
+            Job.__init__(self)
+
+        def _work(self):
+            order.append(("start", self.name))
+            time.sleep(0.05)
+            order.append(("end", self.name))
+
+    a, b = Fake("a"), Fake("b")
+    with HEAVY:                      # 先占住：两个都得排队
+        a.start(), b.start()
+        time.sleep(0.05)
+        assert order == []
+    a.thread.join(2), b.thread.join(2)
+    assert [k for k, _ in order] == ["start", "end", "start", "end"]
+    assert not threading.active_count() > 50
