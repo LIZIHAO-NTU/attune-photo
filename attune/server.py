@@ -175,6 +175,37 @@ class App:
                     active_version=rec["active_version"],
                     edited=sorted(int(k) for k in V.get(rec)["edits"]))
 
+    def project_summary(self, p: dict, events: list | None = None) -> dict:
+        """主页「胶片时间线」用：拍摄日期、拍摄参数范围、6 张代表缩略图。"""
+        ids = p["shots"]
+        sel = p.get("selected", [])
+        with self.cat.lock:
+            rows = self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")
+        times = sorted(r["shot_time"] for r in rows if r["shot_time"])
+
+        def rng(vals, pre="", post=""):
+            vals = sorted({v for v in vals if v})
+            if not vals:
+                return ""
+            body = f"{vals[0]:g}" if len(vals) == 1 else f"{vals[0]:g}–{vals[-1]:g}"
+            return pre + body + post
+        exif = " · ".join(x for x in (rng([r["focal"] for r in rows], post="mm"),
+                                      rng([r["fnum"] for r in rows], pre="f/"),
+                                      rng([r["iso"] for r in rows], pre="ISO ")) if x)
+        pool = sel or [x["id"] for x in p.get("picks", []) if x["status"] == "pick"] or ids
+        thumbs = [pool[round(i * (len(pool) - 1) / 5)] for i in range(6)] if len(pool) > 6 else pool[:6]
+        exported = any(e.get("kind") == "export" and e.get("project") == p["id"]
+                       for e in (events if events is not None else self._recent_events()))
+        return dict(id=p["id"], name=p["name"], created=p["created"], n=len(ids),
+                    picks=sum(x["status"] == "pick" for x in p.get("picks", [])), selected=len(sel),
+                    day=times[0][:10] if times else "", exif=exif, thumbs=thumbs, exported=exported)
+
+    def _recent_events(self):
+        try:
+            return self.profile.read_events()
+        except Exception:
+            return []
+
     def review(self, pid: str) -> dict:
         from .review import shoot_review
         rec = self.projects.get(pid)
@@ -352,37 +383,62 @@ class App:
 HTML = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>同调 Attune Photo</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#121212;--card:#1d1d1d;--fg:#eee;--mut:#999;--pick:#3fb36b;--near:#e0a43a;--rej:#d65151;--sel:#5aa7ff}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
-header{position:sticky;top:0;z-index:5;background:#181818ee;backdrop-filter:blur(6px);padding:10px 16px;display:flex;gap:12px;align-items:center;border-bottom:1px solid #2a2a2a}
-header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:#262626;color:var(--fg);border:1px solid #333;border-radius:8px;padding:5px 10px;cursor:pointer}
-.tab.on{background:#335;border-color:#557}.grow{flex:1}.mut{color:var(--mut)}
-.group{margin:14px 16px;padding:10px;background:#171717;border-radius:10px}
+:root,[data-theme="dark"]{--bg:#141518;--card:#1e2024;--panel:#1a1b1f;--hd:#17181cee;--btn:#25272d;--line:#33363e;--box:#1f2125;--input:#111215;
+ --fg:#ececf0;--mut:#a3a6b0;--accent:#8fa2ff;--on-acc:#101218;--tab-on:#2f3552;--tab-on-line:#56609a;--strip:#0e0f12;--hole:#2c2e36;--img:#000;--why:#d0d2d8;
+ --pick:#3fb36b;--near:#e0a43a;--rej:#d65151;--sel:#5aa7ff}
+[data-theme="film"]{--bg:#17140f;--card:#211d16;--panel:#1d1913;--hd:#1a1611ee;--btn:#2a241c;--line:#3a3228;--box:#1f1b15;--input:#120f0b;
+ --fg:#efe6d8;--mut:#c2b6a3;--accent:#e8b46a;--on-acc:#17140f;--tab-on:#4a3a22;--tab-on-line:#8a6a3a;--strip:#0b0a08;--hole:#3a332a;--img:#0b0a08;--why:#e2d6c3;--sel:#e8b46a}
+[data-theme="light"]{--bg:#f6f5f2;--card:#ffffff;--panel:#efede8;--hd:#f6f5f2ee;--btn:#ffffff;--line:#d8d4cc;--box:#ffffff;--input:#ffffff;
+ --fg:#1d1c1a;--mut:#5f5b55;--accent:#2f5bd3;--on-acc:#ffffff;--tab-on:#dfe6fb;--tab-on-line:#9fb3ee;--strip:#2a2723;--hole:#5a554d;--img:#e9e6e0;--why:#3d3a36;
+ --pick:#1f8a4c;--near:#b8790f;--rej:#c03b3b;--sel:#2f5bd3}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;transition:background .2s,color .2s}
+header{position:sticky;top:0;z-index:5;background:var(--hd);backdrop-filter:blur(6px);padding:10px 16px;display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
+.tab.on{background:var(--tab-on);border-color:var(--tab-on-line)}.grow{flex:1}.mut{color:var(--mut)}
+button.primary{background:var(--accent);color:var(--on-acc);border-color:transparent;font-weight:600}
+input,select{background:var(--input);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+a{color:var(--accent)}
+.group{margin:14px 16px;padding:10px;background:var(--panel);border-radius:10px}
 .ghead{display:flex;gap:10px;align-items:center;margin-bottom:8px;color:var(--mut);font-size:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .card{width:220px;background:var(--card);border-radius:8px;overflow:hidden;position:relative;border:2px solid transparent;cursor:pointer}
-.card.sel{border-color:var(--sel)}.card.focus{outline:2px solid #fff}
-.card img{width:100%;height:150px;object-fit:contain;background:#000;display:block}
+.card.sel{border-color:var(--sel)}.card.focus{outline:2px solid var(--fg)}
+.card img{width:100%;height:150px;object-fit:contain;background:var(--img);display:block}
 .badge{position:absolute;top:6px;left:6px;font-size:11px;padding:1px 6px;border-radius:6px;color:#000}
 .b-pick{background:var(--pick)}.b-near{background:var(--near)}.b-reject{background:var(--rej);color:#fff}
-.chk{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:#0008;border:2px solid #fff;display:grid;place-items:center;font-size:13px}
+.chk{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:#0008;border:2px solid #fff;color:#fff;display:grid;place-items:center;font-size:13px}
 .card.sel .chk{background:var(--sel)}
-.lk{position:absolute;top:118px;right:6px;font-size:11px;padding:1px 7px;border-radius:6px;background:#000a;border:1px solid #fff6;opacity:0;transition:opacity .15s}
+.lk{position:absolute;top:118px;right:6px;font-size:11px;padding:1px 7px;border-radius:6px;background:#000a;color:#fff;border:1px solid #fff6;opacity:0;transition:opacity .15s}
 .card:hover .lk,.lk.on{opacity:1}.lk.on{border-color:var(--sel)}
-.info{padding:5px 8px;font-size:11px;color:var(--mut)}.why{color:#cfcfcf}
-.q{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#333;cursor:pointer;font-size:12px}
+.info{padding:5px 8px;font-size:11px;color:var(--mut)}.why{color:var(--why)}
+.q{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--btn);border:1px solid var(--line);cursor:pointer;font-size:12px}
 .modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:20}.modal.on{display:grid}
-.box{background:#1e1e1e;max-width:min(92vw,1600px);padding:20px 24px;border-radius:12px;max-height:88vh;overflow:auto}
+.box{background:var(--box);color:var(--fg);max-width:min(92vw,1600px);padding:20px 24px;border-radius:12px;max-height:88vh;overflow:auto}
 .box h2{margin-top:0;font-size:18px}.box p{max-width:640px}.cmp{display:flex;gap:10px;flex-wrap:wrap}.cmp div{text-align:center;font-size:12px;border-radius:6px;padding:3px}
 .cmp img{width:280px;height:280px;object-fit:cover;border-radius:6px;display:block}
-.cmp img.qimg{width:min(27vw,420px);height:min(27vw,420px);object-fit:contain;background:#111}
+.cmp img.qimg{width:min(27vw,420px);height:min(27vw,420px);object-fit:contain;background:var(--img)}
 .cmp div:hover img.qimg{outline:2px solid var(--sel)}
 header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
-.home{padding:20px}.proj{background:var(--card);padding:12px 16px;border-radius:10px;margin:8px 0;display:flex;gap:16px;align-items:center;cursor:pointer}
+.theme{display:flex;gap:3px;padding:3px;border-radius:18px;background:var(--panel);border:1px solid var(--line);align-items:center}
+.theme button{border:none;border-radius:14px;padding:3px 10px;background:transparent;display:flex;gap:6px;align-items:center;font-size:12px}
+.theme button.on{background:var(--accent);color:var(--on-acc)}.theme i{width:10px;height:10px;border-radius:5px;border:1px solid var(--line);display:inline-block}
+.search{width:min(320px,40vw);height:32px;padding:0 14px;border-radius:16px}
+.home{display:flex;gap:28px;padding:24px 28px;align-items:flex-start;flex-wrap:wrap}
+.drop{width:240px;flex:none;border:1.5px dashed var(--line);border-radius:12px;background:var(--panel);padding:28px 18px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center}
+.drop svg{stroke:var(--accent)}
+.rolls{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px}
+.month{font-size:12px;letter-spacing:2px;color:var(--accent);font-weight:600;margin-top:6px}
+.roll{display:flex;align-items:center;gap:18px;cursor:pointer;flex-wrap:wrap}
+.roll .meta{width:170px;flex:none}.roll .meta b{font-size:16px}.roll .meta div{font-size:12px;color:var(--mut)}
+.strip{display:flex;gap:5px;padding:9px 7px;background:var(--strip);border-radius:4px;border-top:4px dotted var(--hole);border-bottom:4px dotted var(--hole);overflow:hidden;max-width:100%}
+.strip img{width:92px;height:62px;object-fit:cover;display:block;flex:none;background:#000}
+.roll:hover .strip{outline:2px solid var(--accent)}
+.roll .acts{display:flex;gap:8px;margin-left:auto}
 </style></head><body>
 <div id="app"></div>
 <div class="modal" id="m"><div class="box" id="mb"></div></div>
 <script>
+document.documentElement.dataset.theme=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'film');
 const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HELP={
@@ -413,13 +469,40 @@ function modal(html){$('#mb').innerHTML=html+'<p style="text-align:right"><butto
 function closeM(){$('#m').classList.remove('on')}
 async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
+const THEMES=[['film','胶片','#e8b46a'],['dark','暗色','#3a3d48'],['light','亮色','#ffffff']];
+function curTheme(){return localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'film')}
+function setTheme(t){localStorage.setItem('theme',t);document.documentElement.dataset.theme=t;document.querySelectorAll('.theme button').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);b.setAttribute('aria-pressed',b.dataset.t===t)})}
+const themeBar=()=>`<span class="theme" role="group" aria-label="界面配色" title="界面配色">${THEMES.map(([k,n,c])=>`<button data-t="${k}" class="${curTheme()===k?'on':''}" aria-pressed="${curTheme()===k}" onclick="setTheme('${k}')"><i style="background:${c}"></i>${n}</button>`).join('')}</span>`;
+let HOME=null, HQ='';
 async function home(){
- const d=await api('/api/projects'); if(!d.experience){askExp();}
- $('#app').innerHTML=`<header><h1>同调 <span class="mut" style="font-size:.7em;font-weight:400">Attune Photo</span></h1><button onclick="impOpen()">＋ 导入照片</button><button onclick="migOpen()" title="用你以前的原片和成片，直接学会你的选片和调色偏好">从老照片学习</button><span class="grow"></span><button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header><div class="home">`+
- (d.projects.length?d.projects.map(p=>`<div class="proj" onclick="openP('${esc(p.id)}')"><b>${esc(p.name)}</b><span class="mut">${p.n} 张 · 推荐 ${p.picks} · 已选 ${p.selected}</span><span class="grow"></span><span class="mut">${p.created}</span><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></div>`).join(''):'<p class="mut">还没有项目。把照片文件夹拖进来，或者用命令行 new-project 导入。</p>')+'</div>'}
+ HOME=await api('/api/projects'); if(!HOME.experience){askExp();}
+ const d=HOME;
+ $('#app').innerHTML=`<header><h1>同调 <span class="mut" style="font-size:.7em;font-weight:400">Attune Photo</span></h1>
+ <input class="search" id="hq" placeholder="搜索项目、日期、相机参数…" aria-label="搜索项目" value="${esc(HQ)}" oninput="HQ=this.value;rolls()">
+ <span class="grow"></span>${themeBar()}<button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header>
+ <div class="home"><div class="drop">
+  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+  <b style="font-size:16px">放进新的一卷</b><span class="mut" style="font-size:12px">导入一个文件夹的照片<br>只分析你选的照片，原图不动</span>
+  <button class="primary" onclick="impOpen()">＋ 导入照片</button>
+  <button onclick="migOpen()" title="用你以前的原片和成片，直接学会你的选片和调色偏好">从老照片学习我的习惯</button></div>
+ <div class="rolls" id="rolls"></div></div>`;
+ rolls()}
+const MONTHS=['一','二','三','四','五','六','七','八','九','十','十一','十二'];
+function rolls(){const d=HOME,q=HQ.trim().toLowerCase();
+ const ps=d.projects.filter(p=>!q||[p.name,p.day,p.created,p.exif].join(' ').toLowerCase().includes(q));
+ if(!d.projects.length){$('#rolls').innerHTML='<p class="mut">还没有项目。点左边「导入照片」，选一个照片文件夹就开始。</p>';return}
+ if(!ps.length){$('#rolls').innerHTML=`<p class="mut">没有找到和「${esc(HQ)}」有关的项目。</p>`;return}
+ let h='',last='';
+ for(const p of ps){const day=p.day||p.created.slice(0,10);const m=day.slice(0,7);
+  if(m!==last){h+=`<div class="month">${day.slice(0,4)} · ${MONTHS[+day.slice(5,7)-1]}月</div>`;last=m}
+  const status=p.exported?`已导出 · 已选 ${p.selected}`:`已选 ${p.selected} · 推荐 ${p.picks}`;
+  h+=`<div class="roll" onclick="openP('${esc(p.id)}')"><div class="meta"><b>${esc(p.name)}</b><div>${p.n} 张 · ${status}</div><div>${esc(p.exif)}</div></div>
+  <div class="strip">${p.thumbs.map(t=>`<img loading="lazy" src="/thumb/${t}?s=200" alt="">`).join('')}</div>
+  <span class="acts"><button class="${p.exported?'':'primary'}" onclick="event.stopPropagation();openP('${esc(p.id)}')">${p.exported?'打开':'继续选片'}</button><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">重命名</button></span></div>`}
+ $('#rolls').innerHTML=h}
 function impOpen(){$('#mb').innerHTML=`<h2>导入照片</h2>
  <p>把照片文件夹的路径粘贴到这里（在资源管理器里选中文件夹，按 Ctrl+Shift+C 复制路径）。</p>
- <p><input id="impP" style="width:min(70vw,640px);padding:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="例如 D:\\照片\\2026-12-21"></p>
+ <p><input id="impP" style="width:min(70vw,640px);padding:6px;border-radius:6px" placeholder="例如 D:\\照片\\2026-12-21"></p>
  <p><label><input type="checkbox" id="impD"> 用拍摄日期命名项目（默认用今天的导入日期）</label></p>
  <p class="mut">只分析你选的这个文件夹，不会扫描其他地方，也不会改动、移动原图。</p>
  <p id="impMsg" class="mut"></p><p><button onclick="impGo()">开始导入</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on');$('#impP').focus()}
@@ -431,9 +514,9 @@ async function impGo(){const r=await api('/api/import',{folder:$('#impP').value,
   $('#mb').innerHTML=`<h2>正在导入…</h2><p>${esc(s.stage)}${s.total?`：${s.done} / ${s.total}`:''}</p><p class="mut">第一次分析每张照片要一点时间，之后会很快。</p>`;setTimeout(poll,800)};poll()}
 function expOpen(){$('#mb').innerHTML=`<h2>导出已选的 ${P.selected.length} 张</h2>
  <p>导出到这个文件夹（没有会自动新建）：</p>
- <p><input id="expP" style="width:min(70vw,640px);padding:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="例如 D:\\导出\\${esc(P.name)}"></p>
+ <p><input id="expP" style="width:min(70vw,640px);padding:6px;border-radius:6px" placeholder="例如 D:\\导出\\${esc(P.name)}"></p>
  <p><label><input type="checkbox" id="expX" checked> 同时写 .xmp 星级文件（Lightroom 可以直接读）</label></p>
- ${P.versions.length>1?`<p>导出哪组调色：<select id="expV" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:4px">${P.versions.map(v=>`<option value="${v.id}" ${v.id===P.active_version?'selected':''}>${esc(v.name)}</option>`).join('')}</select></p>`:''}
+ ${P.versions.length>1?`<p>导出哪组调色：<select id="expV" style="border-radius:6px;padding:4px">${P.versions.map(v=>`<option value="${v.id}" ${v.id===P.active_version?'selected':''}>${esc(v.name)}</option>`).join('')}</select></p>`:''}
  <p class="mut">按这组调色导出：调过的照片按你的调整，没调过的按这组的默认（「本色」）。导出的照片不带位置信息，原图不会被改动。</p>
  <p id="expMsg" class="mut"></p><p><button onclick="expGo()">开始导出</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on')}
 async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#expP').value,xmp:$('#expX').checked,version:$('#expV')?$('#expV').value:null});
@@ -462,9 +545,9 @@ async function reviewOpen(){const r=await api('/api/review?project='+encodeURICo
 let NJ=null;
 async function nineOpen(){if(!window.STY)window.STY=await api('/api/styles');
  $('#mb').innerHTML=`<h2>九图 <span class="q" onclick="modal(HELP.nine)">?</span></h2>
- <p>从已选的照片里挑出 <select id="nN" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:3px">${[9,6,4,3].map(n=>`<option>${n}</option>`).join('')}</select> 张：既多样，又像同一组。</p>
+ <p>从已选的照片里挑出 <select id="nN" style="border-radius:6px;padding:3px">${[9,6,4,3].map(n=>`<option>${n}</option>`).join('')}</select> 张：既多样，又像同一组。</p>
  <p><label><input type="checkbox" id="nU" checked> 统一色调（把亮度和冷暖往这一组的中间拉近一些）</label></p>
- <p>整组套用：<select id="nS" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:3px">${STY.map(x=>`<option>${esc(x.name)}</option>`).join('')}</select>
+ <p>整组套用：<select id="nS" style="border-radius:6px;padding:3px">${STY.map(x=>`<option>${esc(x.name)}</option>`).join('')}</select>
   强度 <input type="range" id="nT" min="0" max="1.5" step="0.05" value="1" style="vertical-align:middle"></p>
  <p><button onclick="nineGo()">生成预览</button> <button onclick="closeM()">取消</button></p><div id="nOut"></div>`;$('#m').classList.add('on');firstTime('nine')}
 async function nineGo(){const r=await api('/api/nine',{project:P.id,n:+$('#nN').value,unify:$('#nU').checked,style:$('#nS').value,strength:+$('#nT').value});
@@ -480,7 +563,7 @@ async function nineExp(){const r=await api('/api/export',{project:P.id,folder:$(
   if(s.stage==='完成'){$('#nMsg').textContent=`已导出 ${s.done} 张到 ${s.folder}`;return}
   if(s.stage==='出错'){$('#nMsg').textContent=s.error;return}
   $('#nMsg').textContent=`正在导出… ${s.done} / ${s.total}`;setTimeout(poll,800)};poll()}
-const inp=(id,ph)=>`<input id="${id}" style="width:min(60vw,520px);padding:5px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="${ph}">`;
+const inp=(id,ph)=>`<input id="${id}" style="width:min(60vw,520px);padding:5px;border-radius:6px" placeholder="${ph}">`;
 async function profOpen(msg){if(!window.STY)window.STY=await api('/api/styles');const d=await api('/api/profile');const s=d.settings;
  $('#mb').innerHTML=`<h2>档案 <span class="q" onclick="modal(HELP.profile)">?</span></h2>${msg?`<p style="color:var(--near)">${esc(msg)}</p>`:''}
  <p><b>使用者</b>：${d.profiles.map(n=>`<span class="tab ${n===d.current?'on':''}" onclick="profAct('switch',{name:${esc(JSON.stringify(n))}})">${esc(n)}</span>`).join(' ')}
@@ -491,7 +574,7 @@ async function profOpen(msg){if(!window.STY)window.STY=await api('/api/styles');
  <p><label><input type="checkbox" ${s.learning?'checked':''} ${s.read_only?'disabled':''} onchange="profAct('learning',{on:this.checked})"> 自动学习我的选择</label>
   <span class="mut">关掉后不再记录任何操作，已学到的偏好保持不变。</span></p>
  <p><b>风格</b>（内置 6 个 + 你导入的 ${d.styles.length} 个）：${d.styles.map(x=>`<span class="tab" title="${esc(x.note)}">${esc(x.name)}</span>`).join(' ')||'<span class="mut">还没有</span>'}</p>
- <p>分享某个风格：<select id="pfS" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:4px">${(window.STY||[]).concat([]).map(x=>x.name).filter(n=>n!=='本色').map(n=>`<option>${esc(n)}</option>`).join('')}</select>
+ <p>分享某个风格：<select id="pfS" style="border-radius:6px;padding:4px">${(window.STY||[]).concat([]).map(x=>x.name).filter(n=>n!=='本色').map(n=>`<option>${esc(n)}</option>`).join('')}</select>
   <button onclick="profCode()">生成分享码</button> <span id="pfC" class="mut"></span></p>
  <p>导入：${inp('pfI',s.read_only?'只读档案里只能导入别人的 .paprofile 档案文件':'粘贴分享码（PA1-…），或文件路径：.cube / .xmp 预设 / 参考照片 / .paprofile 档案')} <button onclick="profImport()">导入</button></p>
  <p><a href="/api/profile/export" download><button>导出整份档案（文件）</button></a> <span class="mut">包含学到的偏好和你的风格，不含任何照片和操作记录。</span></p>
@@ -520,7 +603,7 @@ function render(){
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
  <span class="mut" title="同一个项目可以有好几组调色，互不覆盖">调色版本</span>${P.versions.map(v=>`<span class="tab ${v.id===P.active_version?'on':''}" onclick="verAct('switch',{id:'${v.id}'})" ondblclick="verRen('${v.id}',${esc(JSON.stringify(v.name))})">${esc(v.name)}</span>`).join('')}<span class="tab" title="新建一组调色（不会覆盖现在这组）" onclick="verNew()">＋</span><span class="q" onclick="modal(HELP.versions)">?</span>
- <button onclick="reviewOpen()" title="这次拍摄的客观小结，想看再点">拍摄复盘</button><button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
+ <button onclick="reviewOpen()" title="这次拍摄的客观小结，想看再点">拍摄复盘</button><button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span>${themeBar()}</header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
@@ -553,14 +636,20 @@ function lookShow(){const it=P.items.find(i=>i.id===L.id);
  $('#mb').innerHTML=`<h2>调色 · ${esc(it.name)} <span class="q" onclick="L.tip=!L.tip;lookShow()">?</span></h2>
  ${L.tip?`<div class="mut" style="max-width:820px">${HELP.look.replace(/<h2>.*?<\/h2>/,'')}</div>`:''}
  <img id="limg" style="max-width:min(86vw,1200px);max-height:${L.tip?46:60}vh;display:block;margin:auto;border-radius:6px" src="/look/${L.id}?style=${encodeURIComponent(L.style)}&s=${L.s}${Object.keys(L.t).length?'&t='+encodeURIComponent(JSON.stringify(L.t)):''}">
+ <p style="text-align:center;margin:.5em 0"><button id="lorig" title="按住看原片（相机直出），松开回到现在的效果；也可以按住 \\ 键" onpointerdown="origShow(true)" onpointerup="origShow(false)" onpointerleave="origShow(false)">按住看原片</button> <span class="mut" id="lstate" style="font-size:12px"></span></p>
  <p style="max-width:none">${STY.map(s=>`<span class="tab ${s.name===L.style?'on':''}" title="${esc(s.note)}" onclick="L.style=${esc(JSON.stringify(s.name))};lookShow()">${esc(s.name)}</span>`).join(' ')}</p>
- <p><input id="ltw" style="width:min(50vw,420px);padding:5px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="用一句话微调，例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()">
+ <p><input id="ltw" style="width:min(50vw,420px);padding:5px;border-radius:6px" placeholder="用一句话微调，例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()">
   <button onclick="lookTweak()">试试</button>${L.said.length?` <button onclick="L.t={};L.said=[];L.unk=[];lookShow()">撤销微调</button>`:''}</p>
  ${L.said.length||L.unk.length?`<p class="mut">${L.said.length?'已调整：'+esc(L.said.join('、')):''}${L.unk.length?`　没听懂：${esc(L.unk.join('、'))}（可以换个说法，比如「更亮」「更冷」「反差大一点」）`:''}</p>`:''}
  ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
  <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
  ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style=${esc(JSON.stringify(h.style))};L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
  <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="把这张的风格、强度和微调同步到其他已选照片">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张</button> <label class="mut" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
+function origShow(on){const im=$('#limg');if(!im||!L)return;
+ if(on){if(!im.dataset.cur)im.dataset.cur=im.src;im.src='/thumb/'+L.id+'?s=1400';$('#lstate').textContent='正在看：原片（相机直出）'}
+ else if(im.dataset.cur){im.src=im.dataset.cur;delete im.dataset.cur;$('#lstate').textContent=''}}
+document.addEventListener('keydown',e=>{if(e.key==='\\'&&L&&$('#limg')&&$('#m').classList.contains('on')&&e.target.tagName!=='INPUT'){e.preventDefault();origShow(true)}});
+document.addEventListener('keyup',e=>{if(e.key==='\\')origShow(false)});
 async function lookChoose(){await api('/api/look/choose',{project:P&&P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM();openP(P.id)}
 async function lookSync(){const tg=P.selected.filter(i=>i!==L.id);if(!tg.length)return modal('<p>先在总览里选中要同步的照片。</p>');
  await api('/api/look/choose',{project:P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});
@@ -624,10 +713,10 @@ def make_handler(app: App):
                 if u.path == "/":
                     return self._send(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
                 if u.path == "/api/projects":
-                    ps = [dict(id=p["id"], name=p["name"], created=p["created"], n=len(p["shots"]),
-                               picks=sum(x["status"] == "pick" for x in p.get("picks", [])),
-                               selected=len(p.get("selected", []))) for p in app.projects.all()
+                    ev = app._recent_events()
+                    ps = [app.project_summary(p, ev) for p in app.projects.all()
                           if p.get("profile") in (None, app.profile.name)]
+                    ps.sort(key=lambda p: p["day"] or p["created"], reverse=True)
                     return self._json(dict(projects=ps, profile=app.profile.name,
                                            experience=app.profile.settings.get("experience")))
                 if u.path == "/api/project":
