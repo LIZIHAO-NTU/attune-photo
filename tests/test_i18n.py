@@ -82,6 +82,8 @@ def test_python_unmarked_chinese():
             value = node.value
             if not HAN.search(value) or value in _EXCEPTIONS.get(name, "").split():
                 continue
+            if name == "projects" and value.startswith(r"(\d{4})年"):
+                continue                                    # 用来认出自动日期名
             if name == "catalog" and "CREATE TABLE" in value:
                 continue
             if name == "benshe_learn" and value == "本色+偏好 更接近成片的比例":
@@ -199,7 +201,7 @@ def test_english_round_trip():
         assert list((dest / "Originals").glob("*.jpg"))
         assert request("/api/import/status?job=missing")["status"] == "error"
         request("/api/language", {"language": "zh"})
-        assert request(url)["name"] == project["name"]
+        assert request(url)["name"] == "2026年1月2日"          # 自动日期名跟着界面语言
 
 
 def test_web_language_switch():

@@ -266,3 +266,33 @@ def test_new_project_has_own_versions():
             job = request("/api/export", body)
             assert _wait(request, job["job"])["done"] == 1
         assert list((root / "导出").glob("*.jpg"))
+
+
+def test_automatic_date_names_follow_language():
+    import tempfile
+    from datetime import date
+    from pathlib import Path
+
+    from attune.i18n import language
+    from attune.projects import Projects, _date_range
+    ps = Projects(Path(tempfile.mkdtemp()))
+    days = [(date(2026, 11, 30), date(2026, 12, 13)), (date(2026, 12, 1), date(2026, 12, 1)),
+            (date(2026, 12, 1), date(2026, 12, 9)), (date(2026, 12, 30), date(2027, 1, 2))]
+    try:
+        for a, b in days:
+            for suffix in (("", ""), ("（2）", " (2)")):
+                language.set("zh")
+                zh = _date_range(a, b) + suffix[0]
+                pid = ps.create([], zh)["id"]
+                language.set("en")
+                en = _date_range(a, b) + suffix[1]
+                assert ps.get(pid)["name"] == en, (zh, ps.get(pid)["name"])
+                ps.update(pid, lambda rec: None)              # 在英文界面下保存过，也要能变回来
+                language.set("zh")
+                assert ps.get(pid)["name"] == zh
+        ps.rename(pid, "2026年5月1日")                           # 自己起的名字不翻译
+        language.set("en")
+        assert ps.get(pid)["name"] == "2026年5月1日"
+        assert ps.get(ps.create([], "黄山日出")["id"])["name"] == "黄山日出"
+    finally:
+        language.set("zh")

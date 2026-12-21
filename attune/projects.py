@@ -63,6 +63,32 @@ def _date_range(a, b):
     return f"{ya}年{ma}月{da}日–{yb}年{mb}月{db}日"
 
 
+_MONTHS = "January February March April May June July August September October November December".split()
+_M = "(" + "|".join(_MONTHS) + ")"
+_ZH = re.compile(r"(\d{4})年(\d{1,2})月(\d{1,2})日(?:–(?:(?:(\d{4})年)?(\d{1,2})月)?(\d{1,2})日)?(?:（(\d+)）)?")
+_EN = re.compile(rf"{_M} (\d{{1,2}})(?:, (\d{{4}}))?(?:–(?:{_M} )?(\d{{1,2}}))?, (\d{{4}})(?: \((\d+)\))?")
+
+
+def shown_name(rec: dict) -> str:
+    """自动生成的日期名跟着界面语言变；你自己起的名字原样保留。"""
+    name = rec["name"]
+    if rec.get("user_named"):
+        return name
+    try:
+        if m := _ZH.fullmatch(name):
+            ya, ma, da, yb, mb, db, n = (int(v) if v else None for v in m.groups())
+        elif m := _EN.fullmatch(name):
+            ma, da, ya, mb, db, yb, n = (_MONTHS.index(v) + 1 if v in _MONTHS else int(v) if v else None for v in m.groups())
+            ya = ya or yb
+        else:
+            return name
+        a = date(ya, ma, da)
+        base = _date_range(a, date(yb or ya, mb or ma, db) if db else a)
+    except ValueError:
+        return name
+    return base + ("" if n is None else f" ({n})" if language.get() == "en" else f"（{n}）")
+
+
 class Projects:
     def __init__(self, root: Path):
         self.dir = Path(root) / "projects"
@@ -78,6 +104,7 @@ class Projects:
                 continue
             rec = json.loads(data)
             if rec.get("id"):              # 刚占住编号、还没写完的项目先跳过
+                rec["name"] = shown_name(rec)
                 out.append(rec)
         return out
 
@@ -112,7 +139,10 @@ class Projects:
 
     def get(self, pid: str) -> dict:
         with _UPDATE_LOCK:
-            return versions.current_names(json.loads(self._path(pid).read_text("utf-8")))
+            rec = versions.current_names(json.loads(self._path(pid).read_text("utf-8")))
+            if "name" in rec:
+                rec["name"] = shown_name(rec)
+            return rec
 
     def save(self, rec: dict):
         """新项目第一次落盘就有自己的本色版本，不能继承同一张照片的历史调色。"""
@@ -137,4 +167,4 @@ class Projects:
             return rec
 
     def rename(self, pid: str, name: str):
-        self.update(pid, lambda rec: rec.update(name=name))
+        self.update(pid, lambda rec: rec.update(name=name, user_named=True))

@@ -802,5 +802,7 @@
   "你给相似画面常选这个": "You often pick this for similar photos",
   "你最常用的风格": "Your most used style",
   "请先选择照片": "Select photos first",
-  "这个调色版本或风格已不存在，请刷新项目后再试": "This edit version or style no longer exists. Refresh the project and try again."
+  "这个调色版本或风格已不存在，请刷新项目后再试": "This edit version or style no longer exists. Refresh the project and try again.",
+  "没有在这张照片里找到天空": "No sky found in this photo",
+  "这一类要先安装识别模型": "This kind needs a recognition model that isn't installed yet"
 }

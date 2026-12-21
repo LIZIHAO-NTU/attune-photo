@@ -10,7 +10,11 @@ sys.path.insert(0, str(here.parent))
 sys.path.insert(0, str(here))
 
 fail = 0
-for mod_path in sorted(here.glob("test_*.py")):
+files = sorted(here.glob("test_*.py"), key=lambda p: (-p.stat().st_size, p.name))
+if len(sys.argv) > 1:                      # python tests/run.py 1/3：分成几份同时跑
+    k, n = map(int, sys.argv[1].split("/"))
+    files = files[k - 1::n]
+for mod_path in sorted(files):
     try:
         mod = importlib.import_module(mod_path.stem)
     except Exception:                      # 测试文件本身加载失败也要算失败，不能悄悄漏掉
