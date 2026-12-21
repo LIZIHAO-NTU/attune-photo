@@ -1026,7 +1026,7 @@
   "相机朝天或朝地拍时常把方向记错，在这里转正。所有版本一起转，画过的蒙版、去污点跟着转。": "Cameras often record the wrong orientation when pointed up or down. Fix it here. All versions turn together, and masks and spot fixes turn with the photo.",
   "已向右转 90°": "Rotated right 90°",
   "已向左转 90°": "Rotated left 90°",
-  "← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · 1–5 rate, 0 clears · hold \\ for the original · Y side by side · J clipping · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+[ / Ctrl+] rotate left / right 90° · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling",
+  "← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · F 对焦峰值 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · 1–5 rate, 0 clears · hold \\ for the original · Y side by side · J clipping · F focus peaking · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+[ / Ctrl+] rotate left / right 90° · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling",
   "去紫边": "Defringe purple",
   "去绿边": "Defringe green",
   "（反选）": " (inverted)",
@@ -1043,5 +1043,7 @@
   "点一步回到那时候。回去之后再改，后面的步骤会清掉；不改的话还能重做回来。": "Click a step to go back to it. Change something there and the later steps are dropped; otherwise you can still redo them.",
   "回到：{name}": "Back to: {name}",
   "一处调整": "Adjustment",
-  "裁剪": "Crop"
+  "裁剪": "Crop",
+  "最清晰的地方标成绿色（再按 F 关掉）": "Sharpest edges marked in green (press F again to turn off)",
+  "已关闭对焦峰值": "Focus peaking off"
 }

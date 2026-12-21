@@ -407,7 +407,7 @@ Object.assign(HELP,{
   <p>${t("<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。")}</p>
   <p>${t("<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。")}</p>
   <p>${t("M 打开或关闭 · O 显示选区 · Shift+O 换选区颜色 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分")}</p><p class="mut small">${t("蒙版只在同调里和导出的照片上生效，不会写进给 Lightroom 用的 XMP。")}</p>`,
- editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
+ editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · F 对焦峰值 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
  outsharp:()=>`<h2>${t("输出锐化")}</h2><p>${t("照片缩小以后会显得有点软，导出时补一点锐化可以抵消。")}</p><p>${t("<b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。")}</p><p>${t("调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。")}</p>`,
  origcopy:()=>`<h2>${t("复制原片")}</h2><p>${t("把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。")}</p><p>${t("原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。")}</p><p>${t("同时导出成片和原片时，会分成「成片」「原片」两个文件夹。")}</p>`,
  wb:()=>`<h2>${t("白平衡吸管")}</h2><p>${t("点「白平衡吸管」，再点照片里<b>本来应该是白色或灰色</b>的地方（白墙、灰色路面、云），色温和色调会自动调到让那里变成中性。")}</p><p>${t("点到有颜色的东西上会整张偏色；不满意可以撤销（Ctrl+Z）或者再点一处。")}</p>`,
@@ -449,7 +449,7 @@ const cropHandles=()=>[["nw",t("左上角")],["n",t("上边")],["ne",t("右上�
 function edFrame(){
  put($('#app'),`<div class="ed"><header><button onclick="goHome()">${t("← 项目")}</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}${verTabs()}<span class="q" title="${t("快捷键")}" ${action(t("调整页快捷键"))} onclick="event.stopPropagation();helpM('editkeys')">⌨</span>${themeBar()}${languageButton()}</header>
  <div class="edmain"><div class="left">
-  <div class="stage" id="stage" role="group" tabindex="0" aria-label="${t("照片预览，方向键移动，加号和减号缩放")}"><div class="view" id="view"><img id="eimg" alt="${t("调整后的照片")}" draggable="false"><canvas id="clip" aria-hidden="true"></canvas><img id="oimg" alt="${t("原片")}" draggable="false"><div id="mov"></div><canvas id="mcan"></canvas><svg id="msvg"></svg><div id="cbox" class="cbox" role="group" tabindex="0" aria-label="${t("裁剪框，方向键移动")}" style="display:none">${cropHandles().map(([h,n])=>`<b data-h="${h}" role="group" tabindex="0" aria-label="${t("裁剪框{n}，方向键调整",{n})}"></b>`).join('')}</div></div>
+  <div class="stage" id="stage" role="group" tabindex="0" aria-label="${t("照片预览，方向键移动，加号和减号缩放")}"><div class="view" id="view"><img id="eimg" alt="${t("调整后的照片")}" draggable="false"><canvas id="clip" aria-hidden="true"></canvas><canvas id="peak" aria-hidden="true"></canvas><img id="oimg" alt="${t("原片")}" draggable="false"><div id="mov"></div><canvas id="mcan"></canvas><svg id="msvg"></svg><div id="cbox" class="cbox" role="group" tabindex="0" aria-label="${t("裁剪框，方向键移动")}" style="display:none">${cropHandles().map(([h,n])=>`<b data-h="${h}" role="group" tabindex="0" aria-label="${t("裁剪框{n}，方向键调整",{n})}"></b>`).join('')}</div></div>
    <div class="split" id="split" role="slider" tabindex="0" aria-label="${t("原片在左侧的比例")}" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50"><span>${t("原片")}</span><span>${t("调整后")}</span></div><div class="olabel">${t("原片（相机直出）")}</div><div id="mcur"></div><div class="busy" id="busy"></div><span id="wbmark" hidden aria-hidden="true"></span></div><span class="sr-only" id="edstatus" role="status"></span>
   <div class="sbar"><button onclick="zoomFit()" title="${t("整张放进窗口（Z 键切换）")}">${t("适应")}</button><button onclick="zoom100()" title="${t("按实际像素看细节（Z 键切换）")}">100%</button><span class="zp" id="zp"></span>
    <span class="grow"></span><span id="ename" class="mut"></span><button id="esel" onclick="edSel()" title="${t("选中 / 取消（空格）")}"></button><span class="grow"></span>
@@ -503,7 +503,7 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edU
   if(E&&E.id===id&&ei){
    if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
-   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);clipDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
+   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
  im.onerror=()=>{if(E)E.mj='';next()};im.src=u}
 // 风格按钮上的小图：大图出来以后再取，换照片、改裁剪、增减风格时更新
@@ -515,6 +515,19 @@ function styleSheet(){const p=$('#panel');if(!p||!E||!window.STY)return;
  const im=new Image();im.onload=()=>{if(p.dataset.sheet===u)p.style.setProperty('--sheet',`url("${u}")`)};im.onerror=()=>{if(p.dataset.sheet===u)p.dataset.sheet=''};im.src=u}
 // 过曝 / 死黑提示（J）：任一通道到顶标红，三个通道都到底标蓝。用 1400 像素的预览算，放大时同样适用
 let CLIP=localStorage.getItem('clip_warn')==='1';
+// 对焦峰值（F）：把画面里最锐利的边缘标成绿色，看景深落在哪、鸟眼是不是实的。
+// 阈值一半看这张自己最锐的地方，一半是固定下限：整张都糊时几乎不出绿点
+let PEAK=false;
+function peakToggle(){PEAK=!PEAK;const im=$('#eimg');if(im&&im.complete)peakDraw(im);toast(PEAK?t("最清晰的地方标成绿色（再按 F 关掉）"):t("已关闭对焦峰值"))}
+function peakDraw(im){const c=$('#peak');if(!c)return;c.style.display=PEAK&&E&&E.tool!=='crop'&&im.naturalWidth?'block':'none';if(c.style.display==='none')return;
+ const k=Math.min(1,1600/im.naturalWidth),w=Math.max(3,Math.round(im.naturalWidth*k)),h=Math.max(3,Math.round(im.naturalHeight*k));
+ c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(im,0,0,w,h);const d=g.getImageData(0,0,w,h),p=d.data,Y=new Float32Array(w*h),M=new Float32Array(w*h),H=new Uint32Array(1500);
+ for(let i=0,j=0;j<Y.length;i+=4,j++)Y[j]=.299*p[i]+.587*p[i+1]+.114*p[i+2];
+ for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const o=y*w+x,a=Y[o-w-1],b=Y[o-w],cc=Y[o-w+1],dd=Y[o-1],f=Y[o+1],gg=Y[o+w-1],hh=Y[o+w],ii=Y[o+w+1];
+  const gx=cc+2*f+ii-a-2*dd-gg,gy=gg+2*hh+ii-a-2*b-cc,m=Math.sqrt(gx*gx+gy*gy);M[o]=m;H[Math.min(1499,m|0)]++}
+ let n=0,top=1499;const want=M.length*.006;while(top>0&&n<want)n+=H[top--];const T=Math.max(110,.6*top);
+ for(let j=0,i=0;j<M.length;j++,i+=4){if(M[j]>T){p[i]=60;p[i+1]=255;p[i+2]=90;p[i+3]=255}else p[i+3]=0}
+ g.putImageData(d,0,0)}
 function clipToggle(){CLIP=!CLIP;localStorage.setItem('clip_warn',CLIP?'1':'0');const im=$('#eimg');if(im&&im.complete)clipDraw(im);toast(CLIP?t("过曝标红，死黑标蓝（再按 J 关掉）"):t("已关闭过曝提示"))}
 function clipDraw(im){const c=$('#clip');if(!c)return;c.style.display=CLIP&&E&&E.tool!=='crop'?'block':'none';if(c.style.display==='none')return;
  const k=Math.min(1,1600/im.naturalWidth),w=Math.max(1,Math.round(im.naturalWidth*k)),h=Math.max(1,Math.round(im.naturalHeight*k));
@@ -958,6 +971,7 @@ function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=
  else if(k==='\\'){e.preventDefault();hold(true)}
  else if(k==='y'||k==='Y')cmpToggle();
  else if(k==='j'||k==='J')clipToggle();
+ else if(k==='f'||k==='F')peakToggle();
  else if(k==='r'||k==='R')setTool('crop');
  else if(k==='m'||k==='M')setTool('mask');
  else if(k==='q'||k==='Q')setTool('heal');
