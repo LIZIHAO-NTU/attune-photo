@@ -15,7 +15,7 @@ from test_api import _import, _server, _wait
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "attune/web"
-JS = (WEB / "app.js").read_text("utf-8")
+JS = (WEB / "app.js").read_text("utf-8") + (WEB / "masks.js").read_text("utf-8")
 EN = json.loads((WEB / "i18n/en.json").read_text("utf-8"))
 CALL = re.compile(r'\bt\(("(?:[^"\\]|\\.)*")')
 HAN = re.compile("[一-鿿]+")

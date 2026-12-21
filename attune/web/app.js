@@ -361,6 +361,10 @@ const enc=encodeURIComponent;
 Object.assign(HELP,{
  crop:()=>`<h2>${t("裁剪与拉直")}</h2><p>${t("拖动框的边和角调整裁剪；选一个比例后框会锁定比例。角度滑块用来拉直，转动后框会自动缩小，保证四角没有空白。")}</p><p>${t("原图不会被改动：裁剪只在预览和导出时生效，随时可以回来改。Enter 完成，Esc 取消。")}</p>`,
  aicrop:()=>`<h2>${t("按你的习惯裁剪")}</h2><p>${t("先试着自动拉直（找楼边、柱子这类竖直线共同的「消失点」，仰拍造成的梯形不会被当成歪；把握不够就不转，交给你手动拉），再按<b>你自己</b>的构图习惯给出几种裁法：比如你喜欢主体更紧、放在三分线、地平线偏低……")}</p><p>${t("这些习惯来自你的构图小测，不是别人的审美。还没学到的时候，它只帮你拉直，不替你决定怎么裁。全部在你的电脑上计算。")}</p>`,
+ mask:()=>`<h2>${t("蒙版：只调一部分")}</h2><p>${t("先选一块地方，再拖滑块，只有选中的地方会变。红色表示选中，拖滑块时会自动隐藏，按 O 再显示。")}</p>
+  <p>${t("<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。")}</p>
+  <p>${t("<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。")}</p>
+  <p>${t("M 打开或关闭 · O 显示选区 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分")}</p><p class="mut small">${t("蒙版只在同调里和导出的照片上生效，不会写进给 Lightroom 用的 XMP。")}</p>`,
  editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
  outsharp:()=>`<h2>${t("输出锐化")}</h2><p>${t("照片缩小以后会显得有点软，导出时补一点锐化可以抵消。")}</p><p>${t("<b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。")}</p><p>${t("调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。")}</p>`,
  origcopy:()=>`<h2>${t("复制原片")}</h2><p>${t("把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。")}</p><p>${t("原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。")}</p><p>${t("同时导出成片和原片时，会分成「成片」「原片」两个文件夹。")}</p>`,
@@ -378,6 +382,7 @@ async function goHome(){if(PAGE==='edit'&&!(await edLeave()))return;home()}
 const ICON={
  tone:'<svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
  crop:'<svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/></svg>',
+ mask:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="12" cy="12" r="4.5" stroke-dasharray="2.4 1.6"/></svg>',
  hold:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><rect x="3" y="5" width="9" height="14" fill="currentColor" opacity=".45" stroke="none"/><path d="M12 5v14"/></svg>',
  cmp:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><rect x="7.5" y="9" width="9" height="6"/></svg>',
  ai:'<svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/><path d="M15 1.5l1.1 2.4 2.4 1.1-2.4 1.1L15 8.5l-1.1-2.4L11.5 5l2.4-1.1z" fill="currentColor" stroke="none"/></svg>',
@@ -388,7 +393,8 @@ async function lookOpen(id,rebuild){
  if(!window.STY)window.STY=await api('/api/styles');
  const e=(P.edits||{})[id]||P.version_default||{};const was=(PAGE==='edit'&&E)?E:null;
  E={id,style:e.style||'本色',s:e.strength??1,t:JSON.parse(JSON.stringify(e.tweak||{})),crop:e.crop?Object.assign({},e.crop):null,
-  said:[],unk:[],hist:[],redo:[],dirty:false,tool:'tone',cmp:was?was.cmp:'single',sx:was?was.sx:.5,ratio:'orig',hint:[]};
+  m:JSON.parse(JSON.stringify(e.masks||[])),mk:'',mp:'',mt:'',mj:'',madd:'',mdraw:'',ov:true,mc:{},
+  said:[],unk:[],hist:[],redo:[],dirty:false,tool:was&&was.tool==='mask'?'mask':'tone',cmp:was?was.cmp:'single',sx:was?was.sx:.5,ratio:'orig',hint:[]};
  E.hist=[snap()];
  if(PAGE!=='edit'||rebuild){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
  E.wbPoint=[.5,.5];setWbCursor();edPanel();edStrip();Z.W=0;edLoad(true);firstTime('look');
@@ -397,8 +403,8 @@ const cropHandles=()=>[["nw",t("左上角")],["n",t("上边")],["ne",t("右上�
 function edFrame(){
  put($('#app'),`<div class="ed"><header><button onclick="goHome()">${t("← 项目")}</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}${verTabs()}<span class="q" title="${t("快捷键")}" ${action(t("调整页快捷键"))} onclick="event.stopPropagation();helpM('editkeys')">⌨</span>${themeBar()}${languageButton()}</header>
  <div class="edmain"><div class="left">
-  <div class="stage" id="stage" role="group" tabindex="0" aria-label="${t("照片预览，方向键移动，加号和减号缩放")}"><div class="view" id="view"><img id="eimg" alt="${t("调整后的照片")}" draggable="false"><img id="oimg" alt="${t("原片")}" draggable="false"><div id="cbox" class="cbox" role="group" tabindex="0" aria-label="${t("裁剪框，方向键移动")}" style="display:none">${cropHandles().map(([h,n])=>`<b data-h="${h}" role="group" tabindex="0" aria-label="${t("裁剪框{n}，方向键调整",{n})}"></b>`).join('')}</div></div>
-   <div class="split" id="split" role="slider" tabindex="0" aria-label="${t("原片在左侧的比例")}" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50"><span>${t("原片")}</span><span>${t("调整后")}</span></div><div class="olabel">${t("原片（相机直出）")}</div><div class="busy" id="busy"></div><span id="wbmark" hidden aria-hidden="true"></span></div><span class="sr-only" id="edstatus" role="status"></span>
+  <div class="stage" id="stage" role="group" tabindex="0" aria-label="${t("照片预览，方向键移动，加号和减号缩放")}"><div class="view" id="view"><img id="eimg" alt="${t("调整后的照片")}" draggable="false"><img id="oimg" alt="${t("原片")}" draggable="false"><div id="mov"></div><canvas id="mcan"></canvas><svg id="msvg"></svg><div id="cbox" class="cbox" role="group" tabindex="0" aria-label="${t("裁剪框，方向键移动")}" style="display:none">${cropHandles().map(([h,n])=>`<b data-h="${h}" role="group" tabindex="0" aria-label="${t("裁剪框{n}，方向键调整",{n})}"></b>`).join('')}</div></div>
+   <div class="split" id="split" role="slider" tabindex="0" aria-label="${t("原片在左侧的比例")}" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50"><span>${t("原片")}</span><span>${t("调整后")}</span></div><div class="olabel">${t("原片（相机直出）")}</div><div id="mcur"></div><div class="busy" id="busy"></div><span id="wbmark" hidden aria-hidden="true"></span></div><span class="sr-only" id="edstatus" role="status"></span>
   <div class="sbar"><button onclick="zoomFit()" title="${t("整张放进窗口（Z 键切换）")}">${t("适应")}</button><button onclick="zoom100()" title="${t("按实际像素看细节（Z 键切换）")}">100%</button><span class="zp" id="zp"></span>
    <span class="grow"></span><span id="ename" class="mut"></span><button id="esel" onclick="edSel()" title="${t("选中 / 取消（空格）")}"></button><span class="grow"></span>
    <button class="ico" title="${t("撤销（Ctrl+Z）")}" aria-label="${t("撤销")}" onclick="undo()">${ICON.undo}</button>
@@ -406,11 +412,12 @@ function edFrame(){
    <button class="ico" id="bhold" title="${t("按住看原片（相机直出），松开回到调整后；也可以按住 \\ 键")}" aria-label="${t("按住看原片")}" onpointerdown="hold(true)" onpointerup="hold(false)" onpointercancel="hold(false)" onpointerleave="hold(false)" onblur="hold(false)">${ICON.hold}</button></div>
   <div class="fs" id="fs" role="group" aria-label="${t("胶片条：点一张换过去，也可以按 ← →")}"></div></div>
   <aside class="side"><div class="histo"><canvas id="hist" width="300" height="84" aria-label="${t("直方图")}"></canvas><div class="ex" id="hex"></div></div><div id="panel"></div></aside>
-  <nav class="rail" aria-label="${t("工具")}"><button id="r_tone" title="${t("调色")}" aria-label="${t("调色")}" onclick="setTool('tone')">${ICON.tone}</button><button id="r_crop" title="${t("裁剪与拉直（R）")}" aria-label="${t("裁剪与拉直")}" onclick="setTool('crop')">${ICON.crop}</button></nav></div></div>`,pageFocus);
+  <nav class="rail" aria-label="${t("工具")}"><button id="r_tone" title="${t("调色")}" aria-label="${t("调色")}" onclick="setTool('tone')">${ICON.tone}</button><button id="r_mask" title="${t("蒙版：只调一部分（M）")}" aria-label="${t("蒙版")}" onclick="setTool('mask')">${ICON.mask}</button><button id="r_crop" title="${t("裁剪与拉直（R）")}" aria-label="${t("裁剪与拉直")}" onclick="setTool('crop')">${ICON.crop}</button></nav></div></div>`,pageFocus);
  const st=$('#stage');
  st.addEventListener('wheel',e=>{e.preventDefault();const r=st.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top)},{passive:false});
  st.addEventListener('pointerdown',panStart);
- st.addEventListener('dblclick',e=>{if(E.tool==='crop')return;const r=st.getBoundingClientRect();Z.fit?zoom100(e.clientX-r.left,e.clientY-r.top):zoomFit()});
+ st.addEventListener('pointermove',maskCursor);st.addEventListener('pointerleave',()=>$('#mcur').style.display='none');
+ st.addEventListener('dblclick',e=>{if(E.tool==='crop'||E.tool==='mask'&&curP())return;const r=st.getBoundingClientRect();Z.fit?zoom100(e.clientX-r.left,e.clientY-r.top):zoomFit()});
  $('#split').addEventListener('pointerdown',splitDrag);
  $('#cbox').addEventListener('pointerdown',e=>cropDrag(e,e.target.dataset.h||'move'))}
 // ---- 缩放、拖动 ----
@@ -429,6 +436,7 @@ function loadHi(cb){if(Z.hi||Z.hiBusy||!E)return;Z.hiBusy=true;const id=E.id,key
   Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);applyZ();cb&&cb()};
  im.onerror=()=>{Z.hiBusy=false;$('#busy').classList.remove('on')};im.src=u}
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
+ if(E.tool==='mask'&&maskDown(e))return;
  if(E.pick&&E.tool!=='crop'){e.preventDefault();return wbAt(e)}
  const st=$('#stage');st.classList.add('drag');const x0=e.clientX-Z.x,y0=e.clientY-Z.y;
  const mv=ev=>{Z.x=ev.clientX-x0;Z.y=ev.clientY-y0;Z.fit=false;applyZ()};
@@ -437,19 +445,21 @@ function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closes
 addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE==='edit')applyZ()});
 // ---- 出图 ----
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
-function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+geoQ()+`&w=${hi?3200:1400}`}
+function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+(E.m.length&&E.mt?'&m='+E.mt:'')+geoQ()+`&w=${hi?3200:1400}`}
 function origURL(hi){return `/orig/${E.id}?w=${hi?3200:1400}`+geoQ()}
 const LD={busy:0,pend:0};
 function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
- LD.busy=1;const id=E.id,u=edURL(false),im=new Image();$('#busy')&&$('#busy').classList.add('on');
+ LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
+ if(E.m.length&&JSON.stringify(E.m)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
+function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image();
  const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
  im.onload=()=>{const ei=$('#eimg');
   if(E&&E.id===id&&ei){
    if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
-   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);cropDraw();applyZ();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
+   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);cropDraw();applyZ();maskAfter();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
- im.onerror=next;im.src=u}
+ im.onerror=()=>{if(E)E.mj='';next()};im.src=u}
 function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.round(160*im.naturalHeight/im.naturalWidth));
  const o=document.createElement('canvas');o.width=w;o.height=h;const g=o.getContext('2d');g.drawImage(im,0,0,w,h);
  const d=g.getImageData(0,0,w,h).data,B=[0,1,2,3].map(()=>new Array(64).fill(0));
@@ -467,7 +477,7 @@ function edBar(){const it=P.items.find(i=>i.id===E.id),its=lookList(),k=its.find
  const b=$('#esel');b.setAttribute('aria-pressed',on);b.textContent=on?t("✓ 已选"):t("选中");b.classList.toggle('primary',on);
  $('#hex').innerHTML=esc(it.exif).split(' ').map(s=>`<span>${s}</span>`).join('');
  $('#bcmp').classList.toggle('on',E.cmp==='split');$('#bcmp').setAttribute('aria-pressed',E.cmp==='split');
- ['tone','crop'].forEach(t=>{const b=$('#r_'+t);b.classList.toggle('on',E.tool===t);b.setAttribute('aria-pressed',E.tool===t)});
+ ['tone','mask','crop'].forEach(t=>{const b=$('#r_'+t);b.classList.toggle('on',E.tool===t);b.setAttribute('aria-pressed',E.tool===t)});
  const st=$('#stage');st.classList.toggle('cmp',E.cmp==='split'&&E.tool!=='crop');st.classList.toggle('cropping',E.tool==='crop')}
 async function edSel(){const p=P,on=!p.selected.includes(E.id),r=await api('/api/toggle',{project:p.id,id:E.id,on});
  if(P!==p)return;
@@ -492,14 +502,14 @@ const HSLM=()=>[[t("色相"),0,.3],[t("饱和度"),1,.01],[t("明度"),2,.01]];
 const ZONES=()=>[['shadow',t("阴影"),210],['mid',t("中间调"),35],['high',t("高光"),45]];
 const SHUT=JSON.parse(localStorage.getItem('shut')||'{"曲线":1,"分色":1,"三区着色":1,"锐化与降噪":1}');
 // ---- 通用：按路径读写调整值（hsl.Red.1、grade.shadow.0 这样的路径） ----
-function getP(p){const k=p.split('.');let o=E.t;for(const x of k){if(o==null)return undefined;o=o[x]}return o}
+function getP(p){const k=p.split('.');let o=OPS();for(const x of k){if(o==null)return undefined;o=o[x]}return o}
 function setPv(p,v){const k=p.split('.');
- if(k.length===1){if(Math.abs(v)<1e-6)delete E.t[k[0]];else E.t[k[0]]=+(+v).toFixed(4);return}
- if(k[0]==='hsl'){const h=E.t.hsl=E.t.hsl||{},b=h[k[1]]=h[k[1]]||[0,0,0];b[+k[2]]=+(+v).toFixed(4);if(b.every(x=>!x))delete h[k[1]];if(!Object.keys(h).length)delete E.t.hsl;return}
- if(k[0]==='grade'){const g=E.t.grade=E.t.grade||{};
+ if(k.length===1){if(Math.abs(v)<1e-6)delete OPS()[k[0]];else OPS()[k[0]]=+(+v).toFixed(4);return}
+ if(k[0]==='hsl'){const h=OPS().hsl=OPS().hsl||{},b=h[k[1]]=h[k[1]]||[0,0,0];b[+k[2]]=+(+v).toFixed(4);if(b.every(x=>!x))delete h[k[1]];if(!Object.keys(h).length)delete OPS().hsl;return}
+ if(k[0]==='grade'){const g=OPS().grade=OPS().grade||{};
   if(k[1]==='balance'){if(Math.abs(v)<1e-6)delete g.balance;else g.balance=+(+v).toFixed(3)}
   else{const z=g[k[1]]=g[k[1]]||[ZONES().find(t=>t[0]===k[1])[2],0];z[+k[2]]=+(+v).toFixed(3);if(!z[1])delete g[k[1]]}
-  if(!['shadow','mid','high'].some(z=>g[z]))delete E.t.grade}}
+  if(!['shadow','mid','high'].some(z=>g[z]))delete OPS().grade}}
 const fmt=(v,st)=>st<1?(v>0?'+':'')+(+v).toFixed(2):(v>0?'+':'')+Math.round(v);
 const pid=p=>p.replace(/\./g,'_');
 function slRow([p,label,mn,mx,st,sc,tr],def){const raw=getP(p),v=(raw??def??0)/sc,on=raw!=null&&raw!==(def??0)&&raw!==0;
@@ -507,14 +517,14 @@ function slRow([p,label,mn,mx,st,sc,tr],def){const raw=getP(p),v=(raw??def??0)/s
  <input type="range" id="r_${pid(p)}" aria-keyshortcuts="Delete" min="${mn}" max="${mx}" step="${st}" value="${v}" aria-label="${label}" ${tr?`style="--track:${tr}"`:''} oninput="setT('${p}',this.value*${sc},1,${st},${sc})" onchange="commit()" ondblclick="setT('${p}',${def??0})"></div>`}
 function setT(p,v,live,st,sc){setPv(p,+v);
  if(st!==undefined){const o=$('#o_'+pid(p));if(o)o.textContent=fmt(+v/sc,st);const el=$('#sl_'+pid(p));if(el)el.classList.toggle('changed',!!+v)}
- if(!live){commit();edPanel()}changed()}
+ if(!live){commit();edPanel()}else if(E.tool==='mask'&&E.ov){E.ov=false;maskOverlay()}changed()}
 function sec(key,title,body,extra=''){return `<section class="${SHUT[key]?'shut':''}"><h3 onclick="toggleSection(this,'${key}')"><span ${action(title)} data-focus="section-${key}" aria-expanded="${!SHUT[key]}"><span class="car" aria-hidden="true">▼</span>${title}</span>${extra}</h3><div class="body">${body}</div></section>`}
 function toggleSection(heading,key){
  SHUT[key]=!SHUT[key];localStorage.setItem('shut',JSON.stringify(SHUT));
  heading.parentNode.classList.toggle('shut');
  heading.firstElementChild.setAttribute('aria-expanded',!SHUT[key]);
  if(!SHUT[key]&&key==='曲线')curveDraw()}
-function edPanel(){const p=$('#panel');if(!p)return;edBar();put(p,E.tool==='crop'?cropPanel():tonePanel(),()=>$('#r_'+E.tool));cropDraw();if(E.tool!=='crop')curveDraw()}
+function edPanel(){const p=$('#panel');if(!p)return;edBar();put(p,E.tool==='crop'?cropPanel():E.tool==='mask'?maskPanel():tonePanel(),()=>$('#r_'+E.tool));cropDraw();maskHandles();if(E.tool!=='crop')curveDraw()}
 const rows=t=>SL().find(s=>s[0]===t)[1].map(r=>slRow(r)).join('');
 const helpLabels=()=>({look:t("本色和风格"),wb:t("白平衡吸管"),curve:t("曲线"),hsl:t("分色调整"),grade:t("三区着色"),sync:t("同步到已选"),outsharp:t("输出锐化"),origcopy:t("复制原片")});
 const QH=h=>` <span class="q" ${action(helpLabels()[h]+t("说明"))} onclick="event.stopPropagation();helpM('${h}')">?</span>`;
@@ -527,21 +537,22 @@ function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';con
   <p><button onclick="recOpen()">${t("推荐风格")}</button></p>`,QH('look'))
  +sec('一句话',t("一句话微调"),`<input id="ltw" aria-label="${t("一句话微调")}" placeholder="${t("例如：再暖一点、天空更蓝、别那么灰")}" onkeydown="if(event.key==='Enter')lookTweak()"><p><button onclick="lookTweak()">${t("试试")}</button></p>
   ${E.said.length||E.unk.length?`<p class="mut small">${E.said.length?t("已调整：")+esc(E.said.map(tweakText).join(t("、"))):''}${E.unk.length?t("　没听懂：{n}（可以换个说法，比如「更亮」「更冷」）",{n:esc(E.unk.join(t("、")))}):''}</p>`:''}<p class="mut small">${t("听懂的话会直接改下面的滑块。")}</p>`)
- +sec('明暗',t("明暗"),rows('明暗'))
- +sec('白平衡与色彩',t("白平衡与色彩"),`<p><button id="wbp" class="${E.pick?'primary':''}" onclick="wbPick(event.detail===0)" title="${t("点一下这个按钮，再点照片里本该是白色或灰色的地方")}">${E.pick?t("在照片上点一处白色或灰色…"):t("白平衡吸管")}</button></p>`+rows('白平衡与色彩'),QH('wb'))
- +sec('曲线',t("曲线"),`<div class="seg" style="margin-bottom:6px">${[['curve',t("亮度")],['curve_r',t("红")],['curve_g',t("绿")],['curve_b',t("蓝")]].map(([k,label])=>`<button class="${CCH===k?'on':''}" ${pressed(CCH===k)} aria-label="${t("{label}曲线",{label})}" onclick="CCH='${k}';edPanel()">${label}${E.t[k]?' ·':''}</button>`).join('')}</div>
+ +toneSections()
+ +sec('效果',t("效果"),rows('效果'))
+ +sec('同步',t("同步"),`<p><button class="full" onclick="lookSync()" ${others?'':'disabled'} title="${t("把这张的风格、强度和所有滑块同步到其他已选照片（裁剪不同步）")}">${t("同步到已选的 {others} 张",{others})}</button></p>
+  <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad"> ${t("按每张适配（实验）")}</label></p>${E.m.length?`<p><label class="mut small" title="${t("天空、主体等会在每张照片上重新识别；画笔和渐变按同样的位置复制")}"><input type="checkbox" id="lmk" checked> ${t("连同蒙版（{n} 个）",{n:E.m.length})}</label></p>`:''}`,QH('sync'))
+ +`<section><button class="full" onclick="edReset()">${t("复位这张（回到这组的默认）")}</button></section>`}
+function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
+ +sec('白平衡与色彩',t("白平衡与色彩"),(E.tool==='mask'?'':`<p><button id="wbp" class="${E.pick?'primary':''}" onclick="wbPick(event.detail===0)" title="${t("点一下这个按钮，再点照片里本该是白色或灰色的地方")}">${E.pick?t("在照片上点一处白色或灰色…"):t("白平衡吸管")}</button></p>`)+rows('白平衡与色彩'),QH('wb'))
+ +sec('曲线',t("曲线"),`<div class="seg" style="margin-bottom:6px">${[['curve',t("亮度")],['curve_r',t("红")],['curve_g',t("绿")],['curve_b',t("蓝")]].map(([k,label])=>`<button class="${CCH===k?'on':''}" ${pressed(CCH===k)} aria-label="${t("{label}曲线",{label})}" onclick="CCH='${k}';edPanel()">${label}${OPS()[k]?' ·':''}</button>`).join('')}</div>
   <canvas id="crv" width="300" height="300" style="width:100%;aspect-ratio:1;background:#111;border-radius:4px;touch-action:none;cursor:crosshair" role="group" tabindex="0" aria-label="${t("曲线，方向键移动控制点，向上翻页和向下翻页切换点，回车加点，删除键删点")}"></canvas>
-  <p class="small mut" style="display:flex;justify-content:space-between"><span>${t("点一下加点，拖动调整，双击删点")}</span><a href="#" onclick="delete E.t[CCH];commit();edPanel();changed();return false">${t("复位")}</a></p>`,QH('curve'))
+  <p class="small mut" style="display:flex;justify-content:space-between"><span>${t("点一下加点，拖动调整，双击删点")}</span><a href="#" onclick="delete OPS()[CCH];commit();edPanel();changed();return false">${t("复位")}</a></p>`,QH('curve'))
  +sec('分色',t("分色调整（HSL）"),`<div class="seg" style="margin-bottom:6px">${HSLM().map(([t],i)=>`<button class="${HSLMODE===i?'on':''}" ${pressed(HSLMODE===i)} onclick="HSLMODE=${i};edPanel()">${t}</button>`).join('')}</div>
   ${BANDS().map(([b,n,c])=>slRow([`hsl.${b}.${HSLMODE}`,n,-100,100,1,HSLM()[HSLMODE][2],HSLMODE===0?`linear-gradient(90deg,${c}88,${c},${c}88)`:HSLMODE===1?`linear-gradient(90deg,#888,${c})`:`linear-gradient(90deg,#222,${c},#eee)`])).join('')}`,QH('hsl'))
  +sec('三区着色',t("三区着色"),ZONES().map(([z,n,h])=>`<p class="small" style="margin:6px 0 0"><b>${n}</b></p>`+slRow([`grade.${z}.0`,t("色相"),0,360,1,1,HUEG],h)+slRow([`grade.${z}.1`,t("浓度"),0,100,1,.01])).join('')
   +slRow(['grade.balance',t("平衡（偏阴影 ↔ 偏高光）"),-100,100,1,.01]),QH('grade'))
  +sec('质感',t("质感"),rows('质感'))
- +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+`<p class="mut small">${t("放大到 100% 看效果更准。")}</p>`)
- +sec('效果',t("效果"),rows('效果'))
- +sec('同步',t("同步"),`<p><button class="full" onclick="lookSync()" ${others?'':'disabled'} title="${t("把这张的风格、强度和所有滑块同步到其他已选照片（裁剪不同步）")}">${t("同步到已选的 {others} 张",{others})}</button></p>
-  <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad"> ${t("按每张适配（实验）")}</label></p>`,QH('sync'))
- +`<section><button class="full" onclick="edReset()">${t("复位这张（回到这组的默认）")}</button></section>`}
+ +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+`<p class="mut small">${t("放大到 100% 看效果更准。")}</p>`)}
 // ---- 白平衡吸管 ----
 function editCurrent(){const p=P,e=E,version=p.active_version;return ()=>PAGE==='edit'&&P===p&&E===e&&P.active_version===version}
 function wbPick(keyboard){
@@ -562,7 +573,7 @@ async function wbSample(p){E.pick=false;setWbCursor();if(p.x<0||p.y<0||p.x>1||p.
  if(r.error){edPanel();return modal(`<p>${esc(r.error)}</p>`)}
  setPv('temp',r.temp);setPv('tint',r.tint);commit();edPanel();changed()}
 // ---- 曲线 ----
-function curvePts(){return (E.t[CCH]||[[0,0],[1,1]]).map(p=>p.slice())}
+function curvePts(){return (OPS()[CCH]||[[0,0],[1,1]]).map(p=>p.slice())}
 function curveFn(pts){const P2=pts.slice().sort((a,b)=>a[0]-b[0]),xs=P2.map(p=>p[0]),ys=P2.map(p=>p[1]),n=xs.length;
  const h=[],d=[];for(let i=0;i<n-1;i++){h.push(xs[i+1]-xs[i]||1e-6);d.push((ys[i+1]-ys[i])/(h[i]))}
  const m=new Array(n);m[0]=d[0];m[n-1]=d[n-2];for(let i=1;i<n-1;i++)m[i]=d[i-1]*d[i]<=0?0:3*(h[i-1]+h[i])/((2*h[i]+h[i-1])/d[i-1]+(h[i]+2*h[i-1])/d[i]);
@@ -584,7 +595,7 @@ function curveDraw(){const c=$('#crv');if(!c||!c.offsetWidth)return;const x=c.ge
   c.dataset.on=1;c.addEventListener('pointerdown',curveDown);c.addEventListener('dblclick',curveDbl);
   c.addEventListener('focus',curveDraw);c.addEventListener('blur',()=>requestAnimationFrame(curveDraw))}}
 function cxy(e){const r=$('#crv').getBoundingClientRect();return [Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,1-(e.clientY-r.top)/r.height))]}
-function curveSet(pts){const id=pts.length===2&&pts.every(([a,b])=>Math.abs(a-b)<1e-3);if(id)delete E.t[CCH];else E.t[CCH]=pts.map(([a,b])=>[+a.toFixed(4),+b.toFixed(4)]);curveDraw();changed()}
+function curveSet(pts){const id=pts.length===2&&pts.every(([a,b])=>Math.abs(a-b)<1e-3);if(id)delete OPS()[CCH];else OPS()[CCH]=pts.map(([a,b])=>[+a.toFixed(4),+b.toFixed(4)]);curveDraw();changed()}
 function curveDown(e){e.preventDefault();const [px,py]=cxy(e);let pts=curvePts().sort((a,b)=>a[0]-b[0]);
  let k=pts.findIndex(([a,b])=>Math.hypot(a-px,b-py)<.04);
  if(k<0){if(pts.length>=12)return;const f=curveFn(pts);pts.push([px,f(px)]);pts.sort((a,b)=>a[0]-b[0]);k=pts.findIndex(p=>p[0]===px)}
@@ -633,12 +644,12 @@ async function recSend(url,body){const p=P,version=p.active_version,id=E.id,open
  if(!fresh.error)Object.assign(P,fresh);E.dirty=false;E.logPending=false;await lookOpen(id,true);return r}
 async function recApply(ids){const p=REC.pick===0?{style:'本色',strength:1}:REC.r.picks[REC.pick-1];
  if(ids.length===1&&ids[0]===E.id){E.style=p.style;E.s=p.strength;commit();edPanel();changed();closeM();return}
- const r=await recSend('/api/recommend/apply',{ids,style:p.style,strength:p.strength});if(!r)return;REC.before=r.before;
+ const r=await recSend('/api/recommend/apply',{ids,style:p.style,strength:p.strength});if(!r)return;REC.before=r.before;REC.logged=r.logged;
  showM(`<h2>${t("已用在 {n} 张照片上",{n:r.n})}</h2><p class="mut">${t("只换了风格，每张自己的滑块和裁剪都没动。")}</p><p class="row"><button onclick="recUndo()">${t("撤销")}</button><span class="sp"></span><button class="primary" onclick="closeM()">${t("好")}</button></p>`)}
-async function recUndo(){if(await recSend('/api/recommend/restore',{before:REC.before}))closeM()}
+async function recUndo(){if(await recSend('/api/recommend/restore',{before:REC.before,logged:REC.logged}))closeM()}
 function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();changed()}
 // ---- 撤销、保存 ----
-const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.crop});
+const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.crop,m:E.m});
 function changed(){E.dirty=true;clearTimeout(E.rt);E.rt=setTimeout(()=>edLoad(false),90);saveSoon()}
 function commit(){const s=snap();if(E.hist[E.hist.length-1]!==s){E.hist.push(s);if(E.hist.length>80)E.hist.shift();E.redo=[]}}
 function restore(s){const o=JSON.parse(s),geo=JSON.stringify(o.crop)!==JSON.stringify(E.crop);Object.assign(E,o);E.dirty=true;saveSoon();edPanel();edLoad(geo)}
@@ -649,7 +660,7 @@ async function edSave(log){if(!E)return false;
  const p=P,e=E,id=e.id,version=p.active_version,current=editCurrent();clearTimeout(e.sv);
  // 同一张照片的自动保存和离开时保存按顺序写入。
  while(e.saving){if(!(await e.saving)||!current())return false}
- const state=snap(),{style,s,t:tweak,crop}=JSON.parse(state),ed={style,strength:s,tweak};if(crop)ed.crop=crop;
+ const state=snap(),{style,s,t:tweak,crop,m}=JSON.parse(state),ed={style,strength:s,tweak};if(crop)ed.crop=crop;if(m&&m.length)ed.masks=m;
  e.saving=(async()=>{
   let msg='';
   try{
@@ -675,17 +686,17 @@ async function edSave(log){if(!E)return false;
  try{return await e.saving}finally{e.saving=null}}
 async function edLeave(){if(!E)return true;if(E.tool==='crop')cropDone(true);
  return !(E.dirty||E.logPending)||(await edSave(true)&&!E.dirty)}
-function edReset(){const d=P.version_default||{},g=!!E.crop;E.style=d.style||'本色';E.s=d.strength??1;E.t={};E.crop=null;E.said=[];E.unk=[];commit();edPanel();changed();if(g)edLoad(true)}
+function edReset(){const d=P.version_default||{},g=!!E.crop;E.style=d.style||'本色';E.s=d.strength??1;E.t={};E.crop=null;E.m=[];E.mk='';E.mp='';E.said=[];E.unk=[];commit();edPanel();changed();if(g)edLoad(true)}
 async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const current=editCurrent(),r=await api('/api/tweak',{text:v,ops:E.t,shot:E.id});
  if(!current())return;
  if(r.error)return modal(`<p>${esc(r.error)}</p>`);
  E.t=r.ops;E.said=E.said.concat(r.understood);E.unk=r.unknown;commit();edPanel();changed()}
 async function lookSync(){const back=dialogOpener(),tg=P.selected.filter(i=>i!==E.id);if(!tg.length)return modal(`<p>${t("先在「选片」里选中要同步的照片。")}</p>`);
- const adapt=!!($('#lad')&&$('#lad').checked),project=P.id,src=E.id,version=P.active_version,edit=editCurrent(),m=MODAL;
+ const masks=!!($('#lmk')&&$('#lmk').checked),adapt=!!($('#lad')&&$('#lad').checked),project=P.id,src=E.id,version=P.active_version,edit=editCurrent(),m=MODAL;
  if(!(await edSave(true))||!edit()||E.dirty||MODAL!==m)return;
  showM(`<h2>${t("同步中…")}</h2>`,null,back);
  const inModal=modalCurrent(),current=()=>inModal()&&edit();
- const r=await api('/api/sync',{project,src,targets:tg,adapt,version});if(!current())return;
+ const r=await api('/api/sync',{project,src,targets:tg,adapt,masks,version});if(!current())return;
  if(r.error)return modal(`<p>${esc(r.error)}</p>`);
  const poll=async()=>{if(!current())return;const s=await api('/api/import/status?job='+r.job);if(!current())return;
   const said=s.said&&s.said.length?`<p>${t("我理解你想要：")}<b>${esc(s.said.join(t("、")))}</b></p>`:'';
@@ -706,7 +717,8 @@ function splitDrag(e){e.preventDefault();e.stopPropagation();const r=$('#stage')
 // ---- 裁剪与拉直 ----
 const RAT=()=>[['orig',t("原比例")],['free',t("自由")],['1:1','1:1'],['4:5','4:5'],['3:2','3:2'],['2:3','2:3'],['16:9','16:9'],['9:16','9:16']];
 const cp=o=>Object.assign({},o);
-function setTool(t){if(!E)return;if(E.tool==='crop'){cropDone();return}
+function setTool(t){if(!E)return;if(E.tool==='crop'){cropDone();if(t!=='mask')return}
+ if(t==='mask'||E.tool==='mask'){E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;edPanel();maskAfter();maskOverlay();if(t==='mask')firstTime('mask');if(t!=='crop')return}
  if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.tool='crop';E.ai=null;hold(false);edPanel();edLoad(true);firstTime('crop')}}
 function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999)E.crop=null;E.tool='tone';
  if(JSON.stringify(E.crop)!==JSON.stringify(E.c0)){commit();E.dirty=true;saveSoon()}if(!silent){edPanel();edLoad(true)}else cropDraw()}
@@ -802,10 +814,12 @@ function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=
  if((e.ctrlKey||e.metaKey)&&(k==='y'||k==='Y')){e.preventDefault();redo();return}
  if(e.ctrlKey||e.metaKey||e.altKey)return;
  if(E.tool==='crop'){if(k==='Enter'){e.preventDefault();cropDone()}else if(k==='Escape')cropCancel();else if(k==='r'||k==='R')cropDone();return}
+ if(E.tool==='mask'&&maskKey(e)){e.preventDefault();return}
  if(k==='ArrowRight'||k==='ArrowLeft'){if(tag==='INPUT')return;e.preventDefault();lookStep(k==='ArrowRight'?1:-1)}
  else if(k==='\\'){e.preventDefault();hold(true)}
  else if(k==='y'||k==='Y')cmpToggle();
  else if(k==='r'||k==='R')setTool('crop');
+ else if(k==='m'||k==='M')setTool('mask');
  else if(k==='z'||k==='Z'){Z.fit?zoom100():zoomFit()}
  else if(k===' '){e.preventDefault();edSel()}
  else if(k==='Escape')goPage('cull');

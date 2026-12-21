@@ -19,8 +19,12 @@ def choices(events: list[dict]) -> list[dict]:
     last = {}
     for e in events:
         if e.get("kind") == "style_choice" and "shot" in e:
-            last[int(e["shot"])] = {**e, "style": RENAMED.get(e.get("style"), e.get("style"))}
-    return list(last.values())
+            last.setdefault(int(e["shot"]), []).append({**e, "style": RENAMED.get(e.get("style"), e.get("style"))})
+        elif e.get("kind") == "style_undo":              # 撤销了整组套用：不算你的选择
+            for sid in e.get("shots", []):
+                if last.get(int(sid)):
+                    last[int(sid)].pop()
+    return [v[-1] for v in last.values() if v]
 
 
 def suggest(e: np.ndarray, past_E: np.ndarray, past: list[dict], k: int = 7) -> list[dict]:

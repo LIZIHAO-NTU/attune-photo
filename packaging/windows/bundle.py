@@ -6,7 +6,7 @@ from importlib import metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WEB = ("index.html", "app.css", "app.js", "icon.svg")
+WEB = ("index.html", "app.css", "app.js", "masks.js", "icon.svg")
 DIRECTML = os.environ.get("ATTUNE_BUILD_DIRECTML") == "1"
 
 

@@ -43,7 +43,7 @@ const context = vm.createContext({
 });
 context.window = context;
 const app = path.join(__dirname, '..', 'attune', 'web', 'app.js');
-vm.runInContext(fs.readFileSync(app, 'utf8'), context, {filename: app});
+for (const f of [path.join(path.dirname(app), 'masks.js'), app]) vm.runInContext(fs.readFileSync(f, 'utf8'), context, {filename: f});
 
 function fixture() {
   const project = (id, version = 'v1') => ({id, active_version: version,

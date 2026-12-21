@@ -111,7 +111,7 @@ def test_web_files():
     assert '<link rel="stylesheet" href="/web/app.css">' in html
     assert '<script src="/web/app.js"></script>' in html
     assert 'href="/web/icon.svg"' in html
-    for name in ("app.css", "app.js", "icon.svg"):
+    for name in ("app.css", "app.js", "masks.js", "icon.svg"):
         assert (WEB / name).read_bytes().strip()
 
 

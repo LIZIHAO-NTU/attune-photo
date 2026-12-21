@@ -202,10 +202,15 @@ class ExportJob(Job):
         else:
             x = app.base_render(sid, need, cache=False)
         aspect = x.shape[1] / x.shape[0]
+        full = x
         x = G.apply(x, geo)   # 先裁剪 / 拉直，和预览一致
         if ov.get("delta") is not None:
             from .nine import apply_delta
             x = apply_delta(x, np.asarray(ov["delta"], np.float32))
+        if c and c.get("masks"):
+            from . import masks as M
+            x = M.apply(x, c["masks"], full, geo, app.finder)
+        del full
         if c and c["style"] != "本色":
             try:
                 x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))

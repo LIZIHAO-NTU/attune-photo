@@ -38,7 +38,7 @@ const context = vm.createContext({
   }
 });
 context.window = context;
-vm.runInContext(fs.readFileSync(path.join(web,'app.js'),'utf8'), context);
+for (const f of ['masks.js','app.js']) vm.runInContext(fs.readFileSync(path.join(web,f),'utf8'), context);
 async function check() {
   assert.match($('#mb').innerHTML,/中文.*English/);
   assert.match($('#mb').innerHTML,/value="en" checked/);

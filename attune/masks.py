@@ -128,7 +128,7 @@ def paint(strokes, H: int, W: int, lab=None) -> np.ndarray:
             t = t * _like(lab, pts, slice(y0, y1), slice(x0, x1))
         t = t * s["f"]
         box = a[y0:y1, x0:x1]
-        box[:] = box * (1 - t) if s["e"] else box + (1 - box) * t
+        box[:] = np.maximum(0, box - t) if s["e"] else box + (1 - box) * t   # 擦除直接扣掉，不留一圈边
     return a
 
 

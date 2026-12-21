@@ -119,11 +119,12 @@ class SyncJob(Job):
     """从发起同步时的版本读取调整，完成后只写回这个版本。"""
 
     def __init__(self, app, pid: str, src: int, targets: list[int], adapt: bool = False,
-                 version: str | None = None):
+                 version: str | None = None, masks: bool = False):
         """adapt=False（默认）：照搬参数。在开发者 240 对真实修图上，照搬最接近本人的修法；
         按意图适配是实验选项（见待办文档里的评测）。"""
         from .server import job_app
         self.app, self.pid, self.src, self.adapt = job_app(app), pid, int(src), adapt
+        self.masks = masks          # 连同蒙版：天空、主体这类选区会在每张照片上重新识别
         self.targets = [int(t) for t in targets if int(t) != int(src)]
         rec = app.projects.get(pid)
         require_shots(rec, [self.src, *self.targets])
@@ -160,6 +161,9 @@ class SyncJob(Job):
                     old = edits.get(str(sid)) or {}
                     if old.get("crop"):                     # 裁剪是每张自己的，不跟着同步
                         ed = dict(ed, crop=old["crop"])
+                    ms = e.get("masks") if self.masks else old.get("masks")
+                    if ms:
+                        ed = dict(ed, masks=ms)
                     edits[str(sid)] = ed
 
             app.projects.update(self.pid, write_edits)

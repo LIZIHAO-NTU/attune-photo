@@ -133,6 +133,8 @@ class App:
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
         self._base_cache = {}
+        self._drafts = {}
+        self._finder = None
 
     # ---------- 档案 / 风格 ----------
     def switch_profile(self, name: str, create=False):
@@ -555,17 +557,19 @@ class App:
             groups.update({p["id"]: p.get("group") for p in rec.get("picks", [])})
 
         self.projects.update(pid, change)
-        logged = set()
+        logged, shots = set(), []
         for sid in ids:                      # 一次套用整组只算一次选择，每组相似照片记一张
             g = groups.get(sid)
             if g is None or g not in logged:
                 logged.add(g)
+                shots.append(sid)
                 self.profile.log("style_choice", shot=sid, style=style, strength=strength, tweak={})
-        return dict(ok=True, n=len(ids), before=before)
+        return dict(ok=True, n=len(ids), before=before, logged=shots)
 
-    def restore_edits(self, pid: str, before: dict, version: str) -> dict:
+    def restore_edits(self, pid: str, before: dict, version: str, logged=()) -> dict:
         """撤销一次套用：放回原来的调整，原来没调过的恢复成没调过。"""
         from . import geometry as G
+        from . import masks as M
         from . import versions as V
 
         def change(rec):
@@ -577,16 +581,89 @@ class App:
                     continue
                 ed = dict(style=str(e.get("style", "本色")), strength=float(e.get("strength", 1.0)), tweak=_clean_ops(e.get("tweak")))
                 c = G.clean(e.get("crop"))
-                edits[str(int(k))] = dict(ed, crop=c) if c else ed
+                ms = M.clean(e.get("masks"), _clean_ops)
+                edits[str(int(k))] = dict(ed, **({"crop": c} if c else {}), **({"masks": ms} if ms else {}))
 
         self.projects.update(pid, change)
+        if logged:
+            self.profile.log("style_undo", shots=[int(i) for i in logged])
         return dict(ok=True)
 
-    def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
-             crop: dict | None = None) -> bytes:
+    # ---------- 蒙版 ----------
+    @property
+    def finder(self):
+        if self._finder is None:
+            from .segment import Finder
+            self._finder = Finder()
+        return self._finder
+
+    def mask_draft(self, masks) -> dict:
+        """界面把蒙版放在这里换一个短编号，预览地址里只带编号（笔触太长，放不进地址）。"""
+        import hashlib
+        from . import masks as M
+        ms = M.clean(masks, _clean_ops)
+        token = hashlib.sha1(json.dumps(ms, sort_keys=True).encode()).hexdigest()[:16]
+        with _CACHE_LOCK:
+            self._drafts.pop(token, None)
+            self._drafts[token] = ms
+            while len(self._drafts) > 60:
+                self._drafts.pop(next(iter(self._drafts)))
+        return dict(token=token)
+
+    def drafted(self, token: str | None) -> list[dict]:
+        if not token:
+            return []
+        with _CACHE_LOCK:
+            return self._drafts[token]
+
+    def mask_image(self, sid: int, token: str, mask: str, part: str | None, size: int, crop: dict | None) -> bytes:
+        """选区的灰度图，界面用它显示红色覆盖。part：只看其中一个部分。"""
         from . import geometry as G
+        from . import masks as M
+        m = next(m for m in self.drafted(token) if m["id"] == mask)
+        if part:
+            m = dict(m, invert=False, parts=[dict(p, mode="add", on=True) for p in m["parts"] if p["id"] == part])
+        pic = M.Picture(self.base_render(sid, size), self.finder)
+        problems = []
+        a = np.rint(np.clip(G.apply(pic.alpha(m, problems), crop), 0, 1) * 255).astype(np.uint8)
+        rgba = np.zeros((*a.shape, 4), np.uint8)
+        rgba[..., 3] = a
+        rgba[..., :3] = 255
+        buf = io.BytesIO()
+        Image.fromarray(rgba).save(buf, "PNG", compress_level=1)
+        return buf.getvalue()
+
+    def mask_check(self, sid: int, token: str) -> list[dict]:
+        """每个部分选中了多大面积，以及哪些算不出来。"""
+        from . import masks as M
+        pic = M.Picture(self.base_render(sid, 1400), self.finder)
+        out = []
+        for m in self.drafted(token):
+            for p in m["parts"]:
+                r = dict(mask=m["id"], part=p["id"], area=0.0)
+                try:
+                    r["area"] = round(float(M._part_alpha(p, pic.work, pic.stamp, pic.find)[0].astype(np.float32).mean()), 4)
+                except M.Unavailable as e:
+                    r["error"] = str(e)
+                out.append(r)
+        return out
+
+    def mask_sample(self, sid: int, x: float, y: float) -> list[float]:
+        """颜色范围：吸取一小块的平均颜色（没裁剪的照片上的位置）。"""
+        im = self.base_render(sid, 1400)
+        H, W = im.shape[:2]
+        cx, cy = round(min(max(x, 0), 1) * (W - 1)), round(min(max(y, 0), 1) * (H - 1))
+        return [round(float(v), 4) for v in im[max(0, cy - 3):cy + 4, max(0, cx - 3):cx + 4].reshape(-1, 3).mean(0)]
+
+    def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
+             crop: dict | None = None, masks: list | None = None) -> bytes:
+        from . import geometry as G
+        from . import masks as M
         from .styles import apply, apply_ops
-        x = G.apply(self.base_render(sid, size), crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
+        full = self.base_render(sid, size)
+        x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
+        if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
+            x = M.apply(x, masks, full, crop, self.finder)
         if style and style != "本色":
             x = apply(x, self.find_style(style), strength)
         if tweak:
@@ -851,7 +928,16 @@ def make_handler(app: App):
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    w, ops, c), "image/jpeg", no_cache=True)
+                                                    w, ops, c, app.drafted(q.get("m", [""])[0])), "image/jpeg", no_cache=True)
+                if u.path.startswith("/mask/"):
+                    from . import geometry as G
+                    c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
+                    return self._send(200, app.mask_image(int(u.path.split("/")[2]), q["m"][0], q["k"][0], q.get("p", [None])[0],
+                                                          max(200, min(1400, int(q.get("w", ["1000"])[0]))), c), "image/png", no_cache=True)
+                if u.path == "/api/mask/kinds":
+                    return self._json(app.finder.kinds())
+                if u.path == "/api/mask/sample":
+                    return self._json({"color": app.mask_sample(int(q["id"][0]), float(q["x"][0]), float(q["y"][0]))})
                 if u.path.startswith("/orig/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
@@ -1017,6 +1103,10 @@ def make_handler(app: App):
                         return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")))})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/mask/draft":
+                    return self._json(app.mask_draft(b.get("masks")))
+                if u.path == "/api/mask/check":
+                    return self._json({"parts": app.mask_check(int(b["shot"]), b["token"])})
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
                     from . import geometry as G
@@ -1024,12 +1114,15 @@ def make_handler(app: App):
                     pid, sid = b["project"], int(b["shot"])
                     ed = dict(style=str(b["style"]), strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
                     c = G.clean(b.get("crop"))
+                    from . import masks as M
+                    ms = M.clean(b.get("masks"), _clean_ops)
+                    full = dict(ed, **({"crop": c} if c else {}), **({"masks": ms} if ms else {}))
 
                     def save_edit(rec):
                         require_shots(rec, [sid])
                         if "version" in b and not b["version"]:
                             raise KeyError("version")
-                        V.set_edit(rec, sid, dict(ed, crop=c) if c else ed, b.get("version"))
+                        V.set_edit(rec, sid, full, b.get("version"))
 
                     try:
                         app.projects.update(pid, save_edit)
@@ -1047,7 +1140,7 @@ def make_handler(app: App):
                         if u.path.endswith("apply"):
                             return self._json(app.apply_style(b["project"], b["ids"], str(b["style"]),
                                                               float(b.get("strength", 1.0)), b["version"]))
-                        return self._json(app.restore_edits(b["project"], b["before"], b["version"]))
+                        return self._json(app.restore_edits(b["project"], b["before"], b["version"], b.get("logged") or ()))
                     except KeyError:
                         return self._json({"error": t("这个调色版本或风格已不存在，请刷新项目后再试")}, 409)
                 if u.path.startswith("/api/version/"):
@@ -1078,7 +1171,8 @@ def make_handler(app: App):
                     pid, src = b["project"], int(b["src"])
                     targets = [int(x) for x in b.get("targets", [])]
                     try:
-                        job = SyncJob(app, pid, src, targets, bool(b.get("adapt")), version=b.get("version"))
+                        job = SyncJob(app, pid, src, targets, bool(b.get("adapt")), version=b.get("version"),
+                                      masks=bool(b.get("masks")))
                     except KeyError:
                         return self._json({"error": t("这个调色版本已不存在，请刷新项目后再试")}, 409)
                     return self._json({"job": app._start_job(job)})
