@@ -82,5 +82,6 @@ def test_panorama_job_adds_a_16bit_photo_to_the_project():
         assert len(v["items"]) == 4 and s["shot"] in v["selected"]
         assert any(i["id"] == s["shot"] and i["time"].startswith("2026-01-02") for i in v["items"])
         assert request(f"/thumb/{s['shot']}?s=200", mime="image/jpeg")[:2] == b"\xff\xd8"
+        assert request("/api/pano/suggest", {"project": pid})["runs"] == runs     # 合成出来的那张不混进建议
         bad = request("/api/pano", {"project": pid, "ids": [runs[0][0]]}, status=400)
         assert "2" in bad["error"]

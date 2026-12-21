@@ -184,6 +184,8 @@ def suggest(app, pid: str) -> list[list[int]]:
         rows = [dict(r) for r in app.cat.db.execute(
             f"SELECT id, shot_time AS time, focal, exposure, fnum, iso, model, width, height, jpg, raw FROM shots "
             f"WHERE id IN ({','.join(map(str, ids))}) ORDER BY shot_time, subsec, stem")]
+    from .benshe import is_merged
+    rows = [r for r in rows if not is_merged(r["jpg"] or r["raw"] or "")]     # 合成出来的那张不再算进去
     out = []
     for run in candidates(rows):
         frames = [r for r in rows if r["id"] in run]
