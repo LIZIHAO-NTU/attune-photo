@@ -332,6 +332,29 @@ function fixture() {
         assert.equal(X.custom, size);
       }
     },
+    async history_labels_and_jump() {
+      await startEdit();
+      E.hist = []; E.redo = []; E.t = {}; commit();
+      E.t = {exposure: 0.3}; commit();
+      E.t = {exposure: 0.3, contrast: 0.2}; commit();
+      E.m = [{id: 'm', parts: []}]; commit();
+      assert.deepEqual(E.hist.map((s, i) => histLabel(E.hist[i - 1], s)), ['打开时', '曝光 0.30', '对比度 20', '蒙版']);
+      histGo(1);
+      assert.deepEqual(E.t, {exposure: 0.3});
+      assert.equal(E.hist.length, 2);
+      assert.equal(E.redo.length, 2);
+      redo();
+      assert.deepEqual(E.t, {exposure: 0.3, contrast: 0.2});
+      histGo(9);
+      assert.equal(E.hist.length, 3);
+    },
+    mask_hint_offers_learned_sky() {
+      MHINT = {sky_inv: {ops: {exposure: 0.25, dehaze: 0.1}, n: 4}};
+      const m = {ops: {}, invert: true, parts: [{kind: 'sky', on: true}]};
+      assert.match(maskHint(m), /曝光 \+0\.25、去除薄雾 \+10（4 张）/);
+      assert.equal(maskHint({...m, invert: false}), '');
+      assert.equal(maskHint({...m, ops: {exposure: 1}}), '');
+    },
     async export_requires_an_output() {
       startExport();
       xSetFmt('none');

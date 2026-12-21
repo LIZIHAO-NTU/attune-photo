@@ -77,6 +77,14 @@ def test_background_migration_leaves_new_modal_alone():
     _web_regression("background_migration_leaves_new_modal_alone")
 
 
+def test_history_labels_and_jump():
+    _web_regression("history_labels_and_jump")
+
+
+def test_mask_hint_offers_learned_sky():
+    _web_regression("mask_hint_offers_learned_sky")
+
+
 def test_closed_import_stays_on_current_project():
     _web_regression("closed_import_stays_on_current_project")
 
