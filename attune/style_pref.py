@@ -33,7 +33,7 @@ def suggest(e: np.ndarray, past_E: np.ndarray, past: list[dict], k: int = 7) -> 
     if w.sum() <= 0:
         return []
     vote, stren = defaultdict(float), defaultdict(list)
-    for i, wi in zip(idx, w):
+    for i, wi in zip(idx[w > 0], w[w > 0]):
         vote[past[i]["style"]] += wi
         stren[past[i]["style"]].append((wi, past[i].get("strength", 1.0)))
     tot = sum(vote.values())

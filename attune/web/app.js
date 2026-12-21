@@ -523,7 +523,8 @@ function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';con
  return sec('风格',t("风格"),`<div class="styles">${STY.map(s=>`<button class="sty ${s.name===E.style?'on':''}" title="${esc(styleNote(s.note))}" ${pressed(s.name===E.style)} onclick="setStyle(${esc(JSON.stringify(s.name))})">${esc(styleName(s.name))}</button>`).join('')}</div>
   ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>${t("强度")}</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="${t("风格强度")}" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed()" onchange="commit()"></div>`:''}
   <p class="mut small">${esc(styleNote(note))}</p>
-  ${E.hint&&E.hint.length?`<p class="mut small">${t("类似的画面你常用：{n}",{n:E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${t("{style}（{m}%）",{style:esc(styleName(h.style)),m:Math.round(h.share*100)})}</a>`).join(t("、"))})}</p>`:''}`,QH('look'))
+  ${E.hint&&E.hint.length?`<p class="mut small">${t("类似的画面你常用：{n}",{n:E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${t("{style}（{m}%）",{style:esc(styleName(h.style)),m:Math.round(h.share*100)})}</a>`).join(t("、"))})}</p>`:''}
+  <p><button onclick="recOpen()">${t("推荐风格")}</button></p>`,QH('look'))
  +sec('一句话',t("一句话微调"),`<input id="ltw" aria-label="${t("一句话微调")}" placeholder="${t("例如：再暖一点、天空更蓝、别那么灰")}" onkeydown="if(event.key==='Enter')lookTweak()"><p><button onclick="lookTweak()">${t("试试")}</button></p>
   ${E.said.length||E.unk.length?`<p class="mut small">${E.said.length?t("已调整：")+esc(E.said.map(tweakText).join(t("、"))):''}${E.unk.length?t("　没听懂：{n}（可以换个说法，比如「更亮」「更冷」）",{n:esc(E.unk.join(t("、")))}):''}</p>`:''}<p class="mut small">${t("听懂的话会直接改下面的滑块。")}</p>`)
  +sec('明暗',t("明暗"),rows('明暗'))
@@ -610,6 +611,31 @@ function curveKey(key,dx,dy,step){
  if(change){curveSet(pts);commit()}else curveDraw();
  const [x,y]=pts[i];$('#edstatus').textContent=t("第 {n} 个控制点，共 {m} 个，输入 {k}%，输出 {extra}%",{n:i+1,m:pts.length,k:Math.round(x*100),extra:Math.round(y*100)});
  return true}
+// ---- 推荐风格：看几张小样，挑一个，用在这张、这一组或已选的照片上 ----
+let REC=null;
+async function recOpen(skip=[],ids){const back=dialogOpener(),edit=editCurrent();if(!skip.length&&(!(await edSave(false))||!edit()))return;
+ const it=P.items.find(i=>i.id===E.id),group=it&&it.group!=null?P.items.filter(i=>i.group===it.group&&i.status!=='reject').map(i=>i.id):[E.id];
+ if(!group.includes(E.id))group.push(E.id);ids=ids||group;
+ showM(`<h2>${t("推荐风格")}</h2><p class="mut">${t("正在看这组照片…")}</p>`,null,back);const open=modalCurrent();
+ let r;try{r=await api('/api/recommend',{project:P.id,ids,skip})}catch{r={error:t("没有连上软件，请重试。")}}
+ if(!open()||!edit())return;if(r.error)return modal(`<p>${esc(r.error)}</p>`);
+ REC={r,ids,group,skip,pick:null};recDraw()}
+const recURL=p=>`/look/${E.id}?style=${enc(p.style)}&s=${p.strength}`+geoQ()+'&w=520';
+function recDraw(){const {r,group,skip}=REC,cur=[{style:'本色',strength:1,why:t("默认的自然效果")},...r.picks],sel=P.selected.length;
+ renderM(`<h2>${t("推荐风格")}</h2><p class="mut small">${r.learned?t("按你过去给相似画面选的风格来推荐。"):t("还没学到你的口味，先给这种画面的常见搭配。你选得越多，推荐越像你。")}${r.mixed?t("这几张照片的光线差别比较大，建议分开选。"):''}</p>
+  <div class="recs">${cur.map((p,i)=>`<button class="rec ${REC.pick===i?'on':''}" ${pressed(REC.pick===i)} data-focus="rec-${i}" onclick="REC.pick=${i};recDraw()"><img src="${esc(recURL(p))}" alt=""><b>${esc(styleName(p.style))}</b><span class="mut small">${esc(p.why)}</span></button>`).join('')}</div>
+  <p class="row">${REC.pick==null?`<span class="mut">${t("点一张小样选中它")}</span>`:`<button class="primary" onclick="recApply([E.id])">${t("用在这张")}</button>${group.length>1?`<button onclick="recApply(REC.group)">${t("用在这一组（{n} 张）",{n:group.length})}</button>`:''}${sel>1?`<button onclick="recApply(P.selected)">${t("用在已选（{n} 张）",{n:sel})}</button>`:''}`}
+  <span class="sp"></span>${r.more||skip.length?`<button onclick="recOpen(${r.more?`[...REC.skip,...REC.r.picks.map(p=>p.style)]`:'[]'},REC.ids)">${r.more?t("换一批"):t("回到第一批")}</button>`:''}<button onclick="closeM()">${t("取消")}</button></p>`,null)}
+async function recSend(url,body){const p=P,version=p.active_version,id=E.id,open=modalCurrent(),edit=editCurrent();
+ let r;try{r=await api(url,{project:p.id,version,...body})}catch{r={error:t("没有连上软件，请重试。")}}
+ if(!open()||!edit())return null;if(r.error){modal(`<p>${esc(r.error)}</p>`);return null}
+ const fresh=await api('/api/project?id='+encodeURIComponent(p.id));if(!open()||!edit())return null;
+ if(!fresh.error)Object.assign(P,fresh);E.dirty=false;E.logPending=false;await lookOpen(id,true);return r}
+async function recApply(ids){const p=REC.pick===0?{style:'本色',strength:1}:REC.r.picks[REC.pick-1];
+ if(ids.length===1&&ids[0]===E.id){E.style=p.style;E.s=p.strength;commit();edPanel();changed();closeM();return}
+ const r=await recSend('/api/recommend/apply',{ids,style:p.style,strength:p.strength});if(!r)return;REC.before=r.before;
+ showM(`<h2>${t("已用在 {n} 张照片上",{n:r.n})}</h2><p class="mut">${t("只换了风格，每张自己的滑块和裁剪都没动。")}</p><p class="row"><button onclick="recUndo()">${t("撤销")}</button><span class="sp"></span><button class="primary" onclick="closeM()">${t("好")}</button></p>`)}
+async function recUndo(){if(await recSend('/api/recommend/restore',{before:REC.before}))closeM()}
 function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();changed()}
 // ---- 撤销、保存 ----
 const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.crop});

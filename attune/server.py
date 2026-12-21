@@ -499,6 +499,89 @@ class App:
             return []
         return suggest(e[0], Ep, past)
 
+    def recommend_styles(self, pid: str, ids: list[int], skip=()) -> dict:
+        """给这几张照片推荐两三个风格。只看缩略图和你自己的选择记录，不改动任何调整。"""
+        from . import recommend as R
+        from .sharing import load_styles
+        from .style_pref import choices
+        from .styles import BUILTIN
+        ids = list(dict.fromkeys(int(i) for i in ids))
+        if not ids:
+            raise ValueError(t("请先选择照片"))
+        require_shots(self.projects.get(pid), ids)
+        sample = [ids[round(i * (len(ids) - 1) / 11)] for i in range(12)] if len(ids) > 12 else ids
+        with self.cat.lock:
+            meta = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, sample))})")}
+        scenes = []
+        for sid in sample:
+            try:
+                with Image.open(io.BytesIO(self.thumb(sid, 440))) as im:
+                    x = np.asarray(im.convert("RGB").resize((240, 160)), np.float32) / 255
+            except (OSError, ValueError):
+                continue                     # 单张读不出来不影响其他照片
+            scenes.append(R.scene(x, R.exposure_value(meta[sid])))
+        profile = self.profile
+        available = {s.name for s in [*BUILTIN, *load_styles(profile)]}
+        past = [p for p in choices(profile.read_events()) if p["style"] in available]
+        mine = []
+        if past:
+            with self.cat.lock:
+                have = {r[0] for r in self.cat.db.execute("SELECT id FROM features WHERE length(emb)>2")}
+                past = [p for p in past if p["shot"] in have]
+                known = [i for i in sample if i in have]
+                if past and known:
+                    Ep, _ = self.cat.features([p["shot"] for p in past])
+                    E, _ = self.cat.features(known)
+            if past and known:
+                mine = R.personal(E, Ep, past)
+        out = R.recommend(scenes, mine, available, skip)
+        return dict(out, n=len(ids), picks=[dict(p, why=t(p["why"])) for p in out["picks"]])
+
+    def apply_style(self, pid: str, ids: list[int], style: str, strength: float, version: str) -> dict:
+        """把一个风格用到几张照片上，保留每张自己的滑块和裁剪。返回原来的调整，供撤销。"""
+        from . import versions as V
+        ids = list(dict.fromkeys(int(i) for i in ids))
+        strength = float(np.clip(strength, 0, 1.5))
+        if style != "本色":
+            self.find_style(style)
+        before, groups = {}, {}
+
+        def change(rec):
+            require_shots(rec, ids)
+            edits = V.get(rec, version)["edits"]
+            for sid in ids:
+                before[str(sid)] = edits.get(str(sid))
+                V.set_edit(rec, sid, dict(V.edit_of(rec, sid, version), style=style, strength=strength), version)
+            groups.update({p["id"]: p.get("group") for p in rec.get("picks", [])})
+
+        self.projects.update(pid, change)
+        logged = set()
+        for sid in ids:                      # 一次套用整组只算一次选择，每组相似照片记一张
+            g = groups.get(sid)
+            if g is None or g not in logged:
+                logged.add(g)
+                self.profile.log("style_choice", shot=sid, style=style, strength=strength, tweak={})
+        return dict(ok=True, n=len(ids), before=before)
+
+    def restore_edits(self, pid: str, before: dict, version: str) -> dict:
+        """撤销一次套用：放回原来的调整，原来没调过的恢复成没调过。"""
+        from . import geometry as G
+        from . import versions as V
+
+        def change(rec):
+            require_shots(rec, [int(k) for k in before])
+            edits = V.get(rec, version)["edits"]
+            for k, e in before.items():
+                if e is None:
+                    edits.pop(str(int(k)), None)
+                    continue
+                ed = dict(style=str(e.get("style", "本色")), strength=float(e.get("strength", 1.0)), tweak=_clean_ops(e.get("tweak")))
+                c = G.clean(e.get("crop"))
+                edits[str(int(k))] = dict(ed, crop=c) if c else ed
+
+        self.projects.update(pid, change)
+        return dict(ok=True)
+
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
              crop: dict | None = None) -> bytes:
         from . import geometry as G
@@ -955,6 +1038,18 @@ def make_handler(app: App):
                     if b.get("log", True):          # 拖滑块时的自动保存不记录，离开这张时记一次
                         app.profile.log("style_choice", shot=sid, **ed)
                     return self._json({"ok": True})
+                if u.path == "/api/recommend":
+                    return self._json(app.recommend_styles(b["project"], b["ids"], b.get("skip") or ()))
+                if u.path in ("/api/recommend/apply", "/api/recommend/restore"):
+                    try:
+                        if not b.get("version"):
+                            raise KeyError("version")
+                        if u.path.endswith("apply"):
+                            return self._json(app.apply_style(b["project"], b["ids"], str(b["style"]),
+                                                              float(b.get("strength", 1.0)), b["version"]))
+                        return self._json(app.restore_edits(b["project"], b["before"], b["version"]))
+                    except KeyError:
+                        return self._json({"error": t("这个调色版本或风格已不存在，请刷新项目后再试")}, 409)
                 if u.path.startswith("/api/version/"):
                     from . import versions as V
                     act = u.path.rsplit("/", 1)[1]
