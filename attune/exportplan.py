@@ -59,6 +59,8 @@ def clean(plan: dict | None) -> dict:
             v = v if v in ("none", "screen", "print") else "none"
         elif k in ("xmp", "sub"):
             v = bool(v)
+        elif k in ("artist", "copyright") and not isinstance(v, str):
+            continue
         else:
             v = outfmt._clean_text(str(v), 400 if k == "base" else 200)
         p[k] = v
@@ -94,7 +96,7 @@ class Plans:
             raise ValueError("给这个方案起个名字")
         d = self.read()
         d["saved"] = [s for s in d["saved"] if s["name"] != name] + [dict(name=name, plan=clean(plan))]
-        if len(d["saved"]) > 30:
+        if len(d["saved"]) > 30:   # 不悄悄删掉用户的老方案，让用户自己决定删哪个
             raise ValueError("方案太多了（最多 30 个），先删掉一些")
         self._write(d)
 
