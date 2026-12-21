@@ -27,7 +27,8 @@ from .projects import Projects
 
 _LOCK = threading.Lock()
 _WEB_DIR = Path(__file__).with_name("web")
-_WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+_WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript",
+              ".svg": "image/svg+xml"}
 
 _TWEAK_KEYS = {"temp": 2, "tint": 2, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
                "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,

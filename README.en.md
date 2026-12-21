@@ -1,5 +1,7 @@
 [中文](README.md)
 
+<img src="assets/icon/icon.svg" width="112" alt="Attune Photo icon">
+
 # Attune Photo (同调) · An AI editing assistant that learns your taste
 
 > The Attune Photo name still needs a trademark search before the public release. **Early development (v0.0.x)**. The app isn't ready for general use yet.

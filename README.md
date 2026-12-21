@@ -1,5 +1,7 @@
 [English](README.en.md)
 
+<img src="assets/icon/icon.svg" width="112" alt="同调 Attune Photo 图标">
+
 # 同调 Attune Photo · 越用越懂你的 AI 摄影后期助手
 
 > 中文名「同调」，英文名 Attune Photo（正式公开前还要做商标检索）。当前状态：**早期开发（v0.0.x）**，还不能给普通用户使用。

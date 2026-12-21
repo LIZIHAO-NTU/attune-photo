@@ -45,7 +45,7 @@ let HOME=null, HQ='';
 async function home(){PAGE='home';route('');
  HOME=await api('/api/projects'); if(!HOME.experience){askExp();}
  const d=HOME;
- $('#app').innerHTML=`<header><h1>同调 <span class="mut" style="font-size:.7em;font-weight:400">Attune Photo</span></h1>
+ $('#app').innerHTML=`<header><h1><img class="logo" src="/web/icon.svg" alt="">同调 <span class="mut" style="font-size:.7em;font-weight:400">Attune Photo</span></h1>
  <input class="search" id="hq" placeholder="搜索项目、日期、相机参数…" aria-label="搜索项目" value="${esc(HQ)}" oninput="HQ=this.value;rolls()">
  <span class="grow"></span>${themeBar()}<button onclick="profOpen()" title="切换使用者、偏好档位、分享">档案：${esc(d.profile)}</button></header>
  <div class="home"><div class="drop">

@@ -15,7 +15,8 @@ def test_web_files():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert '<link rel="stylesheet" href="/web/app.css">' in html
     assert '<script src="/web/app.js"></script>' in html
-    for name in ("app.css", "app.js"):
+    assert 'href="/web/icon.svg"' in html
+    for name in ("app.css", "app.js", "icon.svg"):
         assert (WEB / name).read_bytes().strip()
 
 
@@ -40,6 +41,7 @@ def test_web_http(tmp):
                 ("/web/index.html", "index.html", "text/html"),
                 ("/web/app.css", "app.css", "text/css"),
                 ("/web/app.js", "app.js", "text/javascript"),
+                ("/web/icon.svg", "icon.svg", "image/svg+xml"),
             ]:
                 status, headers, body = _get(server, path)
                 assert status == 200, path
