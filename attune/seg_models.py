@@ -101,3 +101,86 @@ def load(path: Path) -> SceneModel:
         s = ort.InferenceSession(z.read(onnx), providers=["CPUExecutionProvider"])
     inp, out = s.get_inputs()[0].name, s.get_outputs()[0].name
     return SceneModel(lambda x: s.run([out], {inp: x})[0], labels)
+
+
+class SubjectModel:
+    """主体 / 背景（BiRefNet 这类「找画面主体」的模型）。run(x[1,3,S,S]) -> logits[1,1,S,S]。"""
+
+    def __init__(self, run, size: int = 1024):
+        self.run, self.size = run, size
+        self._key, self._a = None, None
+
+    def kinds(self):
+        return ["subject", "background"]
+
+    def __call__(self, kind, img, strokes=None) -> np.ndarray:
+        key = (img.shape, float(img[::37, ::37].sum()))
+        if key != self._key:
+            h, w = img.shape[:2]
+            x = cv2.resize(np.ascontiguousarray(img, np.float32), (self.size, self.size), interpolation=cv2.INTER_AREA)
+            x = ((x - MEAN) / STD).transpose(2, 0, 1)[None]
+            z = np.asarray(self.run(np.ascontiguousarray(x, np.float32)), np.float32).reshape(self.size, self.size)
+            a = 1 / (1 + np.exp(-z)) if z.min() < 0 or z.max() > 1 else z      # 有的导出已经过了 sigmoid
+            self._a, self._key = cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR), key
+        return np.clip(self._a if kind == "subject" else 1 - self._a, 0, 1)
+
+
+SAM_MEAN = np.array([123.675, 116.28, 103.53], np.float32)
+SAM_STD = np.array([58.395, 57.12, 57.375], np.float32)
+
+
+def stroke_points(strokes, W: int, H: int, per: int = 4) -> tuple[np.ndarray, np.ndarray]:
+    """笔画 → 点提示：「想要」的笔画取几点当正例（1），「不要」的当反例（0）。坐标是像素。"""
+    pts, lab = [], []
+    for s in strokes or []:
+        p = np.asarray(s["p"], np.float32).reshape(-1, 2)
+        for q in p[np.linspace(0, len(p) - 1, min(per, len(p))).round().astype(int)]:
+            pts.append((q[0] * W, q[1] * H))
+            lab.append(0 if s.get("e") else 1)
+    return np.array(pts, np.float32).reshape(-1, 2), np.array(lab, np.float32)
+
+
+class SamModel:
+    """点一下 / 涂几笔选物体（MobileSAM，segment-anything 标准 ONNX 接口）。
+
+    encode(x[1,3,1024,1024]) -> 图像特征；decode(特征, 点[1,N,2], 标签[1,N], 原图尺寸) -> logits[1,1,H,W]。
+    同一张图的特征只算一次，之后每次改笔画只跑很快的解码。"""
+
+    def __init__(self, encode, decode, size: int = 1024):
+        self.encode, self.decode, self.size = encode, decode, size
+        self._key, self._emb, self._scale = None, None, 1.0
+
+    def kinds(self):
+        return ["object"]
+
+    def __call__(self, kind, img, strokes=None) -> np.ndarray:
+        h, w = img.shape[:2]
+        pts, lab = stroke_points(strokes, w, h)
+        if not (lab == 1).any():
+            return np.zeros((h, w), np.float32)
+        key = (img.shape, float(img[::37, ::37].sum()))
+        if key != self._key:
+            s = self.size / max(h, w)
+            x = cv2.resize(np.ascontiguousarray(img, np.float32) * 255, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+            x = (x - SAM_MEAN) / SAM_STD
+            pad = np.zeros((self.size, self.size, 3), np.float32)
+            pad[:x.shape[0], :x.shape[1]] = x
+            self._emb, self._scale, self._key = self.encode(pad.transpose(2, 0, 1)[None]), s, key
+        z = np.asarray(self.decode(self._emb, (pts * self._scale)[None], lab[None], (h, w)), np.float32).reshape(h, w)
+        return (z > 0).astype(np.float32)
+
+
+class Models:
+    """几个模型合在一起交给 Finder：每一种用第一个能识别它的模型。"""
+
+    def __init__(self, *models):
+        self.models = [m for m in models if m is not None]
+
+    def kinds(self):
+        return [k for m in self.models for k in m.kinds()]
+
+    def __call__(self, kind, img, strokes=None):
+        for m in self.models:
+            if kind in m.kinds():
+                return m(kind, img, strokes)
+        raise Unavailable(kind)
