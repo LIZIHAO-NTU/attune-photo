@@ -561,7 +561,7 @@ function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';con
   ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>${t("强度")}</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="${t("风格强度")}" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed()" onchange="commit()"></div>`:''}
   <p class="mut small">${esc(styleNote(note))}</p>
   ${E.hint&&E.hint.length?`<p class="mut small">${t("类似的画面你常用：{n}",{n:E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${t("{style}（{m}%）",{style:esc(styleName(h.style)),m:Math.round(h.share*100)})}</a>`).join(t("、"))})}</p>`:''}
-  <p><button onclick="recOpen()">${t("推荐风格")}</button></p>`,QH('look'))
+  <p><button onclick="recOpen()">${t("推荐风格")}</button> <button onclick="ownOpen()" ${E.style==='本色'&&!Object.keys(E.t).length?'disabled':''} title="${t("把现在的风格、强度和滑块存成一个新风格")}">${t("存成我的风格")}</button>${(STY.find(s=>s.name===E.style)||{}).mine?` <button onclick="ownDel()">${t("删除这个风格")}</button>`:''}</p>`,QH('look'))
  +sec('一句话',t("一句话微调"),`<input id="ltw" aria-label="${t("一句话微调")}" placeholder="${t("例如：再暖一点、天空更蓝、别那么灰")}" onkeydown="if(event.key==='Enter')lookTweak()"><p><button onclick="lookTweak()">${t("试试")}</button></p>
   ${E.said.length||E.unk.length?`<p class="mut small">${E.said.length?t("已调整：")+esc(E.said.map(tweakText).join(t("、"))):''}${E.unk.length?t("　没听懂：{n}（可以换个说法，比如「更亮」「更冷」）",{n:esc(E.unk.join(t("、")))}):''}</p>`:''}<p class="mut small">${t("听懂的话会直接改下面的滑块。")}</p>`)
  +toneSections()
@@ -651,6 +651,15 @@ function curveKey(key,dx,dy,step){
  return true}
 // ---- 推荐风格：看几张小样，挑一个，用在这张、这一组或已选的照片上 ----
 let REC=null;
+function ownOpen(){showM(`<h2>${t("存成我的风格")}</h2><p>${t("包含现在的风格、强度和所有滑块，不包含裁剪和蒙版。以后可以用在别的照片上，也可以在「档案」里生成分享码发给朋友。")}</p>
+ <p>${inp('ownN',t("给它起个名字"))}</p><p id="ownM" role="alert" class="mut"></p><p><button class="primary" onclick="ownSave()">${t("保存")}</button> <button onclick="closeM()">${t("取消")}</button></p>`,'#ownN')}
+async function ownSave(){const e=E,open=modalCurrent(),r=await api('/api/style/save',{name:$('#ownN').value,style:e.style,strength:e.s,tweak:e.t});
+ if(r.error){if(open())$('#ownM').textContent=r.error;return}
+ const list=await api('/api/styles');window.STY=list;if(!open()||E!==e)return;
+ // 换成新风格后画面不变：原来的强度和滑块已经在它里面
+ e.style=r.name;e.s=1;e.t={};commit();closeM();edPanel();changed()}
+function ownDel(){const n=E.style;showM(`<h2>${t("删除「{name}」？",{name:esc(n)})}</h2><p>${t("它会从列表里消失。已经用了它的照片不受影响。")}</p><p><button class="primary" onclick="ownDelGo(${esc(JSON.stringify(n))})">${t("删除")}</button> <button onclick="closeM()">${t("取消")}</button></p>`)}
+async function ownDelGo(n){const r=await api('/api/style/delete',{name:n});if(r.error)return modal(`<p>${esc(r.error)}</p>`);window.STY=await api('/api/styles');closeM();if(E&&PAGE==='edit')edPanel()}
 async function recOpen(skip=[],ids){const back=dialogOpener(),edit=editCurrent();if(!skip.length&&(!(await edSave(false))||!edit()))return;
  const it=P.items.find(i=>i.id===E.id),group=it&&it.group!=null?P.items.filter(i=>i.group===it.group&&i.status!=='reject').map(i=>i.id):[E.id];
  if(!group.includes(E.id))group.push(E.id);ids=ids||group;
@@ -959,7 +968,7 @@ function xEg(){const it=P.items.find(t=>t.id===P.selected[0])||{},n=it.name||'DS
  return ({stem:safeName(n),date:safeName(d+'_'+n),seq:safeName(P.name)+'_001',custom:safeName(X.prefix||P.name)+'_001'})[X.naming]+ext}
 function xRun(){const j=X.job;
  if(j&&j.state){const s=j.state;
-  if(jobStatus(s)==='done'){const ls=s.long_side;return `<p><b>${t("导出完成")}</b>${t("：{done} 张{m}{k}",{done:s.done,m:ls?t("，长边 {n} 像素",{n:ls[0]===ls[1]?ls[0]:ls.join('–')}):'',k:s.copied?t("；复制了 {copied} 个原片文件",{copied:s.copied}):''})}</p><p class="mut small">${esc(s.folder)}</p>${s.mask_lost_total?`<p class="small warnt">${t("有 {n} 张照片的蒙版没识别到要选的东西，那部分没有调整：{list}",{n:s.mask_lost_total,list:esc(s.mask_lost.join(t("、")))+(s.mask_lost_total>s.mask_lost.length?'…':'')})}</p>`:''}<p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button><button onclick="X.job=null;xSide()">${t("再导出一次")}</button></p>`}
+  if(jobStatus(s)==='done'){const ls=s.long_side;return `<p><b>${t("导出完成")}</b>${t("：{done} 张{m}{k}",{done:s.done,m:ls?t("，长边 {n} 像素",{n:ls[0]===ls[1]?ls[0]:ls.join('–')}):'',k:s.copied?t("；复制了 {copied} 个原片文件",{copied:s.copied}):''})}</p><p class="mut small">${esc(s.folder)}</p>${s.failed_total?`<p class="small warnt">${t("有 {n} 张照片读不出来，已跳过：{list}",{n:s.failed_total,list:esc(s.failed.join(t("、")))+(s.failed_total>s.failed.length?'…':'')})}</p>`:''}${s.mask_lost_total?`<p class="small warnt">${t("有 {n} 张照片的蒙版没识别到要选的东西，那部分没有调整：{list}",{n:s.mask_lost_total,list:esc(s.mask_lost.join(t("、")))+(s.mask_lost_total>s.mask_lost.length?'…':'')})}</p>`:''}<p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button><button onclick="X.job=null;xSide()">${t("再导出一次")}</button></p>`}
   if(jobStatus(s)==='error')return `<p style="color:var(--rej)">${t("没有完成：{error}",{error:esc(s.error)})}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="X.job=null;xSide()">${t("知道了")}</button></p>`;
   return `<p>${t("正在导出… {done} / {m}",{done:s.done,m:s.total||P.selected.length})}</p><div class="bar"><i style="width:${s.total?100*s.done/s.total:0}%"></i></div>`}
  return `<button class="primary full" style="padding:9px" ${P.selected.length&&xHasOutput()?'':'disabled'} onclick="xGo()">${t("导出 {n} 张",{n:P.selected.length})}</button><p class="mut small" id="xmsg"></p>`}

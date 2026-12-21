@@ -31,6 +31,8 @@ class Style:
     ops: dict = field(default_factory=dict)
     lut: np.ndarray | None = None    # (N, N, N, 3)，索引顺序 [b][g][r]
     approx: bool = False             # 导入时有无法精确还原的设置
+    base: dict | None = None         # 自己存的风格：垫在下面的那一层 {ops, strength, base}
+    hidden: bool = False             # 用户删掉了：不再列出，但用过它的照片不受影响
 
     def to_json(self) -> str:
         d = asdict(self)
@@ -471,12 +473,38 @@ def apply(x: np.ndarray, style: Style, strength: float = 1.0) -> np.ndarray:
     strength = float(np.clip(strength, 0, 1.5))
     if strength == 0:
         return x
-    y = x
-    if style.lut is not None:
-        y = apply_lut(y, style.lut)
-    if style.ops:
-        y = apply_ops(y, style.ops)
+    y = _layers(x, style.ops, style.base, style.lut)
     return np.clip(x + strength * (y - x), 0, 1).astype(np.float32)
+
+
+def _layers(x, ops, base, lut):
+    """自己存的风格 = 原来的风格按当时的强度垫底，再加当时的滑块，和存之前看到的一模一样。LUT 只会在最底层。"""
+    if base:
+        y = np.clip(x + base["strength"] * (_layers(x, base["ops"], base.get("base"), lut) - x), 0, 1).astype(np.float32)
+    else:
+        y = apply_lut(x, lut) if lut is not None else x
+    return apply_ops(y, ops) if ops else y
+
+
+def clean_base(b, depth: int = 0) -> dict | None:
+    """分享码里的底层：只收认识的结构，最多叠 5 层。"""
+    if not isinstance(b, dict) or not isinstance(b.get("ops"), dict) or depth >= 5:
+        return None
+    s = b.get("strength", 1.0)
+    out = dict(ops=b["ops"], strength=min(1.5, max(0.0, float(s))) if isinstance(s, (int, float)) and s == s else 1.0)
+    under = clean_base(b.get("base"), depth + 1)
+    return dict(out, base=under) if under else out
+
+
+def compose(name: str, style: Style | None, strength: float, tweak: dict) -> Style:
+    """把「当前风格 + 强度 + 滑块」合成一个新风格。style 为 None = 本色。"""
+    base = lut = None
+    if style is not None and strength > 0:
+        base, lut = dict(ops=style.ops, strength=min(1.5, float(strength))), style.lut
+        if style.base:
+            base["base"] = style.base
+    return Style(name, source="mine", ops=dict(tweak), lut=lut, approx=bool(style and style.approx), base=base,
+                 note=source("我自己存的风格"))
 
 
 # ---------------------------------------------------------------- 内置风格（固定，不学习）

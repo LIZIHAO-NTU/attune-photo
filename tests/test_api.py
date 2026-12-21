@@ -198,3 +198,48 @@ def test_shutter_text():
     assert _shutter(1 / 250) == "1/250s" and _shutter(0.5) == "1/2s"
     assert _shutter(2) == "2s" and _shutter(30) == "30s" and _shutter(1.3) == "1.3s"   # 长曝光不能写成 1/0s
     assert _shutter(None) == "?s"
+
+
+def test_export_skips_unreadable_photo_and_keeps_order():
+    with _server() as (request, root):
+        pid = _import(request, root)
+        items = request("/api/project?id=" + pid)["items"]
+        for s in items:
+            request("/api/toggle", dict(project=pid, id=s["id"], on=True))
+        ids = [s["id"] for s in items]
+        body = dict(project=pid, fmt="jpeg", xmp=False, naming="custom", prefix="x")
+        many = ids * 4
+        state = _wait(request, request("/api/export", dict(body, folder=str(root / "many"), ids=many))["job"])
+        names = sorted(p.stem for p in (root / "many").rglob("*.jpg"))
+        assert state["done"] == 8 and names == [f"x_{i:03d}" for i in range(1, 9)]
+        pics = [np.asarray(Image.open(root / "many" / f"{n}.jpg").convert("L"), float) for n in names]
+        assert all(np.abs(pics[i] - pics[i + 2]).mean() < 0.1 for i in range(6))       # 并行后顺序没乱
+        assert np.abs(pics[0] - pics[1]).mean() > 1
+        sorted((root / "原片").iterdir())[0].write_bytes(b"broken")
+        state = _wait(request, request("/api/export", dict(body, folder=str(root / "one")))["job"])
+        assert state["failed_total"] == 1 and len(list((root / "one").rglob("*.jpg"))) == 1
+
+
+def test_save_current_look_as_own_style():
+    from urllib.parse import quote
+    with _server() as (request, root):
+        pid = _import(request, root)
+        sid = request("/api/project?id=" + pid)["items"][0]["id"]
+
+        def look(style, s=1.0, ops=None):
+            data = request(f"/look/{sid}?w=400&style={quote(style)}&s={s}" + (f"&t={quote(json.dumps(ops))}" if ops else ""), mime="image/jpeg")
+            return np.asarray(Image.open(io.BytesIO(data)), float)
+        ops = {"exposure": 0.4, "contrast": 0.2, "temp": -0.3}
+        before = look("港风", 0.6, ops)
+        name = request("/api/style/save", dict(name="我的夜景", style="港风", strength=0.6, tweak=ops))["name"]
+        assert np.abs(look(name) - before).max() <= 1                       # 存完画面不变
+        again = request("/api/style/save", dict(name="我的夜景", style=name, strength=0.5, tweak={"exposure": -0.2}))["name"]
+        assert again != name and np.abs(look(again) - look(name, 0.5, {"exposure": -0.2})).max() <= 1   # 可以一层层存
+        code = request("/api/style/code", dict(name=again))["code"]
+        shared = request("/api/style/import_code", dict(code=code))["name"]
+        assert np.abs(look(shared) - look(again)).max() == 0                # 分享码带得走
+        request("/api/style/save", dict(name="空", style="本色", tweak={}), status=400)
+        request("/api/style/save", dict(name=" ", style="港风"), status=400)
+        assert request("/api/style/delete", dict(name=name)) == {"ok": True}
+        assert name not in [s["name"] for s in request("/api/styles") + request("/api/profile")["styles"]]
+        assert np.abs(look(name) - before).max() <= 1                       # 删掉以后，用过它的照片照旧

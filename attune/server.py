@@ -161,7 +161,7 @@ class App:
         return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), settings=s,
                     slots=profile.slots(), active_slot=s.get("active_style"),
                     styles=[dict(name=x.name, note=x.note, source=x.source, lut=x.lut is not None)
-                            for x in load_styles(profile)])
+                            for x in load_styles(profile) if not x.hidden])
 
     # ---------- 后台任务 ----------
     def _prune_jobs(self, limit=_MAX_JOBS):
@@ -523,7 +523,7 @@ class App:
                 continue                     # 单张读不出来不影响其他照片
             scenes.append(R.scene(x, R.exposure_value(meta[sid])))
         profile = self.profile
-        available = {s.name for s in [*BUILTIN, *load_styles(profile)]}
+        available = {s.name for s in [*BUILTIN, *load_styles(profile)] if not s.hidden}
         past = [p for p in choices(profile.read_events()) if p["style"] in available]
         mine = []
         if past:
@@ -897,7 +897,8 @@ def make_handler(app: App):
                     from .sharing import load_styles
                     from .styles import BUILTIN
                     return self._json([dict(name=source("本色"), note=source("还原你拍摄时看到的样子"))] +
-                                      [dict(name=s.name, note=s.note) for s in list(BUILTIN) + load_styles(app.profile)])
+                                      [dict(name=s.name, note=s.note) for s in BUILTIN] +
+                                      [dict(name=s.name, note=s.note, mine=True) for s in load_styles(app.profile) if not s.hidden])
                 if u.path == "/api/profile":
                     return self._json(app.profile_info())
                 if u.path == "/api/profile/export":
@@ -1026,6 +1027,22 @@ def make_handler(app: App):
                             app.clear_base_cache()
                         elif act == "code":
                             return self._json({"code": style_code(app.find_style(b["name"]))})
+                        elif act == "save":
+                            from .styles import compose
+                            name = str(b.get("name", "")).strip()[:40]
+                            if not name:
+                                raise ValueError(t("名字不能为空"))
+                            profile.require_writable()
+                            old = str(b.get("style", "本色"))
+                            tweak, strength = _clean_ops(b.get("tweak")), float(b.get("strength", 1.0))
+                            under = None if old == "本色" or strength <= 0 else app.find_style(old)
+                            if under is None and not tweak:
+                                raise ValueError(t("现在就是本色，没有可以存的调整"))
+                            return self._json({"name": save_style(profile, compose(name, under, strength, tweak))})
+                        elif act == "delete":
+                            from .sharing import hide_style
+                            hide_style(profile, str(b["name"]))
+                            return self._json({"ok": True})
                         elif act == "import_code":
                             profile.require_writable()
                             return self._json({"name": save_style(profile, style_from_code(b["code"]))})

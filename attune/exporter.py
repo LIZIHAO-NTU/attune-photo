@@ -9,6 +9,9 @@
 """
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import io
 import os
 import shutil
@@ -135,6 +138,25 @@ def _check_folders(cat, targets):
         offset += len(batch)
 
 
+def free_memory() -> float:
+    """空闲内存（GB）。问不到时按 4 GB 算。"""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                           [(k, ctypes.c_ulonglong) for k in ("total", "free", "tp", "ap", "tv", "av", "ae")]
+            s = Status(size=ctypes.sizeof(Status))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+                return s.free / 2 ** 30
+        else:
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30
+    except (OSError, ValueError, AttributeError):
+        pass
+    return 4.0
+
+
 class ExportJob(Job):
     def __init__(self, app, pid: str, folder: str, size: int = 3000, xmp: bool = True,
                  ids: list[int] | None = None, overrides: dict | None = None, version: str | None = None,
@@ -170,6 +192,7 @@ class ExportJob(Job):
         self.out_dir = self.folder / t("成片/") if both else self.folder
         self.orig_dir = self.folder / t("原片/") if both else self.folder
         self.state = dict(stage=source("排队中"), done=0, total=0, error=None, folder=str(self.folder))
+        self.failed = []             # 读不出来、跳过的照片
         self.lost = []               # 有蒙版没识别出来的照片
         super().__init__()
 
@@ -262,6 +285,35 @@ class ExportJob(Job):
                     write_rating(dst, rating, "Green", crop=crop, new=not existing)
         return copied
 
+    def _workers(self) -> int:
+        """同时处理几张：看空闲内存和处理器，宁可慢一点也不把电脑拖卡。"""
+        each = 3.0 if not self.size or self.size > 4000 else 1.2          # 每张大约要多少 GB
+        return max(1, min(3, (os.cpu_count() or 1) // 4, int((free_memory() - 1.5) / each)))
+
+    def _rendered(self, jobs, rows):
+        """几张同时渲染，按原来的顺序交出去，保存仍然一张一张来（文件名和避重不受影响）。"""
+        if self.fmt == "none":
+            for sid, ov, _, geo in jobs:
+                yield sid, ov, geo, None
+            return
+        n = self._workers()
+        with ThreadPoolExecutor(n) as pool:
+            waiting, rest = deque(), iter(jobs)
+            try:
+                while True:
+                    for job in rest:
+                        sid, ov, edit, geo = job
+                        waiting.append((sid, ov, geo, pool.submit(copy_context().run, self._render, rows[sid], ov, edit, geo)))
+                        if len(waiting) >= n:
+                            break
+                    if not waiting:
+                        return
+                    sid, ov, geo, f = waiting.popleft()
+                    yield sid, ov, geo, f.result
+            finally:
+                for w in waiting:
+                    w[3].cancel()
+
     def _run(self):
         try:
             app = self.app
@@ -281,8 +333,8 @@ class ExportJob(Job):
                 self.orig_dir.mkdir(parents=True, exist_ok=True)
             sizes, copied = [], 0
             ext = outfmt.FORMATS[self.fmt][1] if self.fmt != "none" else ""
-            for k, sid in enumerate(sel):
-                r = rows[sid]
+            jobs = []
+            for sid in sel:
                 ov = self.overrides.get(sid, {})
                 # 成片和原片旁车共用所选版本的裁剪。九图有自己的调整，不套用版本裁剪。
                 geo = None
@@ -294,10 +346,19 @@ class ExportJob(Job):
                         geo = G.clean(edit.get("crop"))
                 else:
                     edit = style_of.get(sid)  # 老项目按调色记录导出
+                jobs.append((sid, ov, edit, geo))
+            for k, (sid, ov, geo, done) in enumerate(self._rendered(jobs, rows)):
+                r = rows[sid]
                 aspect = None
                 rating = 4 if picks.get(sid, {}).get("status") == "pick" else 3
                 if self.fmt != "none":
-                    x, aspect = self._render(r, ov, edit, geo)
+                    try:
+                        x, aspect = done()
+                    except (OSError, ValueError, RuntimeError, SyntaxError) as e:   # 这张读不了：跳过，别的照常
+                        feedback.note(e, "export")
+                        self.failed.append(r["stem"])
+                        self.state.update(done=k + 1)
+                        continue
                     sizes.append((x.shape[1], x.shape[0]))
                     name = self._name(k, r, ov, rec)
                     rate = self.xmp and self.originals == "none"
@@ -320,8 +381,11 @@ class ExportJob(Job):
             if sizes:
                 longs = sorted(max(s) for s in sizes)
                 self.state.update(long_side=[longs[0], longs[-1]])
+            if self.failed and len(self.failed) == len(sel):
+                raise ValueError(t("这些照片都读不出来，请确认原片所在的磁盘已连接"))
+            self.state.update(failed=self.failed[:10], failed_total=len(self.failed))
             self.state.update(copied=copied, mask_lost=self.lost[:10], mask_lost_total=len(self.lost))
-            app.profile.log("export", project=self.pid, n=len(sel), fmt=self.fmt, originals=self.originals)
+            app.profile.log("export", project=self.pid, n=len(sel) - len(self.failed), fmt=self.fmt, originals=self.originals)
             self.state.update(stage=source("完成"))
         except Exception as e:
             feedback.note(e, "export")

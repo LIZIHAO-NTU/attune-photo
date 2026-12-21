@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .i18n import source, t
 from .prefs import Profile, _SAFE
-from .styles import Style
+from .styles import Style, clean_base
 
 CODE_PREFIX = "PA1-"
 PROFILE_EXT = ".paprofile"
@@ -30,7 +30,7 @@ PROFILE_EXT = ".paprofile"
 def style_code(style: Style) -> str:
     if style.lut is not None:
         raise ValueError(t("LUT 风格的数据太大，不能做成分享码，请用文件分享"))
-    payload = json.dumps(dict(n=style.name, o=style.ops, s=style.source, a=style.approx),
+    payload = json.dumps(dict(dict(n=style.name, o=style.ops, s=style.source, a=style.approx), **({"b": style.base} if style.base else {})),
                          ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return CODE_PREFIX + base64.urlsafe_b64encode(zlib.compress(payload, 9)).decode().rstrip("=")
 
@@ -46,7 +46,7 @@ def style_from_code(code: str) -> Style:
         raise ValueError(t("分享码不完整或已损坏")) from e
     if not isinstance(d.get("o"), dict):
         raise ValueError(t("分享码内容不对"))
-    return Style(str(d.get("n", t("分享的风格")))[:40], source="shared", ops=d["o"], approx=bool(d.get("a")),
+    return Style(str(d.get("n", t("分享的风格")))[:40], source="shared", ops=d["o"], approx=bool(d.get("a")), base=clean_base(d.get("b")),
                  note=source("通过分享码导入"))
 
 
@@ -77,8 +77,20 @@ def load_styles(profile: Profile) -> list[Style]:
         d = json.loads(p.read_text("utf-8"))
         lut_p = p.with_name(p.stem + ".lut.npy")
         out.append(Style(d["name"], d.get("source", ""), d.get("note", ""), d.get("ops", {}),
-                         np.load(lut_p) if lut_p.exists() else None, d.get("approx", False)))
+                         np.load(lut_p) if lut_p.exists() else None, d.get("approx", False), d.get("base"), bool(d.get("hidden"))))
     return out
+
+
+def hide_style(profile: Profile, name: str) -> None:
+    """删除自己的风格：只是不再列出，已经用了它的照片照旧。"""
+    with profile.lock:
+        profile.require_writable()
+        for p in (profile.dir / "styles").glob("*.json"):
+            d = json.loads(p.read_text("utf-8"))
+            if d["name"] == name:
+                p.write_text(json.dumps(dict(d, hidden=True), ensure_ascii=False), "utf-8")
+                return
+    raise KeyError(name)
 
 
 # ---------------------------------------------------------------- 档案文件

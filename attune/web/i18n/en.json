@@ -914,5 +914,17 @@
   "关闭": "Close",
   "已复制，粘贴到微信、邮件或任何地方发给我们就行。": "Copied. Paste it into a message or email to send it to us.",
   "浏览器不让直接复制。内容已经选中，按 Ctrl+C 复制。": "The browser blocked copying. The text is selected, so press Ctrl+C.",
-  "已存到浏览器的下载文件夹：attune-feedback.txt": "Saved to your browser's download folder: attune-feedback.txt"
+  "已存到浏览器的下载文件夹：attune-feedback.txt": "Saved to your browser's download folder: attune-feedback.txt",
+  "有 {n} 张照片读不出来，已跳过：{list}": "Skipped {n} photo[s:n] that couldn't be read: {list}",
+  "这些照片都读不出来，请确认原片所在的磁盘已连接": "None of these photos could be read. Check that the drive with your originals is connected.",
+  "我自己存的风格": "A style I saved",
+  "现在就是本色，没有可以存的调整": "This is plain Faithful, so there's nothing to save yet",
+  "把现在的风格、强度和滑块存成一个新风格": "Save the current style, strength and sliders as a new style",
+  "存成我的风格": "Save as my style",
+  "删除这个风格": "Delete this style",
+  "包含现在的风格、强度和所有滑块，不包含裁剪和蒙版。以后可以用在别的照片上，也可以在「档案」里生成分享码发给朋友。": "Includes the current style, its strength and every slider, but not the crop or masks. You can use it on other photos, or create a share code in Profile to send to friends.",
+  "给它起个名字": "Give it a name",
+  "保存": "Save",
+  "删除「{name}」？": "Delete “{name}”?",
+  "它会从列表里消失。已经用了它的照片不受影响。": "It will disappear from the list. Photos that already use it won't change."
 }
