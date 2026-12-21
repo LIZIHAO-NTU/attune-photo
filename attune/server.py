@@ -249,6 +249,10 @@ class App:
         from .importer import ImportJob
         return self._start_job(ImportJob(self, folder, by_shoot_date, into))
 
+    def start_stack(self, pid: str, ids) -> str:
+        from .stack import StackJob
+        return self._start_job(StackJob(self, pid, ids))
+
     def start_hdr(self, pid: str, ids) -> str:
         from .hdr import HdrJob
         return self._start_job(HdrJob(self, pid, ids))
@@ -1358,6 +1362,14 @@ def make_handler(app: App):
                         return self._json({"job": app.start_hdr(b["project"], b.get("ids") or [])})
                     except (ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/stack":
+                    try:
+                        return self._json({"job": app.start_stack(b["project"], b.get("ids") or [])})
+                    except (ValueError, KeyError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/stack/suggest":
+                    from .stack import suggest as stack_suggest
+                    return self._json({"runs": stack_suggest(app, b["project"])})
                 if u.path == "/api/hdr/suggest":
                     from .hdr import suggest as hdr_suggest
                     return self._json({"runs": hdr_suggest(app, b["project"])})

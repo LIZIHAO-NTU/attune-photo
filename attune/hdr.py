@@ -202,7 +202,18 @@ def suggest(app, pid: str) -> list[list[int]]:
 
 
 class HdrJob(Job):
-    """读出几张 → 对齐 → 合并 → 压高光 → 存成 16 位 TIFF → 放进项目并选上。原片不动。"""
+    """读出几张 → 对齐 → 合并 → 压高光 → 存成 16 位 TIFF → 放进项目并选上。原片不动。
+
+    景深合成（stack.StackJob）只换掉 combine 这一步。"""
+    prefix, tag, max_frames = "hdr", "hdr", MAX_FRAMES
+
+    def too_many(self):
+        return t("HDR 要选 2 到 {n} 张照片", n=MAX_FRAMES)
+
+    def combine(self, lin, gains):
+        from .benshe import linear_to_srgb
+        hdr, _ = merge(lin, gains)
+        return linear_to_srgb(fit(hdr))
 
     def __init__(self, app, pid: str, ids):
         import time
@@ -210,8 +221,8 @@ class HdrJob(Job):
         from .server import job_app
         self.app = job_app(app)
         ids = list(dict.fromkeys(int(i) for i in ids))
-        if not 2 <= len(ids) <= MAX_FRAMES:
-            raise ValueError(t("HDR 要选 2 到 {n} 张照片", n=MAX_FRAMES))
+        if not 2 <= len(ids) <= self.max_frames:
+            raise ValueError(self.too_many())
         require_shots(self.app.projects.get(pid), ids)
         with self.app.cat.lock:
             rows = {r["id"]: dict(r) for r in self.app.cat.db.execute(
@@ -225,11 +236,11 @@ class HdrJob(Job):
         super().__init__()
 
     def _run(self):
-        from .benshe import decode_linear, linear_to_srgb
+        from .benshe import decode_linear
         from .panorama import store_merged
         try:
             n = len(self.rows)
-            size = 6000 if n <= 3 else 4800
+            size = 6000 if n <= 3 else 4800 if n <= 6 else 3600      # 张数多时每张小一点，免得内存不够
             self.state.update(stage=source("读取照片"))
             lin = []
             for r in self.rows:
@@ -253,19 +264,17 @@ class HdrJob(Job):
                     raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
                 M = M.copy()
                 M[:, 2] /= s
-                if abs(M[0, 2]) + abs(M[1, 2]) > 0.3 or abs(M[1, 0]) > 1e-4:
+                if abs(M[0, 2]) + abs(M[1, 2]) > 0.3 or abs(M[1, 0]) > 1e-4 or abs(M[0, 0] - 1) > 1e-4:   # 平移、转动或缩放（对焦呼吸）
                     lin[i] = cv2.warpAffine(x, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
             self.state.update(stage=source("合并"), done=self.state["done"] + 1)
-            hdr, _ = merge(lin, gains)
+            out = self.combine(lin, gains)
             del lin
-            out = linear_to_srgb(fit(hdr))
-            del hdr
             self.state.update(stage=source("放进项目"), done=self.state["done"] + 1)
-            sid, path = store_merged(self.app, self.pid, out, "hdr", self.rows[0], n, "hdr")
+            sid, path = store_merged(self.app, self.pid, out, self.prefix, self.rows[0], n, self.tag)
             self.state.update(stage=source("完成"), shot=sid, n=n, used=n, width=out.shape[1], height=out.shape[0],
                               file=path.name, done=self.state["total"])
         except Exception as e:
             from . import feedback
             if not isinstance(e, ValueError):
-                feedback.note(e, "hdr")
+                feedback.note(e, self.tag)
             self.state.update(stage=source("出错"), error=str(e))

@@ -1064,5 +1064,17 @@
   "有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。": "Some photos don't line up (the camera moved or they show different places), so they can't be merged.",
   "对齐": "Aligning",
   "合并": "Merging",
-  "合成的照片写不进数据目录": "Could not write the merged photo to the data folder"
+  "合成的照片写不进数据目录": "Could not write the merged photo to the data folder",
+  "景深合成": "Focus stack",
+  "景深合成说明": "About focus stacking",
+  "正在找像是一组景深合成的照片…": "Looking for focus stacks…",
+  "这些像是一组景深合成：": "These look like a focus stack:",
+  "这个项目里没有自动认出来的景深合成（连拍、参数一样、清楚的地方在不同位置）。可以在下面自己勾。": "No focus stacks found automatically (a quick series with identical settings, sharp in different places). You can tick photos below.",
+  "景深合成好了": "Focus stack merged",
+  "正在合成景深…": "Merging focus stack…",
+  "把对焦在近处、远处的几张合成一张，从前到后都清楚": "Merge shots focused near and far into one photo that is sharp front to back",
+  "同一个画面，对焦在近处、中间、远处各拍一张（最好用三脚架），合成一张从前到后都清楚的照片。适合近处有花草石头的风光，和微距。": "Shoot the same view focused near, middle and far (a tripod helps) and merge them into one photo that is sharp front to back. Good for landscapes with flowers or rocks up close, and for macro.",
+  "会自动对齐（包括换对焦时画面轻微的缩放）、每个地方用最清楚的那张，再无缝地融合。结果是一张 16 位的新照片，加进这个项目，原片不动。": "It aligns them (including the slight zoom when focus changes), takes each area from the sharpest shot and blends seamlessly. The result is a new 16-bit photo added to this project. Your originals are untouched.",
+  "合不好的情况：前后景交界处可能有一圈淡淡的虚边；风吹动的树叶、流水会有重影。": "It may leave a faint soft halo where near and far objects meet, and ghosts where leaves or water moved.",
+  "景深合成要选 2 到 {n} 张照片": "Focus stacking needs 2 to {n} photos"
 }
