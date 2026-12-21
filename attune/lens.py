@@ -130,9 +130,11 @@ def correct(x: np.ndarray, lens: Lens, frame: tuple[int, int] | None = None) -> 
     v2, v4, v6, v8 = lens.vig
     out = np.empty((H, W, 3), np.float32)
     xs = np.arange(W, dtype=np.float32) + 0.5 - W / 2
+    from .benshe import by_rows
     planes = [np.ascontiguousarray(x[..., i]) for i in range(3)]
-    for y0 in range(0, H, 256):                       # 一条一条做，大图也不多占内存
-        ys = (np.arange(y0, min(H, y0 + 256), dtype=np.float32) + 0.5 - H / 2)[:, None]
+
+    def band(r):                                      # 一条一条做，大图也不多占内存
+        ys = (np.arange(r.start, r.stop, dtype=np.float32) + 0.5 - H / 2)[:, None]
         q = (xs * xs + ys * ys) / np.float32(R * R)
         g = c * (1 + q * (k2 + q * (k4 + q * k6)))
         s = q * g * g                                 # 暗角、色差按传感器上的位置算
@@ -141,7 +143,9 @@ def correct(x: np.ndarray, lens: Lens, frame: tuple[int, int] | None = None) -> 
             gain = np.clip(1 + s * (v2 + s * (v4 + s * (v6 + s * v8))), 1, 16) ** np.float32(VIGNETTE)
         for i, m in enumerate((lens.red, (0, 0, 0), lens.blue)):
             z = g * (1 + m[0] + s * (m[1] + s * m[2])) if any(m) else g
-            band = cv2.remap(planes[i], (xs * z + (w / 2 - 0.5)).astype(np.float32), (ys * z + (h / 2 - 0.5)).astype(np.float32),
-                             cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-            out[y0:y0 + len(ys), :, i] = band * gain if gain is not None else band
-    return np.maximum(out, 0, out=out)
+            v = cv2.remap(planes[i], (xs * z + (w / 2 - 0.5)).astype(np.float32), (ys * z + (h / 2 - 0.5)).astype(np.float32),
+                          cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            np.maximum(v * gain if gain is not None else v, 0, out=out[r, :, i])
+
+    by_rows(band, H)
+    return out

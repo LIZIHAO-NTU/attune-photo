@@ -111,6 +111,22 @@ def _safe_name(name: str) -> str:
     return _safe(name)
 
 
+def _trim(cache: dict, count: int, size):
+    """缓存只留最近几张，加起来不超过约 600 MB。最新的一张总会留着。"""
+    total = sum(map(size, cache.values()))
+    while len(cache) > 1 and (len(cache) > count or total > 6e8):
+        total -= size(cache.pop(next(iter(cache))))
+
+
+def _view_size(q) -> int:
+    """看图的尺寸。w=full 是照片的真实像素；内存不够时退回 3200，免得电脑卡住。"""
+    w = q.get("w", ["1400"])[0]
+    if w == "full":
+        from .exporter import free_memory
+        return 20000 if free_memory() > 3 else 3200
+    return max(200, min(3200, int(w)))
+
+
 def job_app(app):
     """任务共享数据库、项目和缓存，但保留启动时的档案对象和档位。"""
     ctx = copy(app)
@@ -488,9 +504,8 @@ class App:
         if not cache:
             return x
         with _CACHE_LOCK:
-            if len(self._base_cache) >= 12:
-                self._base_cache.pop(next(iter(self._base_cache)))
             self._base_cache[key] = x
+            _trim(self._base_cache, 12, lambda v: v.nbytes)
         return x
 
     def style_hint(self, sid: int) -> list[dict]:
@@ -617,8 +632,7 @@ class App:
         y = heal.apply(x, spots)
         with _CACHE_LOCK:
             self._heal_cache[key] = (x, y)
-            while len(self._heal_cache) > 4:
-                self._heal_cache.pop(next(iter(self._heal_cache)))
+            _trim(self._heal_cache, 4, lambda v: v[1].nbytes)
         return y
 
     def mask_draft(self, masks, spots=None, shot: int | None = None) -> dict:
@@ -960,7 +974,7 @@ def make_handler(app: App):
                     sid = int(u.path.split("/")[2])
                     ops = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 8000 else {}
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
-                    w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
+                    w = _view_size(q)
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
                                                     w, ops, c, app.drafted(q.get("m", [""])[0]), app.drafted(q.get("m", [""])[0], 1),
                                                     q.get("v", [""])[0] == "dust"), "image/jpeg", no_cache=True)
@@ -979,7 +993,7 @@ def make_handler(app: App):
                 if u.path.startswith("/orig/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
-                    w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
+                    w = _view_size(q)
                     return self._send(200, app.original(int(u.path.split("/")[2]), w, c), "image/jpeg")
                 if u.path == "/api/wb":
                     from . import geometry as G

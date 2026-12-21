@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -32,6 +34,19 @@ def srgb_to_linear(x):
 def linear_to_srgb(x):
     x = np.clip(x, 0, 1)
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055).astype(np.float32)
+
+
+_POOL = ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 4) - 2)), "render")
+
+
+def by_rows(f, h: int, step: int = 256):
+    """把整张图切成横条同时算。f 收到行的切片，自己把结果写进事先分配好的数组。"""
+    rows = [slice(i, min(h, i + step)) for i in range(0, h, step)]
+    if len(rows) < 4:
+        for r in rows:
+            f(r)
+    else:
+        list(_POOL.map(f, rows))
 
 
 def luminance(rgb):
@@ -131,7 +146,10 @@ class Bias:
 # ---------------------------------------------------------------- 自动分析
 
 def analyze(x: np.ndarray, raw: bool) -> Params:
-    """为一张照片算出「中性还原」所需的参数。"""
+    """为一张照片算出「中性还原」所需的参数。大图先缩小再看，预览和导出得到同样的参数。"""
+    s = 1400 / max(x.shape[:2])
+    if s < 1:
+        x = cv2.resize(x, (round(x.shape[1] * s), round(x.shape[0] * s)), interpolation=cv2.INTER_AREA)
     Y = luminance(x)
     valid = Y < 0.98
     ly = np.log2(np.maximum(Y[valid] if valid.any() else Y, 1e-5))
@@ -181,40 +199,61 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     RAW：完整套用影调曲线。JPEG：相机已经套过一次曲线，这里只叠加「调整量」，
     参数全为中性时输出和原 JPEG 一致。
     """
-    Y0 = np.maximum(luminance(x), 1e-6)
-    L0 = np.log2(Y0 / MID)
-    y = x * np.float32(2 ** p.ev)
+    h, w = x.shape[:2]
     wb = np.array([2 ** (p.temp / 2 - p.tint / 3), 2 ** (p.tint * 2 / 3), 2 ** (-p.temp / 2 - p.tint / 3)], np.float32)
-    y = y * wb
-    Y = np.maximum(luminance(y), 1e-6)
-    L = np.log2(Y / MID)
+    gain = np.float32(2 ** p.ev) * wb
+    Y, L = np.empty((h, w), np.float32), np.empty((h, w), np.float32)
+
+    def first(r):
+        Y[r] = np.maximum(luminance(x[r] * gain), 1e-6)
+        L[r] = np.log2(Y[r] / MID)
+
+    by_rows(first, h)
+    base = None
     if p.compress != 0:
         # 低分辨率上做保边平滑得到「底层亮度」，只压缩底层，细节保留。
         # 高光压缩用全力，阴影提亮只用一半（阴影提多了画面会发灰）；compress<0 时只压高光。
-        h, w = L.shape
         s = 512 / max(h, w)
         small = cv2.resize(L, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
-        base = cv2.bilateralFilter(small.astype(np.float32), 9, 1.5, 8)
+        base = cv2.bilateralFilter(small, 9, 1.5, 8)
         base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
-        c = abs(p.compress)
-        lift = 0.0 if p.compress < 0 else 0.5 * c
-        L = L - np.where(base > 1.0, (base - 1.0) * c, 0) - np.where(base < -2.0, (base + 2.0) * lift, 0)
+    c = abs(p.compress)
+    lift = 0.0 if p.compress < 0 else 0.5 * c
+    Yd = np.empty((h, w), np.float32)
+
+    def second(r):
+        l = L[r]
+        if base is not None:
+            g = base[r]
+            l = l - np.where(g > 1.0, (g - 1.0) * c, 0) - np.where(g < -2.0, (g + 2.0) * lift, 0)
+        if raw:
+            Yd[r] = _tone(l, 1.0 * p.contrast)
+        else:
+            y0 = np.maximum(luminance(x[r]), 1e-6)
+            Yd[r] = np.clip(y0 * _tone(l, p.contrast) / _tone(np.log2(y0 / MID), 1.0), 0, 1)
+
+    by_rows(second, h)
     if raw:
-        Yd = _tone(L, 1.0 * p.contrast)
         # 黑点：最暗的 0.2% 像素压到接近纯黑，去掉曲线带来的发灰
-        b = float(np.percentile(Yd, 0.2)) * 0.9
-        Yd = np.clip((Yd - b) / (1 - b), 0, 1)
-    else:
-        Yd = np.clip(Y0 * _tone(L, p.contrast) / _tone(L0, 1.0), 0, 1)
-    ratio = (Yd / Y)[..., None]
-    out = y * ratio
-    # 高光接近白时向白色收拢，避免高光溢色
-    t = np.clip((Yd - 0.8) / 0.2, 0, 1)[..., None]
-    out = out * (1 - t) + Yd[..., None] * t
-    if p.sat != 1:
-        g = luminance(out)[..., None]
-        out = g + (out - g) * p.sat
-    return linear_to_srgb(out)
+        k = max(1, max(h, w) // 2000)
+        b = float(np.percentile(Yd[::k, ::k], 0.2)) * 0.9
+    out = np.empty((h, w, 3), np.float32)
+
+    def third(r):
+        yd = Yd[r]
+        if raw:
+            yd = np.clip((yd - b) / (1 - b), 0, 1)
+        o = x[r] * gain * (yd / Y[r])[..., None]
+        # 高光接近白时向白色收拢，避免高光溢色
+        t = np.clip((yd - 0.8) / 0.2, 0, 1)[..., None]
+        o = o * (1 - t) + yd[..., None] * t
+        if p.sat != 1:
+            g = luminance(o)[..., None]
+            o = g + (o - g) * p.sat
+        out[r] = linear_to_srgb(o)
+
+    by_rows(third, h)
+    return out
 
 
 def develop_float(path, bias: Bias | None = None, size: int = 1600) -> tuple[np.ndarray, Params, bool]:

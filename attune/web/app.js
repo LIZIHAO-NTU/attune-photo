@@ -457,7 +457,7 @@ function applyZ(){const v=$('#view');if(!v)return;v.style.width=Z.W+'px';v.style
  const zp=$('#zp');if(zp)zp.textContent=Z.W&&Z.nat?Math.round(Z.s*Z.W/Z.nat*100)+'%':'';splitPos()}
 function fitS(){const r=$('#stage').getBoundingClientRect();return Math.max(.01,Math.min((r.width-32)/Z.W,(r.height-32)/Z.H))}
 function zoomFit(){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();Z.s=fitS();Z.x=(r.width-Z.W*Z.s)/2;Z.y=(r.height-Z.H*Z.s)/2;Z.fit=true;applyZ()}
-function zoomAt(f,mx,my){if(!Z.W)return;const lo=fitS()*.5,hi=Math.max(fitS()*1.5,4*3200/Math.max(Z.W,Z.H));
+function zoomAt(f,mx,my){if(!Z.W)return;const lo=fitS()*.5,hi=Math.max(fitS()*1.5,4*Math.max(3200,Z.hi?Z.nat:0)/Math.max(Z.W,Z.H));
  const s=Math.max(lo,Math.min(hi,Z.s*f));Z.x=mx-(mx-Z.x)*s/Z.s;Z.y=my-(my-Z.y)*s/Z.s;Z.s=s;Z.fit=false;applyZ();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,250)}
 function zoom100(mx,my){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();if(mx===undefined){mx=r.width/2;my=r.height/2}
  const go=()=>zoomAt((Z.nat/Z.W)/Z.s,mx,my);if(Z.hi)go();else{go();loadHi(go)}}
@@ -476,8 +476,8 @@ function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closes
 addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE==='edit')applyZ()});
 // ---- 出图 ----
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
-function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+geoQ()+`&w=${hi?3200:1400}`}
-function origURL(hi){return `/orig/${E.id}?w=${hi?3200:1400}`+geoQ()}
+function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+geoQ()+`&w=${hi?'full':1400}`}
+function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+geoQ()}
 const LD={busy:0,pend:0};
 function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
