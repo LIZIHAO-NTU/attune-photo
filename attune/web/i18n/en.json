@@ -972,7 +972,6 @@
   "{n} 星": "{n} star[s:n]",
   "已清除星级": "Rating cleared",
   "有星级的 {n} 张": "{n} rated photo[s:n]",
-  "← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · 1–5 rate, 0 clears · hold \\ for the original · Y side by side · J clipping · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling",
   "点一下或按 J：在照片上标出过曝（红）和死黑（蓝）的地方": "Click or press J to mark clipped highlights (red) and shadows (blue) on the photo",
   "过曝标红，死黑标蓝（再按 J 关掉）": "Clipped highlights in red, crushed shadows in blue (press J again to hide)",
   "已关闭过曝提示": "Clipping warning off",
@@ -1018,5 +1017,14 @@
   "全景图写不进数据目录": "Couldn't write the panorama to the data folder",
   "读取照片": "Reading photos",
   "对齐和拼接": "Aligning and stitching",
-  "放进项目": "Adding to the project"
+  "放进项目": "Adding to the project",
+  "方向": "Orientation",
+  "向左转 90°（Ctrl+[）": "Rotate left 90° (Ctrl+[)",
+  "向右转 90°（Ctrl+]）": "Rotate right 90° (Ctrl+])",
+  "↺ 向左转": "↺ Left",
+  "↻ 向右转": "↻ Right",
+  "相机朝天或朝地拍时常把方向记错，在这里转正。所有版本一起转，画过的蒙版、去污点跟着转。": "Cameras often record the wrong orientation when pointed up or down. Fix it here. All versions turn together, and masks and spot fixes turn with the photo.",
+  "已向右转 90°": "Rotated right 90°",
+  "已向左转 90°": "Rotated left 90°",
+  "← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · 1–5 rate, 0 clears · hold \\ for the original · Y side by side · J clipping · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+[ / Ctrl+] rotate left / right 90° · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling"
 }

@@ -128,7 +128,8 @@ def load_preview(path: str | Path, size: int = 1024) -> Image.Image:
             pass
     if max(im.size) > size:
         im.thumbnail((size, size), Image.Resampling.LANCZOS)
-    return im
+    from . import orient
+    return orient.apply_pil(im, p)          # 用户补转的 90°（相机记错方向时）
 
 
 _DATE_RE = re.compile(r"(20\d\d)[.\-_ ](\d{1,2})(?:[.\-_ ](\d{1,2}))?")

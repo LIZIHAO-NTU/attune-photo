@@ -148,6 +148,8 @@ class App:
         self.projects = Projects(cfg.data)
         self.jobs = {}
         self._jobs_lock = threading.Lock()
+        from . import orient
+        orient.load(cfg.data)
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
         self._base_cache = {}
@@ -564,7 +566,8 @@ class App:
         r = self._shot_files(sid)
         profile = self.profile
         slot = self._job_slot or profile.settings.get("active_style") or "默认"
-        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"))
+        from . import orient
+        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]))
         # RAW 导出 TIFF 16 位不能复用已经量化到 8 位的预览。
         if not raw16:
             with _CACHE_LOCK:
@@ -931,8 +934,32 @@ class App:
 
     def thumb(self, sid: int, size: int) -> bytes:
         row = self._shot_files(sid)
+        from . import orient
         stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
-        return self._cached_jpeg(f"{sid}_{size}", stamp, lambda: load_preview(stamp[0], size), 85)
+        return self._cached_jpeg(f"{sid}_{size}", (*stamp, orient.get(stamp[0])), lambda: load_preview(stamp[0], size), 85)
+
+    def rotate(self, sid: int, quarter: int) -> dict:
+        """补转 90°（quarter：+1 顺时针，-1 逆时针）。所有项目、所有版本里这张的蒙版、去污点、裁剪跟着转。"""
+        from . import orient
+        from . import versions as V
+        r = self._shot_files(sid)
+        q = 1 if quarter > 0 else -1
+        k = orient.turn([r["jpg"], r["raw"]], q)
+        for rec in self.projects.all():
+            if sid not in rec.get("shots", []):
+                continue
+
+            def change(p):
+                for v in V.ensure(p)["versions"]:
+                    e = v.get("edits", {}).get(str(sid))
+                    if e:
+                        v["edits"][str(sid)] = orient.turn_edit(e, q % 4)
+
+            self.projects.update(rec["id"], change)
+        self.clear_base_cache()
+        with _CACHE_LOCK:
+            self._drafts.clear()
+        return dict(ok=True, orient=k)
 
     def _region(self, path: str) -> tuple[float, float, float]:
         """在参考照片上找「主体」区域：中等尺度的清晰结构 × 偏向画面中心，避开树叶这类细碎纹理。
@@ -968,7 +995,9 @@ class App:
             c.thumbnail((360, 360), Image.Resampling.LANCZOS)
             return c
 
-        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp), render, 90)
+        from . import orient
+        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp, orient.get(stamp[0]), orient.get(ref_stamp[0])),
+                                 render, 90)
 
 
 def _read_cached_jpeg(path: Path) -> bytes | None:
@@ -1309,6 +1338,8 @@ def make_handler(app: App):
                         return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")), b.get("into") or None)})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/rotate":
+                    return self._json(app.rotate(int(b["id"]), int(b.get("q", 1))))
                 if u.path == "/api/pano":
                     try:
                         return self._json({"job": app.start_pano(b["project"], b.get("ids") or [])})

@@ -105,7 +105,8 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
                 x = x * np.float32(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
         except Exception:
             pass
-        return x, True
+        from . import orient
+        return orient.apply_array(x, p), True
     if p.suffix.lower() in (".tif", ".tiff"):
         # 16 位 TIFF（例如合成的全景）按 16 位读，Pillow 会把它压成 8 位，调色时容易断层
         a = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
@@ -114,8 +115,9 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
             s = size / max(x.shape[:2])
             if s < 1:
                 x = cv2.resize(x, (round(x.shape[1] * s), round(x.shape[0] * s)), interpolation=cv2.INTER_AREA)
-            return srgb_to_linear(x), False
-    im = load_preview(p, size)
+            from . import orient
+            return orient.apply_array(srgb_to_linear(x), p), False
+    im = load_preview(p, size)                 # 已经按用户补转的方向转好
     return srgb_to_linear(np.asarray(im, np.float32) / 255), False
 
 

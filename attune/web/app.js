@@ -407,7 +407,7 @@ Object.assign(HELP,{
   <p>${t("<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。")}</p>
   <p>${t("<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。")}</p>
   <p>${t("M 打开或关闭 · O 显示选区 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分")}</p><p class="mut small">${t("蒙版只在同调里和导出的照片上生效，不会写进给 Lightroom 用的 XMP。")}</p>`,
- editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
+ editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
  outsharp:()=>`<h2>${t("输出锐化")}</h2><p>${t("照片缩小以后会显得有点软，导出时补一点锐化可以抵消。")}</p><p>${t("<b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。")}</p><p>${t("调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。")}</p>`,
  origcopy:()=>`<h2>${t("复制原片")}</h2><p>${t("把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。")}</p><p>${t("原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。")}</p><p>${t("同时导出成片和原片时，会分成「成片」「原片」两个文件夹。")}</p>`,
  wb:()=>`<h2>${t("白平衡吸管")}</h2><p>${t("点「白平衡吸管」，再点照片里<b>本来应该是白色或灰色</b>的地方（白墙、灰色路面、云），色温和色调会自动调到让那里变成中性。")}</p><p>${t("点到有颜色的东西上会整张偏色；不满意可以撤销（Ctrl+Z）或者再点一处。")}</p>`,
@@ -491,7 +491,7 @@ function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closes
 addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE==='edit')applyZ()});
 // ---- 出图 ----
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
-function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+geoQ()+`&w=${hi?'full':1400}`}
+function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+geoQ()+`&w=${hi?'full':1400}`}
 function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+geoQ()}
 const LD={busy:0,pend:0};
 function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
@@ -508,7 +508,7 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edU
  im.onerror=()=>{if(E)E.mj='';next()};im.src=u}
 // 风格按钮上的小图：大图出来以后再取，换照片、改裁剪、增减风格时更新
 function styleSheet(){const p=$('#panel');if(!p||!E||!window.STY)return;
- const id=E.id,u=`/styles/${id}?n=${STY.length}-${enc(STY[STY.length-1].name)}`+(E.crop?'&c='+enc(JSON.stringify(E.crop)):'');
+ const id=E.id,u=`/styles/${id}?n=${STY.length}-${enc(STY[STY.length-1].name)}${rv(id)}`+(E.crop?'&c='+enc(JSON.stringify(E.crop)):'');
  if(p.dataset.sheet===u)return;
  if(p.dataset.shot!==''+id)p.style.removeProperty('--sheet');
  p.dataset.sheet=u;p.dataset.shot=id;
@@ -733,7 +733,7 @@ async function recOpen(skip=[],ids){const back=dialogOpener(),edit=editCurrent()
  let r;try{r=await api('/api/recommend',{project:P.id,ids,skip})}catch{r={error:t("没有连上软件，请重试。")}}
  if(!open()||!edit())return;if(r.error)return modal(`<p>${esc(r.error)}</p>`);
  REC={r,ids,group,skip,pick:null};recDraw()}
-const recURL=p=>`/look/${E.id}?style=${enc(p.style)}&s=${p.strength}`+geoQ()+'&w=520';
+const recURL=p=>`/look/${E.id}?style=${enc(p.style)}&s=${p.strength}${rv(E.id)}`+geoQ()+'&w=520';
 function recDraw(){const {r,group,skip}=REC,cur=[{style:'本色',strength:1,why:t("默认的自然效果")},...r.picks],sel=P.selected.length;
  renderM(`<h2>${t("推荐风格")}</h2><p class="mut small">${r.learned?t("按你过去给相似画面选的风格来推荐。"):t("还没学到你的口味，先给这种画面的常见搭配。你选得越多，推荐越像你。")}${r.mixed?t("这几张照片的光线差别比较大，建议分开选。"):''}</p>
   <div class="recs">${cur.map((p,i)=>`<button class="rec ${REC.pick===i?'on':''}" ${pressed(REC.pick===i)} data-focus="rec-${i}" onclick="REC.pick=${i};recDraw()"><img src="${esc(recURL(p))}" alt=""><b>${esc(styleName(p.style))}</b><span class="mut small">${esc(p.why)}</span></button>`).join('')}</div>
@@ -882,7 +882,9 @@ function cropPanel(){const c=E.crop||{angle:0};
  return `<section><h3>${t("裁剪与拉直")} <span class="q" ${action(t("裁剪与拉直说明"))} onclick="event.stopPropagation();helpM('crop')">?</span></h3>
   <p style="display:flex;gap:6px;align-items:center"><button class="ai primary" onclick="cropAI()" title="${t("先自动拉直，再按你学到的构图习惯给出裁法")}">${t("{ai}按你的习惯裁剪",{ai:ICON.ai})}</button><span class="q" ${action(t("按你的习惯裁剪说明"))} onclick="event.stopPropagation();helpM('aicrop')">?</span></p>
   ${E.ai?aiBox(E.ai):''}</section>
- <section><h3>${t("比例")}</h3><div class="seg">${RAT().map(([k,t])=>`<button class="${E.ratio===k?'on':''}" ${pressed(E.ratio===k)} onclick="setRatio('${k}')">${t}</button>`).join('')}</div></section>
+ <section><h3>${t("方向")}</h3><div class="seg"><button onclick="rotate(-1)" title="${t("向左转 90°（Ctrl+[）")}">${t("↺ 向左转")}</button><button onclick="rotate(1)" title="${t("向右转 90°（Ctrl+]）")}">${t("↻ 向右转")}</button></div>
+   <p class="mut small">${t("相机朝天或朝地拍时常把方向记错，在这里转正。所有版本一起转，画过的蒙版、去污点跟着转。")}</p></section>
+  <section><h3>${t("比例")}</h3><div class="seg">${RAT().map(([k,t])=>`<button class="${E.ratio===k?'on':''}" ${pressed(E.ratio===k)} onclick="setRatio('${k}')">${t}</button>`).join('')}</div></section>
  <section><h3>${t("角度")}<span class="grow"></span><output id="angv" class="small"></output></h3>
   <div class="sl"><input type="range" aria-keyshortcuts="Delete" min="-15" max="15" step="0.1" value="${c.angle}" aria-label="${t("拉直角度")}" style="--track:linear-gradient(90deg,var(--line),var(--line))" oninput="setAngle(this.value)" ondblclick="setAngle(0);this.value=0"></div>
   <p><button onclick="cropLevel()">${t("自动拉直")}</button> <button onclick="setAngle(0);edPanel()">${t("角度归零")}</button></p><p class="mut small" id="lvmsg"></p></section>
@@ -987,7 +989,7 @@ async function expPage(){
  <div class="edmain"><div class="left"><div class="xgrid" id="xgrid"></div></div><aside class="side" id="xside" style="width:380px"></aside></div></div>`,pageFocus);
  xGrid();xSide()}
 function lookURLof(id,w){const v=vOf(),e=v.edits[id]||Object.assign({tweak:{}},v.default);
- return `/look/${id}?style=${enc(e.style||'本色')}&s=${e.strength??1}`+(e.tweak&&Object.keys(e.tweak).length?'&t='+enc(JSON.stringify(e.tweak)):'')+(e.crop?'&c='+enc(JSON.stringify(e.crop)):'')+`&w=${w}`}
+ return `/look/${id}?style=${enc(e.style||'本色')}&s=${e.strength??1}${rv(id)}`+(e.tweak&&Object.keys(e.tweak).length?'&t='+enc(JSON.stringify(e.tweak)):'')+(e.crop?'&c='+enc(JSON.stringify(e.crop)):'')+`&w=${w}`}
 function xGrid(){const ids=P.selected,v=vOf();if(!ids.length){$('#xgrid').innerHTML=`<p class="mut">${t("还没有选中照片。回到「选片」点照片选中，再来导出。")}</p>`;return}
  $('#xgrid').innerHTML=ids.map(id=>{const it=P.items.find(i=>i.id===id)||{name:id},e=v.edits[id];
   return `<div class="xc"><img loading="lazy" src="${lookURLof(id,440)}" alt="${esc(it.name)}" ${action(t("调整照片：{name}",{name:it.name}))} onclick="lookOpen(${id})" style="cursor:pointer" title="${t("点一下回去调整")}"><div><span>${esc(it.name)}</span>${e?`<span class="pill">${t("已调整")}</span>`:''}${e&&e.crop?`<span class="pill">${t("已裁剪")}</span>`:''}${it.status==='reject'?`<span class="pill warn">${t("技术问题")}</span>`:''}</div></div>`}).join('')}
@@ -1165,3 +1167,22 @@ async function panoGo(ids){
    $('#panoEdit').onclick=async()=>{closeM();await openP(pid);lookOpen(s.shot)};
    $('#panoStay').onclick=async()=>{closeM();await openP(pid)};return}
   renderM(`<h2>${t("正在合成全景…")}</h2><p>${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}</p><p class="mut">${t("原尺寸拼接要一两分钟，可以先做别的。")}</p>`);setTimeout(poll,900)};poll()}
+
+// ---- 转 90° ----
+// 方向是照片本身的（和相机记的方向标记一样），所有版本一起转；后台把蒙版、去污点、裁剪一起换算
+// 转过的照片地址带上次数，浏览器才会重新取图
+const ROTV={},rv=id=>ROTV[id]?'&rv='+ROTV[id]:'';
+async function rotate(q,id){
+ if(PAGE==='edit'&&E){id=E.id;if(E.dirty&&!(await edSave(false)))return}
+ if(!id)return;
+ const r=await api('/api/rotate',{id,q});if(r.error){toast(r.error);return}
+ ROTV[id]=(ROTV[id]||0)+1;
+ const fresh=await api('/api/project?id='+P.id);if(fresh.error)return;
+ P=fresh;if(PAGE==='edit'&&E&&E.id===id)lookOpen(id,true);
+ document.querySelectorAll(`img[src*="/thumb/${id}?"]`).forEach(im=>{im.src=im.src.replace(/&r=\d+/,'')+'&r='+Date.now()})
+ toast(q>0?t("已向右转 90°"):t("已向左转 90°"))}
+document.addEventListener('keydown',e=>{
+ if(!(e.ctrlKey||e.metaKey)||(e.key!=='['&&e.key!==']')||e.target.closest('input,textarea,select')||$('#m').classList.contains('on'))return;
+ e.preventDefault();
+ if(PAGE==='edit'&&E)rotate(e.key===']'?1:-1);
+ else{const c=[...document.querySelectorAll('.card')][focusIdx];if(c)rotate(e.key===']'?1:-1,+c.dataset.id)}})
