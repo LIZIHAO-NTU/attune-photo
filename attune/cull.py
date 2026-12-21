@@ -57,9 +57,9 @@ def _why(i, m, tech, scores, personal=True, last_habit=False):
         r.append("高光保留得最好")
     gap = scores[i] - max(scores[j] for j in others)
     if not personal:
-        # 还没学到这位用户的偏好：如实说明只是通用参考
+        # 还没学到这位用户的偏好：如实说明没有按审美判断
         if not r:
-            r.append("还没学到你的偏好，暂按清晰度和通用参考排第一，建议你看一眼")
+            r.append("还没学到你的偏好，暂按清晰度和拍摄先后排第一，建议你看一眼")
         return r
     if gap > 0.5:
         r.append("最符合你以往的选片偏好")
@@ -68,7 +68,13 @@ def _why(i, m, tech, scores, personal=True, last_habit=False):
     return r
 
 
-def cull(rows: list[dict], E: np.ndarray, prior: np.ndarray, tech: list[dict], head: Head | None,
+def cold_score(parts: dict) -> np.ndarray:
+    """还没学到个人偏好时的排序：组内清晰度 + 「组里最后一张」（多数人拍到满意才停手）
+    + 拍得越多的场景越优先（说明更在意）。不判断美丑。"""
+    return 0.3 * parts["R"].sum(1) + 0.5 * parts["B"][:, 1] + 0.3 * parts["B"][:, 3]
+
+
+def cull(rows: list[dict], E: np.ndarray, tech: list[dict], head: Head | None,
          keep_rate: float = 0.11, near_rate: float = 0.06) -> list[Pick]:
     """rows 需按拍摄时间排序，每行至少包含 id / time / day。"""
     n = len(rows)
@@ -80,10 +86,8 @@ def cull(rows: list[dict], E: np.ndarray, prior: np.ndarray, tech: list[dict], h
         g = scene_groups([rows[i]["time"] for i in idx], E[idx])
         gid[idx] = g + off
         off = gid[idx].max() + 1
-    parts = assemble(E, prior, tech, gid, [r["time"] for r in rows])
-    # 没有个人偏好时的冷启动：通用参考分 + 组内清晰度 + 「组里最后一张」（多数人拍到满意才停手）
-    scores = head.score(parts) if head is not None else \
-        parts["P"][:, 0] + 0.5 * parts["R"][:, 3] + 0.5 * parts["B"][:, 1]
+    parts = assemble(E, tech, gid, [r["time"] for r in rows])
+    scores = head.score(parts) if head is not None else cold_score(parts)
     # 这位用户学到了「偏爱最后一张」：是否最后一张 + 组内位置 + 之后停顿越久，三者合计明显为正
     last_habit = head is not None and head.weight("B", 1) + head.weight("B", 2) + head.weight("B", 4) > 0.2
     sp = np.array([t.get("sharp_peak", np.nan) for t in tech], float)

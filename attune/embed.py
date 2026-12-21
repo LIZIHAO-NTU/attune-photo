@@ -1,7 +1,7 @@
-"""图像特征提取：ONNX 模型输出 (通用先验分, 图像特征向量)。
+"""图像特征提取：ONNX 模型只输出图像特征向量，不打分。
 
 推理后端自动选择：DirectML (Windows 任意显卡) > CUDA > CoreML > CPU。
-通用先验分只用于冷启动时的参考，不当作「美丑」的判断标准。
+模型是从谷歌官方 SigLIP（Apache-2.0）自己导出的，导出脚本见 tools/export_siglip.py。
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .catalog import Catalog
 from .imageio import load_preview
 from .tech import measure
 
-FEATURE_VERSION = "siglip-aes25-v1+tech-v1"
+FEATURE_VERSION = "siglip-so400m-384-v1+tech-v1"
 _PREF = ["DmlExecutionProvider", "CUDAExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider"]
 
 
@@ -34,14 +34,15 @@ class Embedder:
             opt.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         self.sess = ort.InferenceSession(str(model_path), opt, providers=providers)
         self.provider = self.sess.get_providers()[0]
+        if [o.name for o in self.sess.get_outputs()] != ["embedding"]:
+            raise ValueError("模型文件不对：请使用 tools/export_siglip.py 导出的图像特征模型")
         self.input = self.sess.get_inputs()[0].name
         self.size = self.sess.get_inputs()[0].shape[-1] if isinstance(self.sess.get_inputs()[0].shape[-1], int) else 384
 
-    def __call__(self, ims: list[Image.Image]) -> tuple[np.ndarray, np.ndarray]:
+    def __call__(self, ims: list[Image.Image]) -> np.ndarray:
         x = np.stack([np.asarray(im.resize((self.size, self.size), Image.Resampling.BICUBIC), dtype=np.float32)
                       .transpose(2, 0, 1) for im in ims]) / 127.5 - 1
-        out = self.sess.run(None, {self.input: x})
-        return out[0][:, 0], out[1]
+        return self.sess.run(["embedding"], {self.input: x})[0]
 
 
 def _prep(row):
@@ -67,12 +68,12 @@ def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6,
         nonlocal done
         good = [b for b in buf if b[1] is not None]
         if good:
-            prior, E = emb([b[1] for b in good])
-            for (sid, _, tech), p, e in zip(good, prior, E):
-                cat.put_features(sid, FEATURE_VERSION, float(p), e, json.dumps(tech))
+            E = emb([b[1] for b in good])
+            for (sid, _, tech), e in zip(good, E):
+                cat.put_features(sid, FEATURE_VERSION, e, json.dumps(tech))
         for sid, im, tech in buf:
             if im is None:
-                cat.put_features(sid, FEATURE_VERSION, float("nan"), np.zeros(1, "float16"), json.dumps(tech))
+                cat.put_features(sid, FEATURE_VERSION, np.zeros(1, "float16"), json.dumps(tech))
         done += len(buf)
         buf.clear()
         if progress:

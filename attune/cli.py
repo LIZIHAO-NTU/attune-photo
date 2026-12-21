@@ -1,7 +1,7 @@
 """命令行入口。
 
   attune scan     --root <文件夹> --source card|final|import [--tag-depth N]
-  attune features [--model aesthetic.onnx] [--accel dir]
+  attune features [--model siglip.onnx] [--accel dir]
   attune pair                     # 把成片和原片配对，生成历史选片标签
   attune evaluate                 # 在历史数据上评测选片排序
   attune report                   # 生成品味报告

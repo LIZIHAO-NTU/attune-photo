@@ -10,6 +10,7 @@ Attune Photo's own code is licensed under Apache-2.0. The components below keep 
 | OpenCV (opencv-python) | 图像处理 / image processing | Apache-2.0 |
 | ONNX Runtime | 运行模型 / model inference | MIT |
 | rawpy | 读取 RAW 的接口 / RAW bindings | MIT |
+| SigLIP so400m patch14-384（Google） | 图像特征模型，由我们转换成 ONNX、半精度 / image features, converted by us to half-precision ONNX | Apache-2.0 |
 | LibRaw（随 rawpy 附带 / bundled with rawpy） | 解码 RAW / RAW decoding | LGPL-2.1 或 CDDL-1.0 / LGPL-2.1 or CDDL-1.0 |
 
 完整的许可证正文在各组件的安装目录里；安装包必须把它们一起附上。

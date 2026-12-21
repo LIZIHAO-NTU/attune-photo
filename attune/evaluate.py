@@ -21,7 +21,7 @@ def load_dataset(cat: Catalog):
     rows = [r for r in rows if r["id"] in have]
     rows.sort(key=lambda r: (r["time"], r["subsec"], r["stem"]))
     ids = [r["id"] for r in rows]
-    E, prior, tech_json = cat.features(ids)
+    E, tech_json = cat.features(ids)
     tech = [json.loads(t) for t in tech_json]
     gid = np.zeros(len(rows), np.int64)
     off = 0
@@ -32,7 +32,7 @@ def load_dataset(cat: Catalog):
         g = scene_groups([rows[i]["time"] for i in idx], E[idx])
         gid[idx] = g + off
         off = gid[idx].max() + 1
-    parts = assemble(E, prior, tech, gid, [r["time"] for r in rows])
+    parts = assemble(E, tech, gid, [r["time"] for r in rows])
     y = np.array([r["kept"] for r in rows])
     return rows, parts, y, gid
 
@@ -85,23 +85,21 @@ def per_day(score, y, days, fn):
 
 MODELS = {
     "随机": None,
-    "通用先验分": "prior",
     "冷启动（无个人数据）": "cold",
     "只用技术指标": dict(use=("T", "R")),
     "个人偏好（图像特征）": dict(use=("E",)),
-    "个人偏好（完整）": dict(use=("E", "T", "P", "R")),
+    "个人偏好（完整）": dict(use=("E", "T", "R")),
     "只用拍摄行为": dict(use=("B",)),
-    "个人偏好（完整+拍摄行为）": dict(use=("E", "T", "P", "R", "B")),
+    "个人偏好（完整+拍摄行为）": dict(use=("E", "T", "R", "B")),
 }
 
 
 def _score(name, spec, parts, y, gid, train, test, rng):
     if spec is None:
         return rng.random(test.sum())
-    if spec == "prior":
-        return parts["P"][test, 0] + 0.5 * parts["R"][test, 3]
     if spec == "cold":   # 和 cull.py 里没有个人偏好时的排序一致
-        return parts["P"][test, 0] + 0.5 * parts["R"][test, 3] + 0.5 * parts["B"][test, 1]
+        from .cull import cold_score
+        return cold_score(parts)[test]
     h = Head(use=spec["use"]).fit(parts, y, gid, sample=np.flatnonzero(train))
     sub = {k: v[test] for k, v in parts.items()}
     return h.score(sub)

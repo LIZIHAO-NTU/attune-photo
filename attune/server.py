@@ -211,9 +211,9 @@ class App:
             return rec
         shots = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids))})")}
         rows = [dict(id=i, time=shots[i]["shot_time"] or "", day=(shots[i]["shot_time"] or "")[:10]) for i in ids]
-        E, prior, tj = self.cat.features(ids)
+        E, tj = self.cat.features(ids)
         tech = [json.loads(t) for t in tj]
-        picks = cull(rows, E, prior, tech, self.profile.current_head())
+        picks = cull(rows, E, tech, self.profile.current_head())
         rec["picks"] = [p.__dict__ for p in picks]
         rec["selected"] = [p.id for p in picks if p.status == "pick"]
         rec["computed"] = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -281,7 +281,7 @@ class App:
         with self.cat.lock:
             shots = [dict(id=r["id"], shot_time=r["shot_time"], focal=r["focal"], fnum=r["fnum"], exposure=r["exposure"])
                      for r in self.cat.shots(f"id IN ({','.join(map(str, ids)) or '0'})")]
-            _, _, tj = self.cat.features(ids)
+            _, tj = self.cat.features(ids)
         tech = {i: json.loads(t) for i, t in zip(ids, tj)}
         # 你以往的留片率：同一个人的其他项目（至少 20 张）
         rates = [len(p.get("selected", [])) / len(p["shots"]) for p in self.projects.all()
@@ -369,7 +369,7 @@ class App:
         if sb.exists():          # 「自动学习」关掉只是不再学新的，已学到的照样用
             from .benshe_learn import SceneBias
             with self.cat.lock:
-                E, _, _ = self.cat.features([sid])
+                E, _ = self.cat.features([sid])
             bias = SceneBias.load(sb).predict(E[0])
         with self.cat.lock:
             r = self.cat.db.execute("SELECT raw, jpg FROM shots WHERE id=?", (sid,)).fetchone()
@@ -388,8 +388,8 @@ class App:
         if not past:
             return []
         with self.cat.lock:
-            Ep, _, _ = self.cat.features([p["shot"] for p in past])
-            e, _, _ = self.cat.features([sid])
+            Ep, _ = self.cat.features([p["shot"] for p in past])
+            e, _ = self.cat.features([sid])
         return suggest(e[0], Ep, past)
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,

@@ -49,7 +49,7 @@ def test_cull_one_pick_per_group_and_flags_blur():
             rows.append(dict(id=g * 10 + k, time=f"2026-12-21 10:{g * 30:02d}:{k:02d}", day="2026-12-21"))
             tech.append(_tech(0.05 if (g == 1 and k == 0) else 1.0 + 0.1 * k))
     E = np.array(E, np.float32)
-    picks = cull(rows, E, np.zeros(10, np.float32), tech, None, keep_rate=0.2)
+    picks = cull(rows, E, tech, None, keep_rate=0.2)
     chosen = [p for p in picks if p.status == "pick"]
     assert len({p.group for p in chosen}) == len(chosen) == 2
     assert next(p for p in picks if p.id == 10).status == "reject"

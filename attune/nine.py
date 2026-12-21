@@ -138,7 +138,7 @@ class NineJob:
             if not pool:
                 raise ValueError("这个项目里还没有选中的照片")
             with app.cat.lock:
-                E, _, _ = app.cat.features(pool)
+                E, _ = app.cat.features(pool)
                 meta = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, pool))})")}
             scores = np.array([picks.get(i, {}).get("score", 0.0) for i in pool], float)
             groups = [picks.get(i, {}).get("group", -1 - k) for k, i in enumerate(pool)]

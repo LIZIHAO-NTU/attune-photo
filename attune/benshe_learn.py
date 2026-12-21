@@ -188,7 +188,7 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
         raise ValueError(f"能配对的 RAW 原片和成片只有 {len(samples)} 对，太少，先不学「本色」偏好")
     have = {r[0] for r in cat.db.execute("SELECT id FROM features WHERE length(emb) > 2")}
     samples = [s for s in samples if s["card_id"] in have]
-    E, _, _ = cat.features([s["card_id"] for s in samples])
+    E, _ = cat.features([s["card_id"] for s in samples])
     B = [implied_bias(s["benshe"], s["final"]) for s in samples]
     rng = np.random.default_rng(0)
     fold = rng.integers(0, folds, len(samples))

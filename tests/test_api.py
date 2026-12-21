@@ -74,7 +74,7 @@ class _TestEmbedder:
     provider = "测试"
 
     def __call__(self, images):
-        return np.zeros(len(images)), np.eye(len(images), 8)
+        return np.eye(len(images), 8)
 
 
 def _import(request, root):

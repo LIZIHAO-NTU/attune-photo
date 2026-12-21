@@ -12,11 +12,9 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
 
 from .catalog import Catalog
 from .evaluate import load_dataset
-from .imageio import load_preview
 
 
 def _rate_table(vals, y, edges, labels):
@@ -57,46 +55,11 @@ def cjk_font(size=20):
     return ImageFont.load_default(size)
 
 
-def one_per_group(idx, gid, limit):
-    """每个场景组最多取一张，避免样张被同一组连拍占满。"""
-    seen, out = set(), []
-    for i in idx:
-        if gid[i] in seen:
-            continue
-        seen.add(gid[i])
-        out.append(i)
-        if len(out) >= limit:
-            break
-    return out
-
-
-def _sheet(paths, out, title, cols=6, w=300):
-    ims = []
-    for p in paths:
-        try:
-            ims.append(load_preview(p, w))
-        except Exception:
-            pass
-    if not ims:
-        return None
-    h = w * 2 // 3
-    rows = (len(ims) + cols - 1) // cols
-    canvas = Image.new("RGB", (cols * w, rows * h + 36), "#151515")
-    d = ImageDraw.Draw(canvas)
-    d.text((10, 6), title, fill="white", font=cjk_font(20))
-    for i, im in enumerate(ims):
-        im.thumbnail((w - 6, h - 6))
-        x, y = i % cols * w, 36 + i // cols * h
-        canvas.paste(im, (x + (w - im.width) // 2, y + (h - im.height) // 2))
-    canvas.save(out, quality=88)
-    return out.name
-
-
 def taste_report(cat: Catalog, cfg, log=print):
     rows, parts, y, gid = load_dataset(cat)
     out_dir = cfg.reports
     base = float(y.mean())
-    tech = cat.features([r["id"] for r in rows])[2]
+    tech = cat.features([r["id"] for r in rows])[1]
     tech = [json.loads(t) for t in tech]
     md = ["# 品味报告（基于你自己的历史选片）", "",
           f"> 生成时间：{datetime.now():%Y-%m-%d %H:%M}。这份报告只描述「你过去留下了什么」，不评判照片好坏。", "",
@@ -194,26 +157,10 @@ def taste_report(cat: Catalog, cfg, log=print):
             md.append(f"| {k} | {v:.0%} |")
         md.append("")
 
-    # 样张：被你留下、但通用先验分很低的照片（说明你的口味和「大众审美」不同的地方）
-    prior = parts["P"][:, 0]
-    idx_kept = np.flatnonzero(y == 1)
-    low = one_per_group(idx_kept[np.argsort(prior[idx_kept])], gid, 12)
-    idx_rej = np.flatnonzero(y == 0)
-    high = one_per_group(idx_rej[np.argsort(-prior[idx_rej])], gid, 12)
-    a = _sheet([rows[i]["path"] for i in low], out_dir / "taste_kept_low_prior.jpg", "你留下了，但通用模型打分很低")
-    b = _sheet([rows[i]["path"] for i in high], out_dir / "taste_rejected_high_prior.jpg", "你没留，但通用模型打分很高")
-    md += ["## 7. 你的口味和「通用审美模型」不一样的地方", "",
-           "这两组样张说明了为什么不能用一个统一的美学分替你选片。", ""]
-    if a:
-        md.append(f"![]({a})")
-    if b:
-        md.append(f"![]({b})")
-    md.append("")
-
     # 后期习惯：裁切和「本色」偏好（有对应实验结果时才写）
     ch_path, bb_path = out_dir / "crop_habits.json", out_dir / "benshe_bias.json"
     if ch_path.exists() or bb_path.exists():
-        md += ["## 8. 你的后期习惯", ""]
+        md += ["## 7. 你的后期习惯", ""]
     if ch_path.exists():
         s = json.loads(ch_path.read_text("utf-8"))["summary"]
         if s.get("aligned"):

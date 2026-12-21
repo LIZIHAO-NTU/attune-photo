@@ -69,7 +69,7 @@ Run the tests with `python tests/run.py`.
 
 ### Model weights
 
-Development currently uses a third-party ONNX conversion of Aesthetic Predictor V2.5 (SigLIP). **The weights won't ship with the repository or the installer**: the scoring head is AGPL-3.0 and the conversion states no license. Before public release they'll be replaced by our own export of Google's SigLIP (Apache-2.0). Attune Photo uses the model's image features and treats its generic score only as an initial reference before it has learned your preferences.
+Image features come from Google's [SigLIP so400m](https://huggingface.co/google/siglip-so400m-patch14-384) (Apache-2.0), exported to ONNX with `tools/export_siglip.py`. The export **outputs image features only and gives no aesthetic score**. The file is large (about 820 MB in half precision), so it isn't stored in the repository. Before Attune Photo has learned your preferences, culling relies on sharpness within each group and shooting behavior.
 
 ## Privacy
 

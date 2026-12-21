@@ -17,7 +17,7 @@ def default_data_dir() -> Path:
 @dataclass
 class Config:
     data: Path
-    model: Path | None = None      # 图像特征 / 通用先验模型 (ONNX)
+    model: Path | None = None      # 图像特征模型 (ONNX)
     accel: Path | None = None      # 可选：额外的 onnxruntime 目录（如 DirectML 版）
     cpu: bool = False              # 强制 CPU
 

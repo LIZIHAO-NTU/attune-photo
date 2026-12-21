@@ -18,7 +18,7 @@ from .tech import TECH_KEYS, vector
 
 # ---------------------------------------------------------------- 特征拼装
 
-REL_DIMS = 3 + 1  # 组内相对清晰度 3 维 + 组内相对先验分 1 维
+REL_DIMS = 3  # 组内相对清晰度 3 维
 
 
 def _secs(t) -> float:
@@ -54,24 +54,22 @@ def behavior(gid: np.ndarray, times=None) -> np.ndarray:
     return B
 
 
-def assemble(E: np.ndarray, prior: np.ndarray, tech: list[dict], gid: np.ndarray, times=None) -> dict:
+def assemble(E: np.ndarray, tech: list[dict], gid: np.ndarray, times=None) -> dict:
     """把图像特征、技术指标、组内相对量、拍摄行为拼成模型输入的各个部分。行需按拍摄时间排序。"""
     T = np.stack([vector(t) if "error" not in t else np.zeros(len(TECH_KEYS), np.float32) for t in tech])
-    prior = np.nan_to_num(prior.astype(np.float32), nan=float(np.nanmedian(prior)) if np.isfinite(prior).any() else 0)
     rel = np.zeros((len(gid), REL_DIMS), np.float32)
     size = np.zeros(len(gid), np.float32)
     for g in np.unique(gid):
         m = gid == g
         rel[m, :3] = T[m, :3] - T[m, :3].max(0)
-        rel[m, 3] = prior[m] - prior[m].max()
         size[m] = np.log(m.sum())
-    return dict(E=E.astype(np.float32), T=T, P=prior[:, None], R=rel, S=size[:, None], B=behavior(gid, times))
+    return dict(E=E.astype(np.float32), T=T, R=rel, S=size[:, None], B=behavior(gid, times))
 
 
 @dataclass
 class Head:
-    """线性偏好头：score = w·[图像特征, 技术指标, 先验分, 组内相对量]。"""
-    use: tuple = ("E", "T", "P", "R", "B")
+    """线性偏好头：score = w·[图像特征, 技术指标, 组内相对量, 拍摄行为]。"""
+    use: tuple = ("E", "T", "R", "B")
     mean: dict = field(default_factory=dict)
     std: dict = field(default_factory=dict)
     w: np.ndarray | None = None
@@ -170,6 +168,24 @@ class Head:
                             **{f"std_{k}": v for k, v in self.std.items()},
                             meta=json.dumps(self.meta))
 
+    def _drop_old_prior(self) -> "Head":
+        """旧版偏好头用过第三方美学分（P，以及组内相对量的第 4 维）：去掉这两处，其余学到的偏好保留。"""
+        if "P" not in self.use and len(self.mean.get("R", ())) <= REL_DIMS:
+            return self
+        w, off = [], 0
+        for k in self.use:
+            n = len(self.mean[k])
+            if k != "P":
+                keep = REL_DIMS if k == "R" else n
+                w.append(self.w[off:off + keep])
+                self.mean[k], self.std[k] = self.mean[k][:keep], self.std[k][:keep]
+            off += n
+        self.mean.pop("P", None)
+        self.std.pop("P", None)
+        self.use = tuple(k for k in self.use if k != "P")
+        self.w = np.concatenate(w)
+        return self
+
     @classmethod
     def load(cls, path: Path) -> "Head":
         z = np.load(path, allow_pickle=False)
@@ -177,7 +193,7 @@ class Head:
         h = cls(use=use, w=z["w"], b=float(z["b"]), meta=json.loads(str(z["meta"])))
         h.mean = {k: z[f"mean_{k}"] for k in use}
         h.std = {k: z[f"std_{k}"] for k in use}
-        return h
+        return h._drop_old_prior()
 
 
 # ---------------------------------------------------------------- 档案

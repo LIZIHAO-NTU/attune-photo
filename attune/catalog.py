@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS shots_time ON shots(shot_time);
 CREATE TABLE IF NOT EXISTS features (
     id INTEGER PRIMARY KEY REFERENCES shots(id),
     version TEXT,
-    prior REAL,                 -- 通用先验分（只作冷启动参考，不当作审美标准）
+    prior REAL,                 -- 已停用（以前存第三方美学分），只为兼容旧目录保留，一律写空
     emb BLOB,                   -- float16 图像特征
     tech TEXT                   -- JSON：技术指标
 );
@@ -87,20 +87,20 @@ class Catalog:
             f"SELECT s.* FROM shots s LEFT JOIN features f ON f.id=s.id AND f.version=? "
             f"WHERE f.id IS NULL AND ({where}) ORDER BY s.id", (version, *args)).fetchall()
 
-    def put_features(self, sid: int, version: str, prior: float, emb: np.ndarray, tech_json: str):
-        self.db.execute("INSERT OR REPLACE INTO features VALUES (?,?,?,?,?)",
-                        (sid, version, prior, emb.astype("float16").tobytes(), tech_json))
+    def put_features(self, sid: int, version: str, emb: np.ndarray, tech_json: str):
+        self.db.execute("INSERT OR REPLACE INTO features (id,version,emb,tech) VALUES (?,?,?,?)",
+                        (sid, version, emb.astype("float16").tobytes(), tech_json))
 
-    def features(self, ids: list[int]) -> tuple[np.ndarray, np.ndarray, list[str]]:
-        """返回 (emb[n,d] 已 L2 归一化, prior[n], tech_json[n])，顺序与 ids 一致。"""
+    def features(self, ids: list[int]) -> tuple[np.ndarray, list[str]]:
+        """返回 (emb[n,d] 已 L2 归一化, tech_json[n])，顺序与 ids 一致。"""
         rows = {}
         for i in range(0, len(ids), 900):
             part = ids[i:i + 900]
-            q = f"SELECT id,prior,emb,tech FROM features WHERE id IN ({','.join('?' * len(part))})"
+            q = f"SELECT id,emb,tech FROM features WHERE id IN ({','.join('?' * len(part))})"
             rows.update({r["id"]: r for r in self.db.execute(q, part)})
         E = np.stack([np.frombuffer(rows[i]["emb"], "float16").astype("float32") for i in ids])
         E /= np.maximum(np.linalg.norm(E, axis=1, keepdims=True), 1e-6)
-        return E, np.array([rows[i]["prior"] for i in ids], "float32"), [rows[i]["tech"] for i in ids]
+        return E, [rows[i]["tech"] for i in ids]
 
     def commit(self):
         self.db.commit()

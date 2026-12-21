@@ -45,7 +45,7 @@ def pair(cat: Catalog, log=print) -> dict:
         if f["id"] in have_feat:
             ids = [c["id"] for c in cands if c["id"] in have_feat]
             if ids:
-                E, _, _ = cat.features([f["id"], *ids])
+                E, _ = cat.features([f["id"], *ids])
                 sims = E[1:] @ E[0]
                 k = int(np.argmax(sims))
                 best, cos = next(c for c in cands if c["id"] == ids[k]), float(sims[k])

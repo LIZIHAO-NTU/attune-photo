@@ -69,7 +69,7 @@ attune --data <数据目录> benshe-learn --scene --profile <名字>
 
 ### 关于模型权重
 
-当前开发用的是第三方转换的 Aesthetic Predictor V2.5（SigLIP）ONNX 版本，已核实：打分部分是 AGPL-3.0，转换版没有写授权，所以**不会随仓库或安装包发布**；公开发布前会换成从谷歌官方 SigLIP（Apache-2.0）自己导出的模型。项目只用它的图像特征和一个仅供冷启动参考的通用分数，不把它当作审美标准。
+图像特征来自谷歌官方的 [SigLIP so400m](https://huggingface.co/google/siglip-so400m-patch14-384)（Apache-2.0），由 `tools/export_siglip.py` 导出成 ONNX，**只输出图像特征，不给照片打美学分**。模型文件较大（半精度约 820 MB），不放在仓库里。还没学到你的偏好时，选片只看组内清晰度和拍摄行为，不判断美丑。
 
 ## 隐私
 
