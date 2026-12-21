@@ -976,5 +976,14 @@
   "点一下或按 J：在照片上标出过曝（红）和死黑（蓝）的地方": "Click or press J to mark clipped highlights (red) and shadows (blue) on the photo",
   "过曝标红，死黑标蓝（再按 J 关掉）": "Clipped highlights in red, crushed shadows in blue (press J again to hide)",
   "已关闭过曝提示": "Clipping warning off",
-  "过曝 {a}%，死黑 {b}%": "Clipped highlights {a}%, shadows {b}%"
+  "过曝 {a}%，死黑 {b}%": "Clipped highlights {a}%, shadows {b}%",
+  "放进": "Add to",
+  "放进哪个项目": "Which project to add to",
+  "新建一个项目": "A new project",
+  "（{n} 张）": " ({n} photo[s:n])",
+  "同一次出门换了卡、或者相机和手机各拍了一些，可以放进同一个项目一起选、一起调。已经在项目里的照片不会重复加。": "If you swapped cards on one trip, or shot on both a camera and a phone, put them in one project to cull and edit together. Photos already in the project won't be added twice.",
+  "新加了 {n} 张，项目里现在一共 {m} 张。新照片里推荐的已经选上。": "Added {n} photo[s:n]. The project now has {m}. Recommended new photos are already selected.",
+  "这些照片已经都在项目里了，没有新加。": "These photos were already in the project. Nothing new was added.",
+  "把更多照片放进这个项目，例如同一次出门的另一张卡": "Add more photos to this project, such as another card from the same trip",
+  "＋ 导入": "+ Import"
 }

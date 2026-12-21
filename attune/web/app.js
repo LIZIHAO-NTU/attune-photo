@@ -239,18 +239,22 @@ function rolls(){const d=HOME,q=HQ.trim().toLowerCase();
   <div class="strip">${p.thumbs.map(t=>`<img loading="lazy" src="/thumb/${t}?s=200" alt="">`).join('')}</div>
   <span class="acts"><button class="${p.exported?'':'primary'}" onclick="event.stopPropagation();openP('${esc(p.id)}')">${p.exported?t("打开"):t("继续选片")}</button><button onclick="event.stopPropagation();ren(${esc(JSON.stringify(p.id))},${esc(JSON.stringify(p.name))})">${t("重命名")}</button></span></div>`}
  $('#rolls').innerHTML=h}
-function impOpen(){showM(`<h2>${t("导入照片")}</h2>
+async function impOpen(into){const back=dialogOpener(),list=(await api('/api/projects')).projects||[];
+ showM(`<h2>${t("导入照片")}</h2>
  <p>${t("从系统文件管理器复制照片文件夹的路径，粘贴到这里。")}</p>
  <p><input id="impP" aria-label="${t("照片所在文件夹的完整路径")}" style="width:min(70vw,640px);padding:6px;border-radius:6px" placeholder="${t("照片所在文件夹的完整路径")}"></p>
- <p><label><input type="checkbox" id="impD"> ${t("用拍摄日期命名项目（默认用今天的导入日期）")}</label></p>
+ <p>${t("放进")} <select id="impI" aria-label="${t("放进哪个项目")}" style="border-radius:6px;padding:4px;max-width:min(60vw,420px)" onchange="$('#impDp').hidden=!!this.value"><option value="">${t("新建一个项目")}</option>${list.map(p=>`<option value="${esc(p.id)}" ${p.id===into?'selected':''}>${esc(p.name)}${t("（{n} 张）",{n:p.n})}</option>`).join('')}</select></p>
+ <p class="mut small">${t("同一次出门换了卡、或者相机和手机各拍了一些，可以放进同一个项目一起选、一起调。已经在项目里的照片不会重复加。")}</p>
+ <p id="impDp" ${into?'hidden':''}><label><input type="checkbox" id="impD"> ${t("用拍摄日期命名项目（默认用今天的导入日期）")}</label></p>
  <p class="mut">${t("只分析你选的这个文件夹，不会扫描其他地方，也不会改动、移动原图。")}</p>
- <p id="impMsg" class="mut"></p><p><button onclick="impGo()">${t("开始导入")}</button> <button onclick="closeM()">${t("取消")}</button></p>`,'#impP')}
-async function impGo(){const current=modalCurrent(),r=await api('/api/import',{folder:$('#impP').value,by_shoot_date:$('#impD').checked});
+ <p id="impMsg" class="mut"></p><p><button onclick="impGo()">${t("开始导入")}</button> <button onclick="closeM()">${t("取消")}</button></p>`,'#impP',back)}
+async function impGo(){const current=modalCurrent(),into=$('#impI').value,r=await api('/api/import',{folder:$('#impP').value,by_shoot_date:$('#impD').checked,into});
  if(!current())return;
  if(r.error){$('#impMsg').textContent=r.error;return}
  const poll=async()=>{if(!current())return;const s=await api('/api/import/status?job='+r.job);
   if(!current())return;
   if(jobStatus(s)==='done'){
+   if(into&&!s.skipped_total){renderM(`<h2>${t("导入完成")}</h2><p>${s.added?t("新加了 {n} 张，项目里现在一共 {m} 张。新照片里推荐的已经选上。",{n:s.added,m:s.n}):t("这些照片已经都在项目里了，没有新加。")}</p><p><button id="impDone" class="primary">${t("打开项目")}</button></p>`);$('#impDone').onclick=()=>{openP(s.project,current)};return}
    if(!s.skipped_total){openP(s.project,current);return}
    renderM(`<h2>${t("导入完成")}</h2><details class="mut"><summary>${t("有 {n} 个文件没法读，已跳过",{n:s.skipped_total})}</summary>
     <ul>${s.skipped.map(x=>`<li>${t("{file}：{why}",{file:esc(x.file),why:esc(x.why)})}</li>`).join('')}</ul>
@@ -357,7 +361,7 @@ function render(){
  <span class="tab ${filter==='sel'?'on':''}" data-filter="${filter==='sel'}" ${action(t("已选 {size} 张",{size:sel.size}))} ${pressed(filter==='sel')} onclick="setF('sel')">${t("已选 {size}",{size:sel.size})}</span>
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
- <button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
+ <button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">${t("第 {n} 组 · {m} 张 · {k}",{n:g[0].group+1,m:g.length,k:esc(shotTime(g[0].time))})}

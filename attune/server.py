@@ -242,9 +242,9 @@ class App:
             raise
         return jid
 
-    def start_import(self, folder: str, by_shoot_date: bool) -> str:
+    def start_import(self, folder: str, by_shoot_date: bool, into: str | None = None) -> str:
         from .importer import ImportJob
-        return self._start_job(ImportJob(self, folder, by_shoot_date))
+        return self._start_job(ImportJob(self, folder, by_shoot_date, into))
 
     def start_migrate(self, cards: str, finals: str, learn_color: bool) -> str:
         from .migrate import MigrateJob
@@ -321,6 +321,46 @@ class App:
             return self.projects.update(rec["id"], init_manual)
         rec = self.projects.update(rec["id"], lambda p: p.update(profile=profile))
         return self.compute(rec)
+
+    def add_to_project(self, pid: str, where: str, args=(), *, manual_notice="") -> dict:
+        """把新导入的照片并进已有项目。已经在里面的不重复加；选片、星级、调整都保留，
+        重新分组和推荐后，新照片里被推荐的自动选上。"""
+        join = "" if manual_notice else "JOIN features f ON f.id=s.id AND length(f.emb)>2"
+        with self.cat.lock:
+            got = [r[0] for r in self.cat.db.execute(f"SELECT s.id FROM shots s {join} WHERE ({where})", args)]
+        added = []
+
+        def add(rec):
+            have = set(rec["shots"])
+            added[:] = [i for i in dict.fromkeys(got) if i not in have]
+            if not added:
+                return
+            ids = rec["shots"] + added
+            with self.cat.lock:
+                order = {r[0]: k for k, r in enumerate(self.cat.db.execute(
+                    f"SELECT id FROM shots WHERE id IN ({','.join(map(str, ids))}) ORDER BY shot_time, subsec, stem"))}
+            rec["shots"] = sorted(ids, key=lambda i: order.get(i, len(order)))
+            if manual_notice or rec.get("auto_cull") is False:
+                # 不能自动选片：新照片按拍摄日期接在后面，原来的分组不动
+                with self.cat.lock:
+                    days = {r[0]: (r[1] or "")[:10] for r in self.cat.db.execute(
+                        f"SELECT id, shot_time FROM shots WHERE id IN ({','.join(map(str, added))})")}
+                groups, base = {}, 1 + max((p["group"] for p in rec.get("picks", [])), default=-1)
+                for i in added:
+                    g = groups.setdefault(days.get(i, ""), base + len(groups))
+                    rec.setdefault("picks", []).append(Pick(i, g, 0.0, "rest", []).__dict__)
+
+        rec = self.projects.update(pid, add)
+        if added and not (manual_notice or rec.get("auto_cull") is False):
+            rec = self.compute(rec)
+            new = set(added)
+
+            def pick_new(r):
+                r["selected"] = sorted({*r.get("selected", []), *(p["id"] for p in r["picks"]
+                                                                  if p["id"] in new and p["status"] == "pick")})
+
+            rec = self.projects.update(pid, pick_new)
+        return dict(rec, _added=len(added))
 
     def compute(self, rec: dict):
         ids = rec["shots"]
@@ -1256,7 +1296,7 @@ def make_handler(app: App):
                     return self._json({"ok": True})
                 if u.path == "/api/import":
                     try:
-                        return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")))})
+                        return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")), b.get("into") or None)})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/mask/draft":

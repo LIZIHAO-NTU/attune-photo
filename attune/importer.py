@@ -52,11 +52,14 @@ def check_folder(path: str) -> Path:
 class ImportJob(Job):
     """后台导入任务。界面轮询 state 看进度。"""
 
-    def __init__(self, app, folder: str, by_shoot_date: bool = False):
+    def __init__(self, app, folder: str, by_shoot_date: bool = False, into: str | None = None):
         from .server import job_app
         self.app = job_app(app)
         self.folder = check_folder(folder)
         self.by_shoot_date = by_shoot_date
+        self.into = into or None              # 放进已有的项目（例如同一次出门的第二张卡）
+        if self.into:
+            self.app.projects.get(self.into)  # 项目不存在时马上报错，不等扫描完
         self.state = dict(stage=source("排队中"), done=0, total=0, project=None, error=None, started=time.time(),
                           skipped=[], skipped_total=0)
         super().__init__()
@@ -95,6 +98,11 @@ class ImportJob(Job):
                                               f"WHERE length(f.emb)<=2 AND {where}", args):
                         self._skip(Path(row["jpg"] or row["raw"]), source("分析时读不出图片，可能已损坏或被移走"))
             self.state.update(stage=notice or source("自动选片"))
+            if self.into:
+                rec = self.app.add_to_project(self.into, where, args, manual_notice=notice)
+                self.state.update(stage=source("完成"), project=rec["id"], n=len(rec["shots"]),
+                                  added=rec.get("_added", 0))
+                return
             name = None
             if self.by_shoot_date:
                 from .projects import shoot_date_name

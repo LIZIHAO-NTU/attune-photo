@@ -237,7 +237,9 @@ function fixture() {
       assert.equal(timers.size, 0);
     },
     async closed_import_stays_on_current_project() {
-      impOpen();
+      const opened = impOpen();
+      take('/api/projects').reply({projects: [{id: 'A', name: 'A', n: 2}]});
+      await opened;
       const starting = impGo();
       take('/api/import').reply({job: 'import'});
       await starting;
