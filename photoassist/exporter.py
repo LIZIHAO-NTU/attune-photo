@@ -41,11 +41,11 @@ def _exif_without_gps(src: str):
 
 class ExportJob:
     def __init__(self, app, pid: str, folder: str, size: int = 3000, xmp: bool = True,
-                 ids: list[int] | None = None, overrides: dict | None = None):
+                 ids: list[int] | None = None, overrides: dict | None = None, version: str | None = None):
         """ids：只导出这些（默认 = 项目里已选的）。overrides[id]：dict(style, strength, delta, name)，
         九图导出用来指定统一风格、统一色调的调整量和 01–09 的文件名。"""
         self.app, self.pid, self.size, self.xmp = app, pid, size, xmp
-        self.ids, self.overrides = ids, overrides or {}
+        self.ids, self.overrides, self.version = ids, overrides or {}, version
         self.folder = Path(folder.strip().strip('"')).expanduser()
         if not self.folder.parent.exists():
             raise ValueError("导出位置的上一级文件夹不存在")
@@ -78,7 +78,13 @@ class ExportJob:
                 if ov.get("delta") is not None:
                     from .nine import apply_delta
                     x = apply_delta(x, np.asarray(ov["delta"], np.float32))
-                c = ov if "style" in ov else style_of.get(sid)
+                if "style" in ov:
+                    c = ov
+                elif rec.get("versions"):
+                    from . import versions as V
+                    c = V.edit_of(rec, sid, self.version)       # 按选中的调色版本导出
+                else:
+                    c = style_of.get(sid)                       # 老项目：按调色记录
                 if c and c["style"] != "本色":
                     try:
                         x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))

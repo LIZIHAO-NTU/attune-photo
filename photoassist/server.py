@@ -112,7 +112,7 @@ class App:
         self.jobs[jid] = job
         return jid
 
-    def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None) -> str:
+    def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None, version: str | None = None) -> str:
         from .exporter import ExportJob
         ids = overrides = None
         if nine:
@@ -122,7 +122,7 @@ class App:
             overrides = {sid: dict(style=nj.style, strength=nj.strength, delta=st["deltas"][str(sid)],
                                    name=f"{k + 1:02d}") for k, sid in enumerate(ids)}
             self.profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
-        job = ExportJob(self, pid, folder, xmp=xmp, ids=ids, overrides=overrides).start()
+        job = ExportJob(self, pid, folder, xmp=xmp, ids=ids, overrides=overrides, version=version).start()
         jid = "e" + str(int(time.time() * 1000))
         self.jobs[jid] = job
         return jid
@@ -166,9 +166,14 @@ class App:
                 continue
             items.append(dict(p, name=s["stem"], time=s["shot_time"], raw=bool(s["raw"]),
                               exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} 1/{round(1 / s['exposure']) if s['exposure'] else '?'}s ISO{s['iso'] or '?'}"))
+        from . import versions as V
+        V.ensure(rec)
         return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items,
                     selected=rec.get("selected", []), settings=self.profile.settings,
-                    profile=self.profile.name)
+                    profile=self.profile.name,
+                    versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
+                    active_version=rec["active_version"],
+                    edited=sorted(int(k) for k in V.get(rec)["edits"]))
 
     def review(self, pid: str) -> dict:
         from .review import shoot_review
@@ -363,7 +368,7 @@ header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:#262626;color:v
 .chk{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:#0008;border:2px solid #fff;display:grid;place-items:center;font-size:13px}
 .card.sel .chk{background:var(--sel)}
 .lk{position:absolute;top:118px;right:6px;font-size:11px;padding:1px 7px;border-radius:6px;background:#000a;border:1px solid #fff6;opacity:0;transition:opacity .15s}
-.card:hover .lk{opacity:1}
+.card:hover .lk,.lk.on{opacity:1}.lk.on{border-color:var(--sel)}
 .info{padding:5px 8px;font-size:11px;color:var(--mut)}.why{color:#cfcfcf}
 .q{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#333;cursor:pointer;font-size:12px}
 .modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:20}.modal.on{display:grid}
@@ -381,6 +386,8 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HELP={
+ versions:`<h2>调色版本</h2><p>同一组照片可以调好几套颜色，例如一套「本色」给自己存档，一套「电影感」发朋友圈。每一套各自记住每张照片的调整，互不覆盖；导出时选导出哪一套。</p><p>点名字切换；双击可以改名或删除；点「＋」新建。</p>`,
+ sync:`<h2>按意图同步</h2><p>普通的「同步」是把参数原样抄过去：这张欠曝你提了 1 档，那张本来就亮，也被提 1 档，结果过曝。</p><p>按意图同步会先理解你这次想要什么（更亮、更暖、反差更柔……），再按每张照片自己的情况算该调多少，尽量让整组看起来一致。HSL、颗粒、暗角这类创意调整会原样保留。</p><p>全部在你的电脑上计算，每张不到一秒，照片不会上传。</p>`,
  status:`<h2>推荐、差一点入选、技术问题是什么意思？</h2>
  <p><b style="color:var(--pick)">推荐</b>：同一组相似照片里，最符合你以往选片习惯的那一张。卡片下面会写出理由。</p>
  <p><b style="color:var(--near)">差一点入选</b>：排名紧挨着入选线的照片。系统最拿不准的就是它们，你加回来或者不加，都能帮它更懂你。</p>
@@ -426,9 +433,10 @@ function expOpen(){$('#mb').innerHTML=`<h2>导出已选的 ${P.selected.length} 
  <p>导出到这个文件夹（没有会自动新建）：</p>
  <p><input id="expP" style="width:min(70vw,640px);padding:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px" placeholder="例如 D:\\导出\\${esc(P.name)}"></p>
  <p><label><input type="checkbox" id="expX" checked> 同时写 .xmp 星级文件（Lightroom 可以直接读）</label></p>
- <p class="mut">每张按「本色」导出；你给哪张选过风格，就按那个风格和强度。导出的照片不带位置信息，原图不会被改动。</p>
+ ${P.versions.length>1?`<p>导出哪组调色：<select id="expV" style="background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:4px">${P.versions.map(v=>`<option value="${v.id}" ${v.id===P.active_version?'selected':''}>${esc(v.name)}</option>`).join('')}</select></p>`:''}
+ <p class="mut">按这组调色导出：调过的照片按你的调整，没调过的按这组的默认（「本色」）。导出的照片不带位置信息，原图不会被改动。</p>
  <p id="expMsg" class="mut"></p><p><button onclick="expGo()">开始导出</button> <button onclick="closeM()">取消</button></p>`;$('#m').classList.add('on')}
-async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#expP').value,xmp:$('#expX').checked});
+async function expGo(){const r=await api('/api/export',{project:P.id,folder:$('#expP').value,xmp:$('#expX').checked,version:$('#expV')?$('#expV').value:null});
  if(r.error){$('#expMsg').textContent=r.error;return}
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
   if(s.stage==='完成'){$('#mb').innerHTML=`<h2>导出完成</h2><p>${s.done} 张已保存到 ${esc(s.folder)}</p><p><button onclick="closeM()">好</button></p>`;return}
@@ -511,6 +519,7 @@ function render(){
  <span class="tab ${filter==='reject'?'on':''}" onclick="setF('reject')">技术问题 ${cnt('reject')}</span>
  <span class="tab ${filter==='sel'?'on':''}" onclick="setF('sel')">已选 ${sel.size}</span>
  <span class="q" title="这些标签是什么意思？" onclick="modal(HELP.status)">?</span><span class="grow"></span>
+ <span class="mut" title="同一个项目可以有好几组调色，互不覆盖">调色版本</span>${P.versions.map(v=>`<span class="tab ${v.id===P.active_version?'on':''}" onclick="verAct('switch',{id:'${v.id}'})" ondblclick="verRen('${v.id}',${esc(JSON.stringify(v.name))})">${esc(v.name)}</span>`).join('')}<span class="tab" title="新建一组调色（不会覆盖现在这组）" onclick="verNew()">＋</span><span class="q" onclick="modal(HELP.versions)">?</span>
  <button onclick="reviewOpen()" title="这次拍摄的客观小结，想看再点">拍摄复盘</button><button onclick="nineOpen()">九图</button><button onclick="expOpen()">导出已选</button><button onclick="quizStart()">构图小测</button><button onclick="learn()">用我的增删更新偏好</button><span class="q" onclick="modal(HELP.keys)">⌨</span></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
@@ -518,11 +527,17 @@ function render(){
   ${g.length>1?`<button onclick="cmp(${g[0].group})">放大对比</button><span class="q" onclick="modal(HELP.compare)">?</span>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:'推荐',near:'差一点入选',reject:'技术问题'}[it.status];
    h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" onclick="tog(${it.id})" title="${it.name}">
-   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk" title="调色（G）" onclick="event.stopPropagation();lookOpen(${it.id})">调色</span>
+   <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk${P.edited.includes(it.id)?' on':''}" title="${P.edited.includes(it.id)?'这组里已调过':'调色'}（G）" onclick="event.stopPropagation();lookOpen(${it.id})">调色</span>
    <div class="info">${it.name} · ${it.exif}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).join('；')}</div></div></div>`}
   h+='</div></div>'}
  $('#app').innerHTML=h; mark()}
 function setF(f){filter=f;render()}
+async function verAct(act,body){const r=await api('/api/version/'+act,Object.assign({project:P.id},body));if(r.error)return modal(`<p>${esc(r.error)}</p>`);openP(P.id)}
+function verNew(){modal(`<h2>新建调色版本</h2><p class="mut">在同一组照片上再调一套颜色，例如一套「本色」、一套「电影感」。现在这组不会被覆盖，导出时可以选导出哪一组。</p>
+ <p>名字 ${inp('vN','例如 电影感')}</p><p><label><input type="checkbox" id="vC"> 在现在这组的基础上改（复制每张已做的调整）</label></p>
+ <p><button onclick="verAct('create',{name:$('#vN').value,copy_from:$('#vC').checked?P.active_version:null});closeM()">新建</button> <button onclick="closeM()">取消</button></p>`)}
+function verRen(id,old){const n=prompt('调色版本名称（留空 = 删除这一组）',old);if(n===null)return;
+ if(n.trim())verAct('rename',{id,name:n});else if(confirm('删除这组调色？照片本身不受影响。'))verAct('delete',{id})}
 async function tog(id){const on=!P.selected.includes(id);const r=await api('/api/toggle',{project:P.id,id,on});P.selected=r.selected;render()}
 function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
  const ref=(its.find(i=>i.status==='pick')||its[0]).id;
@@ -545,8 +560,16 @@ function lookShow(){const it=P.items.find(i=>i.id===L.id);
  ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
  <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
  ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style=${esc(JSON.stringify(h.style))};L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
- <p><button onclick="lookChoose()">就用这个</button> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
-async function lookChoose(){await api('/api/look/choose',{shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM()}
+ <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="不是照搬参数：理解你这次想要的效果，再按每张照片自己的情况调整">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张（按意图）</button> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
+async function lookChoose(){await api('/api/look/choose',{project:P&&P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM();openP(P.id)}
+async function lookSync(){const tg=P.selected.filter(i=>i!==L.id);if(!tg.length)return modal('<p>先在总览里选中要同步的照片。</p>');
+ await api('/api/look/choose',{project:P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});
+ const r=await api('/api/sync',{project:P.id,src:L.id,targets:tg});
+ const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
+  const said=s.said&&s.said.length?`<p>我理解你想要：<b>${esc(s.said.join('、'))}</b></p>`:'';
+  if(s.stage==='完成'){$('#mb').innerHTML=`<h2>同步好了</h2>${said}<p>${s.done} 张已按这个意图调整：本来就够亮的不会再提亮，偏冷的会多暖一点。</p><p><button onclick="closeM();openP(P.id)">好</button></p>`;return}
+  if(s.stage==='出错'){$('#mb').innerHTML=`<h2>没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
+  $('#mb').innerHTML=`<h2>按意图同步…</h2>${said}<p>${s.done} / ${s.total}</p>`;setTimeout(poll,600)};poll()}
 async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const r=await api('/api/tweak',{text:v,ops:L.t,shot:L.id});
  L.t=r.ops;L.said=L.said.concat(r.understood);L.unk=r.unknown;lookShow()}
 let Q=null;
@@ -737,7 +760,7 @@ def make_handler(app: App):
                 if u.path == "/api/export":
                     try:
                         return self._json({"job": app.start_export(b["project"], b["folder"], bool(b.get("xmp", True)),
-                                                                   b.get("nine"))})
+                                                                   b.get("nine"), b.get("version"))})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/import":
@@ -747,9 +770,43 @@ def make_handler(app: App):
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
-                    app.profile.log("style_choice", shot=int(b["shot"]), style=str(b["style"]),
-                                    strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
+                    ed = dict(style=str(b["style"]), strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
+                    app.profile.log("style_choice", shot=int(b["shot"]), **ed)
+                    if b.get("project"):
+                        from . import versions as V
+                        with _LOCK:                     # 写进当前调色版本，其他版本不受影响
+                            rec = app.projects.get(b["project"])
+                            V.set_edit(rec, int(b["shot"]), ed)
+                            app.projects.save(rec)
                     return self._json({"ok": True})
+                if u.path.startswith("/api/version/"):
+                    from . import versions as V
+                    act = u.path.rsplit("/", 1)[1]
+                    try:
+                        with _LOCK:
+                            rec = app.projects.get(b["project"])
+                            if act == "create":
+                                V.create(rec, str(b.get("name", "")), str(b.get("style", "本色")),
+                                         float(b.get("strength", 1.0)), b.get("copy_from"))
+                            elif act == "switch":
+                                V.switch(rec, str(b["id"]))
+                            elif act == "rename":
+                                V.rename(rec, str(b["id"]), str(b.get("name", "")))
+                            elif act == "delete":
+                                V.delete(rec, str(b["id"]))
+                            else:
+                                return self._json({"error": "not found"}, 404)
+                            app.projects.save(rec)
+                        return self._json(dict(versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
+                                               active=rec["active_version"]))
+                    except (KeyError, ValueError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/sync":
+                    from .intent import SyncJob
+                    job = SyncJob(app, b["project"], int(b["src"]), [int(x) for x in b.get("targets", [])]).start()
+                    jid = "y" + str(int(time.time() * 1000))
+                    app.jobs[jid] = job
+                    return self._json({"job": jid})
                 if u.path == "/api/tweak":
                     from .tweak import merge, parse
                     ops, ok, bad = parse(str(b.get("text", ""))[:200])
