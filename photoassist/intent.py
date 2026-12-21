@@ -20,7 +20,8 @@ from .styles import apply_ops
 FREE = ("exposure", "temp", "tint", "contrast", "saturation")
 _LIMIT = {"exposure": 2.0, "temp": 1.0, "tint": 1.0, "contrast": 1.0, "saturation": 0.8}
 # 目标里「和 A 调完后一样」的比重（其余是「和 A 变化幅度一样」）
-W_ABS = {"L": 0.7, "a": 0.6, "b": 0.6, "contrast": 0.3, "chroma": 0.3}
+# 在开发者 120 对真实修图上扫过：0.7 时只有 27% 比照搬参数更接近真实修图，0.2 / 0 时约 43%（见待办文档）
+W_ABS = {"L": 0.2, "a": 0.2, "b": 0.2, "contrast": 0.0, "chroma": 0.0}
 _SCALE = {"L": 1.0, "a": 1.0, "b": 1.0, "contrast": 1.0, "chroma": 1.0}
 
 
