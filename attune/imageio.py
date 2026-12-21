@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import threading
 import re
 from datetime import datetime
 from fractions import Fraction
@@ -81,6 +82,9 @@ def _raw_thumb(path: Path, paired: bool = False):
             return None, 0  # 同名 JPG 可以提供预览
 
 
+_READ_ONE = threading.Lock()  # 机械硬盘上几个线程同时读大文件会来回寻道，逐个读反而快
+
+
 def scan_exif(path: Path, paired: bool = False) -> dict:
     """确认图片或 RAW 预览能解码，再读 EXIF。"""
     source = path
@@ -91,6 +95,10 @@ def scan_exif(path: Path, paired: bool = False) -> dict:
         if not isinstance(data, (bytes, bytearray)):
             w, h = Image.fromarray(data).size
             return dict(width=h, height=w) if flip in (5, 6) else dict(width=w, height=h)
+        source = io.BytesIO(data)
+    elif path.suffix.lower() in (".jpg", ".jpeg"):
+        with _READ_ONE:
+            data = path.read_bytes()
         source = io.BytesIO(data)
     with Image.open(source) as im:
         ex = _exif_summary(im)

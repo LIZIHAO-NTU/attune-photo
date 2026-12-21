@@ -90,7 +90,7 @@ def _read_photo(path: Path, paired: bool = False):
 
 def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p: False, workers: int = 8,
          log=print, *, on_skip=None, readable_keys: list[str] | None = None,
-         readable_ids: list[int] | None = None) -> int:
+         readable_ids: list[int] | None = None, progress=None) -> int:
     root = Path(root)
     shots = collect(root, skip, on_skip)
     known = cat.known()
@@ -196,7 +196,9 @@ def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p
 
     n = 0
     with ThreadPoolExecutor(workers) as ex:
-        for k, old, main, rec, main_changed, issues in ex.map(work, todo):
+        for i, (k, old, main, rec, main_changed, issues) in enumerate(ex.map(work, todo), 1):
+            if progress:
+                progress(i, len(todo))
             if on_skip:
                 for path, why in issues:
                     on_skip(path, why)

@@ -456,3 +456,18 @@ def test_invalid_exif_time_is_missing_in_import_and_older_projects():
     assert shoot_date_name([bad_time, "不认识的时间"]) is None
     review = shoot_review([dict(id=1, shot_time=bad_time)], [], [1], {})
     assert all(section["title"] != "时间" for section in review["sections"])
+
+
+def test_scan_reports_progress_for_new_photos_only(tmp):
+    """读照片信息时要有进度；没变过的照片不重读，也不计入总数。"""
+    src = tmp / "照片"
+    src.mkdir()
+    for i in range(5):
+        Image.new("RGB", (16, 12), (i, 0, 0)).save(src / f"{i}.jpg")
+    seen = []
+    with closing(Catalog(tmp / "catalog.sqlite")) as cat:
+        scan(cat, src, "import", log=lambda *_: None, progress=lambda d, t: seen.append((d, t)))
+        assert seen == [(i, 5) for i in range(1, 6)]
+        seen.clear()
+        scan(cat, src, "import", log=lambda *_: None, progress=lambda d, t: seen.append((d, t)))
+        assert not seen

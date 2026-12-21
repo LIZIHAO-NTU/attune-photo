@@ -78,11 +78,12 @@ class ImportJob(Job):
             with closing(Catalog(cfg.catalog)) as cat, cat.db:  # 独立连接，不和界面线程抢
                 self.state.update(stage="读取照片信息")
                 scan(cat, self.folder, "import", tag_of=lambda p: f"导入:{self.folder}", log=lambda *a: None,
-                     on_skip=self._skip, readable_keys=keys)
+                     on_skip=self._skip, readable_keys=keys,
+                     progress=lambda d, t: self.state.update(done=d, total=t))
                 # 只选本次读得出的照片，目录里的旧记录可能已经读不出来。
                 where, args = "s.key IN (SELECT value FROM json_each(?))", (json.dumps(keys),)
                 if auto_cull and keys:
-                    self.state.update(stage="分析画面")
+                    self.state.update(stage="分析画面", done=0, total=0)
                     # 上次分析失败的照片只存了一个占位值，这次扫描成功后可以重试。
                     cat.db.execute(f"DELETE FROM features WHERE length(emb)<=2 AND id IN "
                                    f"(SELECT s.id FROM shots s WHERE {where})", args)

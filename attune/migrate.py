@@ -41,15 +41,16 @@ class MigrateJob(Job):
             card_ids, final_ids = [], []
             scope = dict(card_ids=card_ids, final_ids=final_ids)
             with closing(Catalog(cfg.catalog)) as cat:
-                self.state.update(stage="读取原片")
-                scan(cat, self.cards, "card", tag_of=lambda p: self.tag, log=quiet, readable_ids=card_ids)
-                self.state.update(stage="读取成片")
+                self.state.update(stage="读取原片", done=0, total=0)
+                scan(cat, self.cards, "card", tag_of=lambda p: self.tag, log=quiet, readable_ids=card_ids,
+                     progress=lambda d, t: self.state.update(done=d, total=t))
+                self.state.update(stage="读取成片", done=0, total=0)
                 scan(cat, self.finals, "final", tag_of=lambda p: f"迁移成片:{self.finals}", log=quiet,
-                     readable_ids=final_ids)
+                     readable_ids=final_ids, progress=lambda d, t: self.state.update(done=d, total=t))
                 res = dict(cards=len(card_ids), finals=len(final_ids))
                 if not card_ids or not final_ids:
                     raise ValueError(("原片" if not card_ids else "成片") + "文件夹里没有找到可读取的照片（支持 JPG / HEIC / 常见 RAW）")
-                self.state.update(stage="分析画面")
+                self.state.update(stage="分析画面", done=0, total=0)
                 from .embed import extract
                 where, args = id_scope("s.id", card_ids + final_ids)
                 extract(cat, _embedder(cfg), where, args, log=quiet,
