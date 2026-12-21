@@ -429,7 +429,10 @@ async function lookOpen(id,rebuild){
  E.hist=[snap()];
  if(PAGE!=='edit'||rebuild){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
  E.wbPoint=[.5,.5];setWbCursor();edPanel();edStrip();Z.W=0;edLoad(true);firstTime('look');
- api('/api/style_hint?id='+id).then(h=>{if(E&&E.id===id&&Array.isArray(h)){E.hint=h;if(E.tool==='tone')edPanel()}})}
+ api('/api/style_hint?id='+id).then(h=>{if(E&&E.id===id&&Array.isArray(h)){E.hint=h;if(E.tool==='tone')edPanel()}});
+ api('/api/denoise_hint?id='+id).then(h=>{if(E&&E.id===id&&h&&h.value){E.dn=h;if(E.tool==='tone')edPanel()}})}
+function dnHint(){const h=E.tool==='tone'&&E.dn;if(!h||Math.abs((OPS().denoise||0)-h.value)<.005)return '';
+ return `<p class="small mut">${t("ISO {iso} 的照片，你通常降噪 {v}%（{n} 张）。",{iso:h.iso,v:Math.round(h.value*100),n:h.n})} <a href="#" onclick="setT('denoise',${h.value});return false">${t("用这个值")}</a></p>`}
 const cropHandles=()=>[["nw",t("左上角")],["n",t("上边")],["ne",t("右上角")],["e",t("右边")],["se",t("右下角")],["s",t("下边")],["sw",t("左下角")],["w",t("左边")]];
 function edFrame(){
  put($('#app'),`<div class="ed"><header><button onclick="goHome()">${t("← 项目")}</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}${verTabs()}<span class="q" title="${t("快捷键")}" ${action(t("调整页快捷键"))} onclick="event.stopPropagation();helpM('editkeys')">⌨</span>${themeBar()}${languageButton()}</header>
@@ -526,7 +529,7 @@ const HUEG='linear-gradient(90deg,#e84c4c,#e8c23a,#4cc96b,#4cc9c9,#4c6de8,#b04ce
 const SL=()=>[['明暗',[['exposure',t("曝光"),-2,2,.05,1],['contrast',t("对比度"),-100,100,1,.01],['highlights',t("高光"),-100,100,1,.01],['shadows',t("阴影"),-100,100,1,.01],['whites',t("白色"),-100,100,1,.02],['blacks',t("黑色"),-100,100,1,.02]]],
  ['白平衡与色彩',[['temp',t("色温"),-100,100,1,.02,'linear-gradient(90deg,#3d6bd8,#bbb,#e8c23a)'],['tint',t("色调"),-100,100,1,.02,'linear-gradient(90deg,#3cae4a,#bbb,#c94fc9)'],['vibrance',t("自然饱和度"),-100,100,1,.01,SATG],['saturation',t("饱和度"),-100,100,1,.01,SATG]]],
  ['质感',[['texture',t("纹理"),-100,100,1,.01],['clarity',t("清晰度"),-100,100,1,.01],['dehaze',t("去除薄雾"),-100,100,1,.01]]],
- ['锐化与降噪',[['sharpen',t("锐化"),0,100,1,.01],['denoise',t("降噪（明亮度）"),0,100,1,.01],['denoise_color',t("降噪（颜色）"),0,100,1,.01]]],
+ ['锐化与降噪',[['sharpen',t("锐化"),0,100,1,.01],['denoise',t("降噪"),0,100,1,.01],['denoise_color',t("颜色噪点"),0,100,1,.01]]],
  ['效果',[['vignette',t("暗角"),-100,100,1,.01],['grain',t("颗粒"),0,100,1,.01],['fade',t("褪色"),0,100,1,.002]]]];
 const BANDS=()=>[['Red',t("红"),'#e84c4c'],['Orange',t("橙"),'#e8913a'],['Yellow',t("黄"),'#e8d23a'],['Green',t("绿"),'#4cc96b'],['Aqua',t("青"),'#4cc9c9'],['Blue',t("蓝"),'#4c6de8'],['Purple',t("紫"),'#9a4ce8'],['Magenta',t("品红"),'#e84cc0']];
 const HSLM=()=>[[t("色相"),0,.3],[t("饱和度"),1,.01],[t("明度"),2,.01]];
@@ -583,7 +586,7 @@ function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
  +sec('三区着色',t("三区着色"),ZONES().map(([z,n,h])=>`<p class="small" style="margin:6px 0 0"><b>${n}</b></p>`+slRow([`grade.${z}.0`,t("色相"),0,360,1,1,HUEG],h)+slRow([`grade.${z}.1`,t("浓度"),0,100,1,.01])).join('')
   +slRow(['grade.balance',t("平衡（偏阴影 ↔ 偏高光）"),-100,100,1,.01]),QH('grade'))
  +sec('质感',t("质感"),rows('质感'))
- +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+`<p class="mut small">${t("放大到 100% 看效果更准。")}</p>`)}
+ +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+dnHint()+`<p class="mut small">${t("噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。")}</p>`)}
 // ---- 白平衡吸管 ----
 function editCurrent(){const p=P,e=E,version=p.active_version;return ()=>PAGE==='edit'&&P===p&&E===e&&P.active_version===version}
 function wbPick(keyboard){

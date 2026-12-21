@@ -278,8 +278,6 @@
   "清晰度": "Clarity",
   "去除薄雾": "Dehaze",
   "锐化": "Sharpening",
-  "降噪（明亮度）": "Luminance Noise Reduction",
-  "降噪（颜色）": "Color Noise Reduction",
   "暗角": "Vignette",
   "颗粒": "Grain",
   "褪色": "Fade",
@@ -321,7 +319,6 @@
   "平衡（偏阴影 ↔ 偏高光）": "Balance (shadows ↔ highlights)",
   "质感": "Presence",
   "锐化与降噪": "Sharpening & Noise Reduction",
-  "放大到 100% 看效果更准。": "Zoom to 100% to check detail.",
   "效果": "Effects",
   "同步": "Sync",
   "把这张的风格、强度和所有滑块同步到其他已选照片（裁剪不同步）": "Copy style, strength and sliders to other selected photos. Crops stay separate.",
@@ -958,5 +955,10 @@
   "正在找竖直的线…": "Looking for vertical lines…",
   "已经扶正。觉得上面太重，可以把「竖直」往 0 拖回一点。": "Straightened. If it looks top-heavy, drag Vertical back toward 0 a little.",
   "这张照片上不可用（{n}）。": "Unavailable for this photo ({n}).",
-  "仰拍或俯拍得太厉害，完全扶正会严重变形，请用滑块手动修一部分": "The camera was tilted too far. A full correction would distort the photo badly, so use the sliders to fix part of it"
+  "仰拍或俯拍得太厉害，完全扶正会严重变形，请用滑块手动修一部分": "The camera was tilted too far. A full correction would distort the photo badly, so use the sliders to fix part of it",
+  "降噪": "Noise reduction",
+  "颜色噪点": "Color noise",
+  "用这个值": "Use this",
+  "ISO {iso} 的照片，你通常降噪 {v}%（{n} 张）。": "At ISO {iso} you usually set noise reduction to {v}% ({n} photo[s:n]).",
+  "噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。": "Noise is measured from the photo itself, so clean photos barely change. Zoom to 100% to judge the result."
 }

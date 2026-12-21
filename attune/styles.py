@@ -125,18 +125,9 @@ def _detail_scale(x) -> float:
 
 
 def _denoise(x, lum: float, col: float):
-    """降噪：明亮度用双边滤波（保边缘），颜色噪点在 Lab 的 a、b 通道上模糊。0..1。"""
-    k = _detail_scale(x)
-    if col > 0:
-        lab = cv2.cvtColor(np.clip(x, 0, 1), cv2.COLOR_RGB2LAB)
-        s = (0.8 + 3.5 * col) * k
-        for c in (1, 2):
-            lab[..., c] = cv2.GaussianBlur(lab[..., c], (0, 0), s)
-        x = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
-    if lum > 0:
-        y = cv2.bilateralFilter(np.ascontiguousarray(x, np.float32), 0, 0.03 + 0.12 * lum, (1.0 + 2.5 * lum) * k)
-        x = x + min(1.0, lum * 1.2) * (y - x)
-    return x
+    """降噪。lum 是主滑块，会一起压掉颜色噪点；col 可以单独再加强颜色噪点。0..1。"""
+    from .denoise import denoise
+    return denoise(x, lum, max(col, min(1.0, 2 * lum)))
 
 
 def _local_contrast(x, amount: float, sigma: float, midtones: bool):

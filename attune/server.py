@@ -521,6 +521,22 @@ class App:
             return []
         return suggest(e[0], Ep, past)
 
+    def denoise_hint(self, sid: int) -> dict | None:
+        """这个人在差不多的感光度下，习惯把降噪拉到多少。"""
+        from . import noise_pref as N
+        past = N.choices(self.profile.read_events())
+        past.pop(sid, None)
+        if len(past) < N.NEED:
+            return None
+        ids = [sid, *past]
+        with self.cat.lock:
+            iso = {}
+            for k in range(0, len(ids), 500):
+                part = ids[k:k + 500]
+                iso.update(self.cat.db.execute(
+                    f"SELECT id, iso FROM shots WHERE id IN ({','.join('?' * len(part))})", part).fetchall())
+        return N.suggest(iso.get(sid), [(iso.get(i), v) for i, v in past.items()])
+
     def recommend_styles(self, pid: str, ids: list[int], skip=()) -> dict:
         """给这几张照片推荐两三个风格。只看缩略图和你自己的选择记录，不改动任何调整。"""
         from . import recommend as R
@@ -964,6 +980,8 @@ def make_handler(app: App):
                     return self._json(app.review(q["project"][0]))
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
+                if u.path == "/api/denoise_hint":
+                    return self._json(app.denoise_hint(int(q["id"][0])) or {})
                 if u.path.startswith("/nine/"):
                     job = app.get_job(u.path.split("/")[2])
                     if not job or not getattr(job, "preview", None):
