@@ -18,7 +18,7 @@ from itertools import count
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from . import geometry as G
 from . import outfmt
@@ -26,7 +26,7 @@ from . import versions as V
 from .exportfiles import atomic_output
 from .exportplan import long_side
 from .jobs import Job
-from .imageio import parse_shot_time
+from .imageio import _raw_thumb, parse_shot_time
 from .style_pref import choices
 from .styles import apply
 from .xmp import sidecar_path, write_rating
@@ -42,15 +42,19 @@ _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
 def _exif_without_gps(src: str):
     """只复制拍摄时间、相机、镜头、曝光参数，不复制 GPS 和其他个人信息。"""
     try:
-        with Image.open(src) as im:
+        try:
+            im = Image.open(src)
+        except UnidentifiedImageError:    # CR3、RAF 等 RAW 打不开，改读内嵌的 JPEG 预览
+            im = Image.open(io.BytesIO(_raw_thumb(Path(src))[0]))
+        with im:
             ex = im.getexif()
+            sub = ex.get_ifd(0x8769)      # RAW 和 TIFF 的子目录要在文件关闭前读
     except Exception:
         return None
     keep = Image.Exif()
     for tag in (0x010F, 0x0110, 0x0132):                 # Make, Model, DateTime
         if tag in ex:
             keep[tag] = ex[tag]
-    sub = ex.get_ifd(0x8769)
     if sub:
         ifd = keep.get_ifd(0x8769)
         for tag in (0x9003, 0x9011, 0x829A, 0x829D, 0x8827, 0x920A, 0xA434):  # 时间、时区、快门、光圈、ISO、焦距、镜头

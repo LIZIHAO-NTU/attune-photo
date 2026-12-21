@@ -1,3 +1,4 @@
+import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -6,11 +7,12 @@ from xml.etree import ElementTree
 
 import numpy as np
 from PIL import Image
+from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
 from attune import outfmt
 from attune.catalog import Catalog
 from attune.cli import main
-from attune.exporter import ExportJob, copy_verified
+from attune.exporter import ExportJob, _exif_without_gps, copy_verified
 from attune.exportplan import Plans, clean
 from attune.xmp import read_rating, write_rating
 
@@ -392,3 +394,28 @@ def test_export_reads_chinese_author_and_copyright_from_xmp(tmp):
     ns = {"dc": "http://purl.org/dc/elements/1.1/", "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#"}
     assert root.findtext(".//dc:creator/rdf:Seq/rdf:li", namespaces=ns) == artist
     assert root.findtext(".//dc:rights/rdf:Alt/rdf:li", namespaces=ns) == copyright
+
+
+def test_exif_from_raw_only_photos(tmp):
+    """只有 RAW 时也能带上拍摄参数。NEF 是 TIFF 结构，参数要在文件关闭前读；CR3 这类改读内嵌预览。"""
+    ex = Image.Exif()
+    ex[0x0110] = "CAM"
+    ex.get_ifd(0x8769).update({0x9003: "2026:01:02 03:04:05", 0x8827: 200})
+    ex.get_ifd(0x8825)[1] = "N"
+    nef, cr3, broken = tmp / "a.nef", tmp / "b.cr3", tmp / "c.cr3"
+    info = ImageFileDirectory_v2()
+    info[0x0110] = "CAM"
+    info[0x8769], info[0x8825] = dict(ex.get_ifd(0x8769)), dict(ex.get_ifd(0x8825))
+    Image.new("RGB", _SIZE).save(nef, "TIFF", tiffinfo=info)
+    cr3.write_bytes(b"not an image")
+    broken.write_bytes(b"not an image")
+    buf = io.BytesIO()
+    Image.new("RGB", _SIZE).save(buf, "JPEG", exif=ex.tobytes())
+    with patch("attune.exporter._raw_thumb", lambda p: (buf.getvalue(), 0)):
+        got = [_exif_without_gps(str(p)) for p in (nef, cr3)]
+    for e in got:
+        out = Image.Exif()
+        out.load(e.tobytes())
+        assert out[0x0110] == "CAM" and out.get_ifd(0x8769)[0x9003] == "2026:01:02 03:04:05"
+        assert not out.get_ifd(0x8825)
+    assert _exif_without_gps(str(broken)) is None
