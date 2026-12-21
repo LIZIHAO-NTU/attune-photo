@@ -72,8 +72,9 @@ def test_habit_follows_iso_and_needs_enough_photos():
 def test_habit_uses_last_choice_of_each_photo():
     ev = [dict(kind="style_choice", shot=1, tweak={"denoise": 0.9}), dict(kind="style_choice", shot=1, tweak={"denoise": 0.4}),
           dict(kind="style_choice", shot=2, tweak={"denoise": 0.3}), dict(kind="style_choice", shot=2, tweak={}),
-          dict(kind="keep", shot=3), dict(kind="style_choice", shot=4)]
-    assert noise_pref.choices(ev) == {1: 0.4}
+          dict(kind="keep", shot=3), dict(kind="style_choice", shot=4),
+          dict(kind="style_choice", shot=5, tweak={"denoise": 0.5}), dict(kind="style_choice", shot=5, tweak={}, via="apply")]
+    assert noise_pref.choices(ev) == {1: 0.4, 5: 0.5}               # 套用风格不会抹掉降噪记录
 
 def test_split_keeps_other_adjustments():
     t = {"denoise": 0.3, "exposure": 0.5}

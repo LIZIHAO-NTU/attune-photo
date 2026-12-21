@@ -359,8 +359,8 @@ class ExportJob(Job):
                 r = rows[sid]
                 aspect = None
                 old = r["rating"] if "rating" in r.keys() else None        # 原片旁 .xmp 里已有的星级
-                rating = stars.get(str(sid)) or (old if (old or 0) > 0 else
-                                                 4 if picks.get(sid, {}).get("status") == "pick" else 3)
+                rating = stars[str(sid)] if str(sid) in stars else old if (old or 0) > 0 else 0
+                rating = rating or (4 if picks.get(sid, {}).get("status") == "pick" else 3)   # 清掉星级的和界面一样，不再用原片的
                 if self.fmt != "none":
                     try:
                         x, aspect = done()

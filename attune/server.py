@@ -682,7 +682,8 @@ class App:
             if g is None or g not in logged:
                 logged.add(g)
                 shots.append(sid)
-                self.profile.log("style_choice", shot=sid, style=style, strength=strength, tweak={})
+                # 套用风格时每张的滑块原样保留，这里的 tweak 是空的，标上来源，别当成「把滑块都拉回了 0」
+                self.profile.log("style_choice", shot=sid, style=style, strength=strength, tweak={}, via="apply")
         return dict(ok=True, n=len(ids), before=before, logged=shots)
 
     def restore_edits(self, pid: str, before: dict, version: str, logged=()) -> dict:

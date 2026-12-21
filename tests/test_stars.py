@@ -30,3 +30,7 @@ def test_export_writes_the_stars():
         names = {i["id"]: i["name"] for i in request("/api/project?id=" + pid)["items"]}
         got = {p.stem: read_rating(p) for p in dest.rglob("*.xmp")}
         assert got == {names[a]: 2, names[b]: 5}, got
+        request("/api/stars", dict(project=pid, id=b, n=0))             # 清掉以后按推荐与否写 3 或 4 星
+        dest2 = root / "导出2"
+        _wait(request, request("/api/export", dict(project=pid, folder=str(dest2), fmt="jpeg", xmp=True, ids=[b]))["job"])
+        assert [read_rating(p) for p in dest2.rglob("*.xmp")] in ([3], [4])

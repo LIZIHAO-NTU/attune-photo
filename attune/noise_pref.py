@@ -15,7 +15,7 @@ def choices(events: list[dict]) -> dict[int, float]:
     """照片 → 最后一次的降噪值（0..1）。最后又拉回 0 的不算。"""
     out = {}
     for e in events:
-        if e.get("kind") == "style_choice" and "shot" in e:
+        if e.get("kind") == "style_choice" and "shot" in e and e.get("via") != "apply":
             v = (e.get("tweak") or {}).get("denoise") or 0.0
             out.pop(int(e["shot"]), None)
             if v > 0:
