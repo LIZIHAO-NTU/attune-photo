@@ -405,3 +405,19 @@ def _profiles(root: Path):
 def list_profiles(root: Path) -> list[str]:
     with _profiles_lock:
         return sorted(name for _, name in _profiles(root))
+
+
+def remember_profile(data: Path, name: str):
+    """记住正在用的档案，下次打开还是它：项目按档案分开显示，换回默认档案会像项目丢了。"""
+    try:
+        _write_json(Path(data) / "last_profile.json", {"profile": name})
+    except OSError:
+        pass                                  # 记不住不影响使用
+
+
+def last_profile(data: Path, root: Path) -> str:
+    try:
+        name = json.loads((Path(data) / "last_profile.json").read_text("utf-8"))["profile"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "default"
+    return name if Path(root).exists() and name in list_profiles(root) else "default"

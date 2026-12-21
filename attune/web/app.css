@@ -185,3 +185,4 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 .warnt{color:var(--accent)}.chip{width:26px;height:26px;padding:0;border-radius:6px;margin-right:6px}.side h3 button{font-size:12px;padding:3px 8px}.side h3 button.on{background:var(--tab-on);border-color:var(--tab-on-line)}
 .mgrid button:disabled{opacity:.38;cursor:not-allowed}
 #mb textarea{background:var(--input);color:var(--fg);border:1px solid var(--line);width:100%;box-sizing:border-box;padding:10px;border-radius:8px;font:inherit;resize:vertical}#mb textarea.mono{font:12px/1.5 Consolas,monospace}
+#msvg circle.hs{fill:transparent;cursor:move}#msvg .hs.on{stroke:var(--accent)}#msvg .hl{pointer-events:stroke;opacity:.14;cursor:move;stroke-linecap:round;stroke-linejoin:round}#msvg .hl.on{stroke:var(--accent);opacity:.25}#msvg .hs:focus-visible,#msvg .hl:focus-visible{outline:none;stroke:var(--accent)}

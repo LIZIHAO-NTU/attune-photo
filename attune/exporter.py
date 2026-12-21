@@ -227,6 +227,9 @@ class ExportJob(Job):
         else:
             x = app.base_render(sid, need, cache=False)
         aspect = x.shape[1] / x.shape[0]
+        if c and c.get("heal"):
+            from . import heal
+            x = heal.apply(x, c["heal"])
         full = x
         x = G.apply(x, geo)   # 先裁剪 / 拉直，和预览一致
         if ov.get("delta") is not None:

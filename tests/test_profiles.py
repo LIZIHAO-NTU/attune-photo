@@ -254,3 +254,24 @@ def test_s01_event_snapshot(tmp):
         first.result()
         second.result()
     assert [e["shot"] for e in p.read_events()] == [1, 2]
+
+
+def test_last_profile_is_reopened(tmp):
+    from types import SimpleNamespace
+    from attune.server import App
+    cfg = SimpleNamespace(data=tmp, catalog=tmp / "catalog.sqlite", profiles=tmp / "profiles")
+    app = App(cfg)
+    assert app.profile.name == "default"
+    app.switch_profile("甲", create=True)
+    app.cat.db.close()
+    app = App(cfg)
+    assert app.profile.name == "甲"                      # 重启后还是上次的档案
+    app.cat.db.close()
+    app = App(cfg, "乙")
+    assert app.profile.name == "乙"                      # 命令行指定的优先
+    app.cat.db.close()
+    for bad in ('{"profile": "已经不在"}', "坏的", "[]"):
+        (tmp / "last_profile.json").write_text(bad, "utf-8")
+        app = App(cfg)
+        assert app.profile.name == "default"
+        app.cat.db.close()

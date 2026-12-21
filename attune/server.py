@@ -122,11 +122,13 @@ def job_app(app):
 class App:
     _job_slot = None
 
-    def __init__(self, cfg, profile: str):
+    def __init__(self, cfg, profile: str | None = None):
+        """profile 不指定时，打开上次用的档案。"""
+        from .prefs import last_profile
         self.cfg = cfg
         self.cat = Catalog(cfg.catalog)
         self.cat.db.execute("PRAGMA query_only=0")
-        self.profile = Profile(cfg.profiles, profile)
+        self.profile = Profile(cfg.profiles, profile or last_profile(cfg.data, cfg.profiles))
         self.projects = Projects(cfg.data)
         self.jobs = {}
         self._jobs_lock = threading.Lock()
@@ -134,11 +136,14 @@ class App:
         self.thumbs.mkdir(exist_ok=True)
         self._base_cache = {}
         self._drafts = {}
+        self._heal_cache = {}
         self._finder = None
 
     # ---------- 档案 / 风格 ----------
     def switch_profile(self, name: str, create=False):
         self.profile = Profile.create(self.cfg.profiles, name) if create else Profile(self.cfg.profiles, name)
+        from .prefs import remember_profile
+        remember_profile(self.cfg.data, self.profile.name)
         self.clear_base_cache()
 
     def active_slot(self):
@@ -569,6 +574,7 @@ class App:
     def restore_edits(self, pid: str, before: dict, version: str, logged=()) -> dict:
         """撤销一次套用：放回原来的调整，原来没调过的恢复成没调过。"""
         from . import geometry as G
+        from . import heal
         from . import masks as M
         from . import versions as V
 
@@ -581,8 +587,8 @@ class App:
                     continue
                 ed = dict(style=str(e.get("style", "本色")), strength=float(e.get("strength", 1.0)), tweak=_clean_ops(e.get("tweak")))
                 c = G.clean(e.get("crop"))
-                ms = M.clean(e.get("masks"), _clean_ops)
-                edits[str(int(k))] = dict(ed, **({"crop": c} if c else {}), **({"masks": ms} if ms else {}))
+                ms, sp = M.clean(e.get("masks"), _clean_ops), heal.clean(e.get("heal"))
+                edits[str(int(k))] = dict(ed, **({"crop": c} if c else {}), **({"masks": ms} if ms else {}), **({"heal": sp} if sp else {}))
 
         self.projects.update(pid, change)
         if logged:
@@ -597,24 +603,46 @@ class App:
             self._finder = Finder()
         return self._finder
 
-    def mask_draft(self, masks) -> dict:
+    def healed(self, sid: int, size: int, spots: list | None) -> np.ndarray:
+        """「本色」结果，先把污点盖掉。拖滑块时污点没变，所以留着最近几张的结果。"""
+        x = self.base_render(sid, size)
+        if not spots:
+            return x
+        from . import heal
+        key = (sid, size, json.dumps(spots, sort_keys=True))
+        with _CACHE_LOCK:
+            hit = self._heal_cache.get(key)
+        if hit is not None and hit[0] is x:
+            return hit[1]
+        y = heal.apply(x, spots)
+        with _CACHE_LOCK:
+            self._heal_cache[key] = (x, y)
+            while len(self._heal_cache) > 4:
+                self._heal_cache.pop(next(iter(self._heal_cache)))
+        return y
+
+    def mask_draft(self, masks, spots=None, shot: int | None = None) -> dict:
         """界面把蒙版放在这里换一个短编号，预览地址里只带编号（笔触太长，放不进地址）。"""
         import hashlib
         from . import masks as M
-        ms = M.clean(masks, _clean_ops)
-        token = hashlib.sha1(json.dumps(ms, sort_keys=True).encode()).hexdigest()[:16]
+        from . import heal
+        ms, sp = M.clean(masks, _clean_ops), heal.clean(spots)
+        if sp and shot is not None:
+            sp = heal.resolve(self.base_render(shot, 1400), sp)
+        token = hashlib.sha1(json.dumps([ms, sp], sort_keys=True).encode()).hexdigest()[:16]
         with _CACHE_LOCK:
             self._drafts.pop(token, None)
-            self._drafts[token] = ms
+            self._drafts[token] = (ms, sp)
             while len(self._drafts) > 60:
                 self._drafts.pop(next(iter(self._drafts)))
-        return dict(token=token)
+        return dict(token=token, heal=sp)
 
-    def drafted(self, token: str | None) -> list[dict]:
+    def drafted(self, token: str | None, which: int = 0) -> list[dict]:
+        """which：0 蒙版，1 污点。"""
         if not token:
             return []
         with _CACHE_LOCK:
-            return self._drafts[token]
+            return self._drafts[token][which]
 
     def mask_image(self, sid: int, token: str, mask: str, part: str | None, size: int, crop: dict | None) -> bytes:
         """选区的灰度图，界面用它显示红色覆盖。part：只看其中一个部分。"""
@@ -623,7 +651,7 @@ class App:
         m = next(m for m in self.drafted(token) if m["id"] == mask)
         if part:
             m = dict(m, invert=False, parts=[dict(p, mode="add", on=True) for p in m["parts"] if p["id"] == part])
-        pic = M.Picture(self.base_render(sid, size), self.finder)
+        pic = M.Picture(self.healed(sid, size, self.drafted(token, 1)), self.finder)
         problems = []
         a = np.rint(np.clip(G.apply(pic.alpha(m, problems), crop), 0, 1) * 255).astype(np.uint8)
         rgba = np.zeros((*a.shape, 4), np.uint8)
@@ -636,7 +664,7 @@ class App:
     def mask_check(self, sid: int, token: str) -> list[dict]:
         """每个部分选中了多大面积，以及哪些算不出来。"""
         from . import masks as M
-        pic = M.Picture(self.base_render(sid, 1400), self.finder)
+        pic = M.Picture(self.healed(sid, 1400, self.drafted(token, 1)), self.finder)
         out = []
         for m in self.drafted(token):
             for p in m["parts"]:
@@ -656,11 +684,11 @@ class App:
         return [round(float(v), 4) for v in im[max(0, cy - 3):cy + 4, max(0, cx - 3):cx + 4].reshape(-1, 3).mean(0)]
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
-             crop: dict | None = None, masks: list | None = None) -> bytes:
+             crop: dict | None = None, masks: list | None = None, spots: list | None = None, dust: bool = False) -> bytes:
         from . import geometry as G
         from . import masks as M
         from .styles import apply, apply_ops
-        full = self.base_render(sid, size)
+        full = self.healed(sid, size, spots)
         x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
         if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
             x = M.apply(x, masks, full, crop, self.finder)
@@ -668,6 +696,11 @@ class App:
             x = apply(x, self.find_style(style), strength)
         if tweak:
             x = apply_ops(x, tweak)
+        if dust:                    # 「看清污点」：去掉大面积明暗，把小的起伏放大
+            import cv2
+            g = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+            d = cv2.GaussianBlur(g, (0, 0), size / 900) - cv2.GaussianBlur(g, (0, 0), size / 45)
+            x = np.repeat(np.clip(0.55 + d * 7, 0, 1)[..., None], 3, -1)
         buf = io.BytesIO()
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
         return buf.getvalue()
@@ -929,7 +962,8 @@ def make_handler(app: App):
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    w, ops, c, app.drafted(q.get("m", [""])[0])), "image/jpeg", no_cache=True)
+                                                    w, ops, c, app.drafted(q.get("m", [""])[0]), app.drafted(q.get("m", [""])[0], 1),
+                                                    q.get("v", [""])[0] == "dust"), "image/jpeg", no_cache=True)
                 if u.path.startswith("/mask/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
@@ -1126,7 +1160,10 @@ def make_handler(app: App):
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/mask/draft":
-                    return self._json(app.mask_draft(b.get("masks")))
+                    return self._json(app.mask_draft(b.get("masks"), b.get("heal"), int(b["shot"]) if b.get("shot") is not None else None))
+                if u.path == "/api/heal/find":
+                    from . import heal
+                    return self._json({"heal": heal.find_dust(app.base_render(int(b["shot"]), 2400, cache=False))})
                 if u.path == "/api/mask/check":
                     return self._json({"parts": app.mask_check(int(b["shot"]), b["token"])})
                 if u.path == "/api/look/choose":
@@ -1137,8 +1174,9 @@ def make_handler(app: App):
                     ed = dict(style=str(b["style"]), strength=float(b.get("strength", 1.0)), tweak=_clean_ops(b.get("tweak")))
                     c = G.clean(b.get("crop"))
                     from . import masks as M
-                    ms = M.clean(b.get("masks"), _clean_ops)
-                    full = dict(ed, **({"crop": c} if c else {}), **({"masks": ms} if ms else {}))
+                    from . import heal
+                    ms, sp = M.clean(b.get("masks"), _clean_ops), heal.clean(b.get("heal"))
+                    full = dict(ed, **({"crop": c} if c else {}), **({"masks": ms} if ms else {}), **({"heal": sp} if sp else {}))
 
                     def save_edit(rec):
                         require_shots(rec, [sid])
@@ -1194,7 +1232,7 @@ def make_handler(app: App):
                     targets = [int(x) for x in b.get("targets", [])]
                     try:
                         job = SyncJob(app, pid, src, targets, bool(b.get("adapt")), version=b.get("version"),
-                                      masks=bool(b.get("masks")))
+                                      masks=bool(b.get("masks")), heal=bool(b.get("heal")))
                     except KeyError:
                         return self._json({"error": t("这个调色版本已不存在，请刷新项目后再试")}, 409)
                     return self._json({"job": app._start_job(job)})
@@ -1244,7 +1282,7 @@ class _Server(ThreadingHTTPServer):
             self._next_cleanup = now + 60
 
 
-def serve(cfg, profile="default", port=8765, log=print):
+def serve(cfg, profile=None, port=8765, log=print):
     app = App(cfg, profile)
     srv = _Server(("127.0.0.1", port), app)
     log(f"选片界面：http://127.0.0.1:{port}  （档案：{profile}，按 Ctrl+C 退出）")

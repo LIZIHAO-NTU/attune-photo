@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from . import versions as V
+from .heal import unlink
 from .i18n import source, t
 from .jobs import Job
 from .projects import require_shots
@@ -119,11 +120,12 @@ class SyncJob(Job):
     """从发起同步时的版本读取调整，完成后只写回这个版本。"""
 
     def __init__(self, app, pid: str, src: int, targets: list[int], adapt: bool = False,
-                 version: str | None = None, masks: bool = False):
+                 version: str | None = None, masks: bool = False, heal: bool = False):
         """adapt=False（默认）：照搬参数。在开发者 240 对真实修图上，照搬最接近本人的修法；
         按意图适配是实验选项（见待办文档里的评测）。"""
         from .server import job_app
         self.app, self.pid, self.src, self.adapt = job_app(app), pid, int(src), adapt
+        self.heal = heal            # 连同去污点：灰尘总在传感器的同一处，来源在每张上重新找
         self.masks = masks          # 连同蒙版：天空、主体这类选区会在每张照片上重新识别
         self.targets = [int(t) for t in targets if int(t) != int(src)]
         rec = app.projects.get(pid)
@@ -164,6 +166,9 @@ class SyncJob(Job):
                     ms = e.get("masks") if self.masks else old.get("masks")
                     if ms:
                         ed = dict(ed, masks=ms)
+                    sp = unlink(e.get("heal") or []) if self.heal else old.get("heal")
+                    if sp:
+                        ed = dict(ed, heal=sp)
                     edits[str(sid)] = ed
 
             app.projects.update(self.pid, write_edits)

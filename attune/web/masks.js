@@ -28,9 +28,15 @@ function v2f(u,v){const {c,ca,sa,W,H}=geo(),dx=(c.x+u*c.w-.5)*W,dy=(c.y+v*c.h-.5
 function f2v(x,y){const {c,ca,sa,W,H}=geo(),ox=(x-.5)*W,oy=(y-.5)*H;return [((ca*ox+sa*oy)/W+.5-c.x)/c.w,((-sa*ox+ca*oy)/H+.5-c.y)/c.h]}
 const longSide=()=>{const {W,H}=geo();return Math.max(W,H)};
 // ---- 和后端同步 ----
-async function maskSync(){const e=E;if(!e||!e.m||!e.m.length){if(e){e.mt='';e.mj=''}return}
- const j=JSON.stringify(e.m);if(j===e.mj)return;
- try{const r=await api('/api/mask/draft',{masks:e.m});if(E===e&&r.token){e.mt=r.token;e.mj=j}}catch{}}
+const draftOf=e=>JSON.stringify([e.m,e.d]);
+async function maskSync(){const e=E;if(!e||!e.m.length&&!e.d.length){if(e){e.mt='';e.mj=''}return}
+ const j=draftOf(e);if(j===e.mj)return;
+ try{const r=await api('/api/mask/draft',{masks:e.m,heal:e.d,shot:e.id});if(E!==e||!r.token)return;e.mt=r.token;
+  // 后端替新的污点找好了来源，记下来；这不算一步新操作
+  const before=snap();for(const s of r.heal||[]){const d=e.d.find(q=>q.id===s.id);if(d&&d.dx==null&&d.r===s.r&&Math.abs(d.p[0]-s.p[0])<2e-5&&Math.abs(d.p[1]-s.p[1])<2e-5&&d.p.length===s.p.length){d.dx=s.dx;d.dy=s.dy}}
+  const k=e.hist.length-1;if(k>=0&&e.hist[k]===before)e.hist[k]=snap();
+  e.mj=draftOf(e)===j||e.d.every(q=>q.dx!=null)&&draftOf({m:JSON.parse(j)[0],d:e.d})===draftOf(e)&&JSON.stringify(JSON.parse(j)[1].map(q=>[q.p,q.r]))===JSON.stringify(e.d.map(q=>[q.p,q.r]))?draftOf(e):j;
+  if(e.tool==='heal'&&!MDRAG)maskHandles()}catch{}}
 const shapeOf=()=>JSON.stringify(E.m.map(m=>[m.id,m.parts.map(p=>({...p,mode:0,on:0,invert:0}))]));
 async function maskCheck(){const e=E,key=shapeOf();if(!e.m.length||!e.mt||e.mck===key)return;e.mck=key;
  let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt})}catch{return}
@@ -39,7 +45,7 @@ function maskOverlay(){const o=$('#mov');if(!o||!E)return;const m=curM(),on=E.to
  maskHandles();if(!on){o.style.display='none';E.mou='';return}
  const u=`/mask/${E.id}?m=${E.mt}&k=${enc(m.id)}`+geoQ();if(E.mou===u){o.style.display='block';mcanClear();return}
  E.mou=u;const im=new Image();im.onload=()=>{if(!E||E.mou!==u)return;o.style.maskImage=o.style.webkitMaskImage=`url("${u}")`;o.style.display='block';mcanClear()};im.src=u}
-function maskAfter(){if(E.tool==='mask'){maskOverlay();maskCheck()}}
+function maskAfter(){if(E.tool==='mask'){maskOverlay();maskCheck()}else if(E.tool==='heal')mcanClear()}
 // ---- 增删改 ----
 function newPart(kind,mode='add'){const p={id:uid(),kind,mode,on:true,invert:false,feather:0,grow:0};
  if(isStroke(p))p.strokes=[];
@@ -101,7 +107,7 @@ function partPanel(p){let h='';
 // ---- 画布上的手柄 ----
 let MDRAG=null;
 const pt=(x,y)=>{const [u,v]=f2v(x,y);return [u*Z.W,v*Z.H]};
-function maskHandles(){const s=$('#msvg');if(!s||!E)return;const p=E.tool==='mask'?curP():null;
+function maskHandles(){const s=$('#msvg');if(!s||!E)return;if(E.tool==='heal'){const c=$('#stage').classList;c.toggle('painting',!MSPACE);c.remove('picking');return Z.W&&healDraw(s)}const p=E.tool==='mask'?curP():null;
  const st=$('#stage');st.classList.toggle('painting',isStroke(p)&&!MSPACE);st.classList.toggle('picking',!!p&&(p.kind==='color'||p.kind==='luma'||!!E.mdraw)&&!MSPACE);
  if(!isStroke(p))$('#mcur').style.display='none';
  if(!p||!Z.W||(p.kind!=='linear'&&p.kind!=='radial')||E.mdraw){s.innerHTML='';return}
@@ -142,8 +148,8 @@ function maskDown(e){const p=curP();if(!p||MSPACE||!Z.W)return false;
  return false}
 function strokeDraw(s,a,b){const c=$('#mcan');if(!c)return;if(c.width!==Math.round(Z.W)||c.height!==Math.round(Z.H)){c.width=Math.round(Z.W);c.height=Math.round(Z.H)}
  const x=c.getContext('2d');x.globalAlpha=1;x.strokeStyle=s.e?'#9db4c8':'#f03c32';x.lineCap='round';x.lineWidth=2*s.r*longSide();x.beginPath();x.moveTo(a.x*Z.W,a.y*Z.H);x.lineTo(b.x*Z.W+.01,b.y*Z.H);x.stroke()}
-function maskCursor(e){const c=$('#mcur');if(!c||!E||E.tool!=='mask')return;const show=isStroke(curP())&&!MSPACE&&Z.W;c.style.display=show?'block':'none';if(!show)return;
- const r=$('#stage').getBoundingClientRect(),d=2*BR.r*longSide()*Z.s;Object.assign(c.style,{width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'})}
+function maskCursor(e){const c=$('#mcur');if(!c||!E||!LOCAL_TOOLS.includes(E.tool))return;const heal=E.tool==='heal',over=heal&&e.target.dataset&&(e.target.dataset.spot||e.target.dataset.src)&&!MDRAG,show=(heal?!over:isStroke(curP()))&&!MSPACE&&Z.W;c.style.display=show?'block':'none';if(!show)return;
+ const r=$('#stage').getBoundingClientRect(),d=2*(heal?HR.r:BR.r)*longSide()*Z.s;Object.assign(c.style,{width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'})}
 async function maskSample(p,x,y){if(x<0||y<0||x>1||y>1)return;const e=E,r=await api(`/api/mask/sample?id=${E.id}&x=${x}&y=${y}`);if(E!==e||!r.color)return;
  if(p.kind==='color'){if(p.colors.length>=5)p.colors.shift();p.colors.push(r.color)}
  else{const Y=r.color[0]*.2126+r.color[1]*.7152+r.color[2]*.0722;p.lo=+Math.max(0,Y-.1).toFixed(2);p.hi=+Math.min(1,Y+.1).toFixed(2)}
@@ -160,5 +166,5 @@ function maskKey(e){const k=e.key,p=curP();
  if(h&&p&&(dx||dy)&&e.target.closest('#msvg')){const s=e.shiftKey?.002:.01,o={...p},[x,y]=p.kind==='linear'?[0,0]:radialAt(p,...({x:[1,0],y:[0,1],r:[0,-1.25],c:[0,0]})[h]);
   handleMove(p,h,o,x+dx*s,y+dy*s,dx*s,dy*s);maskHandles();$('#msvg').querySelector(`[data-h="${h}"]`)?.focus();commit();changed();return true}
  return false}
-document.addEventListener('keydown',e=>{if(PAGE==='edit'&&E&&E.tool==='mask'&&e.key===' '&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)&&!$('#m').classList.contains('on')){e.preventDefault();e.stopImmediatePropagation();if(!MSPACE){MSPACE=true;maskHandles()}}},true);
+document.addEventListener('keydown',e=>{if(PAGE==='edit'&&E&&LOCAL_TOOLS.includes(E.tool)&&e.key===' '&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)&&!(e.target.dataset&&e.target.dataset.spot)&&!$('#m').classList.contains('on')){e.preventDefault();e.stopImmediatePropagation();if(!MSPACE){MSPACE=true;maskHandles()}}},true);
 document.addEventListener('keyup',e=>{if(e.key===' '&&MSPACE){MSPACE=false;if(E&&PAGE==='edit')maskHandles()}});

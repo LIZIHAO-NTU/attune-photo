@@ -54,7 +54,7 @@ def main(argv=None):
     bl.add_argument("--scene", action="store_true", help="按画面预测偏好（大样本 + 交叉验证），结果存进档案")
     bl.add_argument("--profile", default="default")
     sv = sub.add_parser("serve", help="打开本地选片界面")
-    sv.add_argument("--profile", default="default")
+    sv.add_argument("--profile", default=None, help="不写就打开上次用的档案")
     sv.add_argument("--port", type=int, default=8765)
     np_ = sub.add_parser("new-project", help="把已扫描的一批照片建成一个项目（默认按导入日期命名）")
     np_.add_argument("--profile", default="default")

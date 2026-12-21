@@ -177,7 +177,7 @@ class DesktopServer(_Server):
 def run(cfg, self_test=False):
     from attune.server import App
 
-    app = App(cfg, "default")
+    app = App(cfg)
     try:
         with DesktopServer(app, 0 if self_test else 8765) as srv:
             worker = threading.Thread(target=srv.serve_forever)
@@ -212,7 +212,7 @@ def check_runtime(port):
         raise RuntimeError(desktop_text("无法使用 CPU 推理。"))
     if getattr(sys, "frozen", False) and directml_enabled() != ("DmlExecutionProvider" in providers):
         raise RuntimeError(desktop_text("DirectML 构建选项和实际打包的推理库不一致。"))
-    for path in ("/", "/web/app.js", "/web/masks.js", "/web/app.css", "/web/icon.svg", "/api/language", "/api/projects"):
+    for path in ("/", "/web/app.js", "/web/masks.js", "/web/heal.js", "/web/app.css", "/web/icon.svg", "/api/language", "/api/projects"):
         conn = HTTPConnection("127.0.0.1", port, timeout=10)
         try:
             conn.request("GET", path)
