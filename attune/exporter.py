@@ -26,6 +26,9 @@ from .xmp import write_rating
 NAMINGS = ("stem", "seq", "date", "custom")
 ORIGINALS = ("none", "raw", "all")
 SHARPEN = {"none": 0.0, "screen": 0.25, "print": 0.55}
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)
+}
 
 
 def _exif_without_gps(src: str):
@@ -49,8 +52,12 @@ def _exif_without_gps(src: str):
 
 
 def _safe(name: str) -> str:
-    """用作文件名 / 文件夹名：去掉 Windows 不允许的字符。"""
-    return "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or "照片"
+    """用作文件名 / 文件夹名：替换 Windows 不允许的字符，避开保留名。"""
+    cleaned = "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or "照片"
+    stem, dot, rest = cleaned.partition(".")
+    if stem.upper() in _WINDOWS_RESERVED:
+        return f"{stem}_{dot}{rest}"
+    return cleaned
 
 
 def _free(folder: Path, stem: str, ext: str) -> Path:
