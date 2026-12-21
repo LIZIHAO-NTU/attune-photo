@@ -249,6 +249,10 @@ class App:
         from .importer import ImportJob
         return self._start_job(ImportJob(self, folder, by_shoot_date, into))
 
+    def start_hdr(self, pid: str, ids) -> str:
+        from .hdr import HdrJob
+        return self._start_job(HdrJob(self, pid, ids))
+
     def start_pano(self, pid: str, ids) -> str:
         from .panorama import PanoJob
         return self._start_job(PanoJob(self, pid, ids))
@@ -1349,6 +1353,14 @@ def make_handler(app: App):
                         return self._json({"job": app.start_pano(b["project"], b.get("ids") or [])})
                     except (ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/hdr":
+                    try:
+                        return self._json({"job": app.start_hdr(b["project"], b.get("ids") or [])})
+                    except (ValueError, KeyError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/hdr/suggest":
+                    from .hdr import suggest as hdr_suggest
+                    return self._json({"runs": hdr_suggest(app, b["project"])})
                 if u.path == "/api/pano/suggest":
                     from .panorama import suggest
                     return self._json({"runs": suggest(app, b["project"])})

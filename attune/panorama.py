@@ -264,6 +264,44 @@ def suggest(app, pid: str) -> list[list[int]]:
     return out
 
 
+def store_merged(app, pid: str, img: np.ndarray, prefix: str, first: dict, n: int, tag: str):
+    """合成结果（sRGB 0..1 浮点）存成 16 位 TIFF 放进数据目录，拍摄信息抄第一张，加进项目并选上。返回 (id, 路径)。"""
+    from contextlib import closing
+    from .catalog import Catalog
+    from .scan import scan
+    folder = app.cfg.data / "merged"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{prefix}_{first['stem']}_{n}.tif"
+    k = 2
+    while path.exists():
+        path = folder / f"{prefix}_{first['stem']}_{n}_{k}.tif"
+        k += 1
+    out = cv2.cvtColor(np.rint(np.clip(img, 0, 1) * 65535).astype(np.uint16), cv2.COLOR_RGB2BGR)
+    if not cv2.imwrite(str(path), out, [cv2.IMWRITE_TIFF_COMPRESSION, 5]):
+        raise OSError(t("合成的照片写不进数据目录"))
+    cfg = app.cfg
+    auto = bool(cfg.model and Path(cfg.model).is_file())
+    with closing(Catalog(cfg.catalog)) as cat, cat.db:
+        scan(cat, folder, "import", tag_of=lambda p: tag, log=lambda *a: None)
+        sid = cat.db.execute("SELECT id FROM shots WHERE jpg=? OR raw=?", (str(path), str(path))).fetchone()[0]
+        cat.db.execute("UPDATE shots SET shot_time=?, subsec=?, model=?, lens=?, focal=?, fnum=?, exposure=?, iso=? "
+                       "WHERE id=?", (first["shot_time"], first["subsec"], first["model"], first["lens"],
+                                     first["focal"], first["fnum"], first["exposure"], first["iso"], sid))
+        cat.commit()
+        if auto:
+            from .embed import extract
+            from .importer import _embedder
+            extract(cat, _embedder(cfg), "s.id=?", (sid,), log=lambda *a: None)
+    from .importer import _NO_MODEL
+    app.add_to_project(pid, "s.id=?", (sid,), manual_notice="" if auto else _NO_MODEL)
+
+    def select(rec):
+        rec["selected"] = sorted({*rec.get("selected", []), sid})
+
+    app.projects.update(pid, select)
+    return sid, path
+
+
 class PanoJob(Job):
     """读出几张照片 → 拼接 → 存成 16 位 TIFF → 放进项目并选上。原片不动。"""
 
@@ -311,38 +349,8 @@ class PanoJob(Job):
             self.state.update(stage=source("对齐和拼接"))
             pano, used = stitch(imgs, progress=lambda: self.state.update(done=min(self.state["total"] - 1, self.state["done"] + 1)))
             del imgs
-            folder = self.app.cfg.data / "merged"
-            folder.mkdir(parents=True, exist_ok=True)
-            first = self.rows[0]
-            path = folder / f"pano_{first['stem']}_{n}.tif"
-            k2 = 2
-            while path.exists():
-                path = folder / f"pano_{first['stem']}_{n}_{k2}.tif"
-                k2 += 1
-            out = cv2.cvtColor(np.rint(np.clip(pano, 0, 1) * 65535).astype(np.uint16), cv2.COLOR_RGB2BGR)
-            if not cv2.imwrite(str(path), out, [cv2.IMWRITE_TIFF_COMPRESSION, 5]):
-                raise OSError(t("全景图写不进数据目录"))
             self.state.update(stage=source("放进项目"))
-            cfg = self.app.cfg
-            auto = bool(cfg.model and Path(cfg.model).is_file())
-            with closing(Catalog(cfg.catalog)) as cat, cat.db:
-                scan(cat, folder, "import", tag_of=lambda p: "panorama", log=lambda *a: None)
-                sid = cat.db.execute("SELECT id FROM shots WHERE jpg=? OR raw=?", (str(path), str(path))).fetchone()[0]
-                cat.db.execute("UPDATE shots SET shot_time=?, subsec=?, model=?, lens=?, focal=?, fnum=?, exposure=?, iso=? "
-                               "WHERE id=?", (first["shot_time"], first["subsec"], first["model"], first["lens"],
-                                             first["focal"], first["fnum"], first["exposure"], first["iso"], sid))
-                cat.commit()
-                if auto:
-                    from .embed import extract
-                    from .importer import _embedder
-                    extract(cat, _embedder(cfg), "s.id=?", (sid,), log=lambda *a: None)
-            from .importer import _NO_MODEL
-            self.app.add_to_project(self.pid, "s.id=?", (sid,), manual_notice="" if auto else _NO_MODEL)
-
-            def select(rec):
-                rec["selected"] = sorted({*rec.get("selected", []), sid})
-
-            self.app.projects.update(self.pid, select)
+            sid, path = store_merged(self.app, self.pid, pano, "pano", self.rows[0], n, "panorama")
             h, w = pano.shape[:2]
             self.state.update(stage=source("完成"), shot=sid, used=used, n=n, width=w, height=h, file=path.name,
                               done=self.state["total"])

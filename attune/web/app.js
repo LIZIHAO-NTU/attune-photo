@@ -116,6 +116,7 @@ const HELP={
  <p>${t("<b style=\"color:var(--rej)\">技术问题</b>：整张不清晰、明显抖动、大面积过曝等客观问题。这只是提醒，不代表照片不好——有时候你就是喜欢那种模糊。")}</p>
  <p>${t("点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（设置里可以关闭学习。）")}</p>
  <p class="mut">${t("我们不评判照片美不美，只学习你喜欢什么。")}</p>`,
+ hdr:()=>`<h2>${t("合成 HDR")}</h2><p>${t("同一个画面拍暗、正常、亮几张（相机的「包围曝光」，每张差 1–2 档），合成一张天空不过曝、暗部也看得清的照片。")}</p><p>${t("会自动对齐（手持也行）、按每张曝光合适的地方合并、动了的东西只用正常那张，再把高光压回来、保留细节。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("合不好的情况：大片移动的东西（人群、车流、海浪）可能有残影；几张之间换了位置或变了焦。")}</p>`,
  pano:()=>`<h2>${t("合成全景")}</h2><p>${t("站在同一个位置，转动相机拍几张，相邻两张重叠三成左右，就能拼成一张更宽（或更高）的照片。")}</p><p>${t("会自动对齐、拉直地平线、统一亮度、找不显眼的接缝，再裁掉四周的空白。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("拼不好的情况：画面里有走动的人或车（会有重影、半截）；手持拍很近的东西（转动时前后景错位）；变了焦或换了位置。")}</p>`,
  compare:()=>`<h2>${t("主体放大对比")}</h2><p>${t("把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。")}</p>`,
  keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中/取消 · P 选中 · X 取消 · 1–5 打星，0 清除 · 加按 Shift 做完跳到下一张 · C 放大对比当前组 · G 打开「调整」 · ? 帮助")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
@@ -362,7 +363,7 @@ function render(){
  <span class="tab ${filter==='sel'?'on':''}" data-filter="${filter==='sel'}" ${action(t("已选 {size} 张",{size:sel.size}))} ${pressed(filter==='sel')} onclick="setF('sel')">${t("已选 {size}",{size:sel.size})}</span>
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
- <button onclick="panoOpen()" title="${t("把同一个位置转动相机拍的几张拼成一张全景")}">${t("合成全景")}</button><button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
+ <button onclick="panoOpen()" title="${t("把同一个位置转动相机拍的几张拼成一张全景")}">${t("合成全景")}</button><button onclick="panoOpen('hdr')" title="${t("把同一个画面拍的暗、正常、亮几张合成一张，高光和暗部都留住")}">${t("合成 HDR")}</button><button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">${t("第 {n} 组 · {m} 张 · {k}",{n:g[0].group+1,m:g.length,k:esc(shotTime(g[0].time))})}
@@ -1171,34 +1172,39 @@ async function startPage(){const m=location.hash.slice(1).split('/');
 
 // ---- 合成全景 ----
 // 自动推荐：至少三张、同一方向、一直往一边转的才推荐；其余的自己勾
-async function panoOpen(){
- const back=dialogOpener(),p=P;
- showM(`<h2>${t("合成全景")} <span class="q" ${action(t("合成全景说明"))} onclick="event.stopPropagation();helpM('pano')">?</span></h2><p class="mut">${t("正在找像是一组全景的照片…")}</p>`,null,back);
- const cur=modalCurrent();let runs=[];try{runs=(await api('/api/pano/suggest',{project:p.id})).runs||[]}catch{}
+// 全景和 HDR 共用一个窗口，只是文字和接口不同
+const MERGE=k=>k==='hdr'?{api:'/api/hdr',title:t("合成 HDR"),help:t("合成 HDR 说明"),finding:t("正在找像是一组包围曝光的照片…"),found:t("这些像是一组包围曝光："),
+  none:t("这个项目里没有自动认出来的包围曝光（连拍、只有曝光不同、每张差 0.6 档以上）。可以在下面自己勾。"),fail:t("没有合成"),done:t("HDR 合成好了"),busy:t("正在合成 HDR…")}
+ :{api:'/api/pano',title:t("合成全景"),help:t("合成全景说明"),finding:t("正在找像是一组全景的照片…"),found:t("这些像是一组全景："),
+  none:t("这个项目里没有自动认出来的全景（要至少三张、同一方向、一直往同一边转）。可以在下面自己勾。"),fail:t("没有拼成"),done:t("全景拼好了"),busy:t("正在合成全景…")};
+async function panoOpen(kind='pano'){
+ const back=dialogOpener(),p=P,K=MERGE(kind),head=`<h2>${K.title} <span class="q" ${action(K.help)} onclick="event.stopPropagation();helpM('${kind}')">?</span></h2>`;
+ showM(`${head}<p class="mut">${K.finding}</p>`,null,back);
+ const cur=modalCurrent();let runs=[];try{runs=(await api(K.api+'/suggest',{project:p.id})).runs||[]}catch{}
  if(!cur())return;
  const cs=[...document.querySelectorAll('.card')],fid=+(cs[focusIdx]?.dataset.id||p.items[0]?.id),k=Math.max(0,p.items.findIndex(i=>i.id===fid));
  const near=p.items.slice(Math.max(0,k-5),k+7),pre=new Set(runs.find(r=>r.includes(fid))||[fid]);
  const strip=ids=>ids.map(i=>`<img src="/thumb/${i}?s=200" alt="" style="height:56px;border-radius:3px">`).join(' ');
- renderM(`<h2>${t("合成全景")} <span class="q" ${action(t("合成全景说明"))} onclick="event.stopPropagation();helpM('pano')">?</span></h2>
-  ${runs.length?`<p>${t("这些像是一组全景：")}</p>${runs.map((r,n)=>`<p class="pano-run">${strip(r)} <button class="primary" onclick="panoGo(${esc(JSON.stringify(r))})">${t("合成这 {n} 张",{n:r.length})}</button></p>`).join('')}`:`<p class="mut">${t("这个项目里没有自动认出来的全景（要至少三张、同一方向、一直往同一边转）。可以在下面自己勾。")}</p>`}
+ renderM(`${head}
+  ${runs.length?`<p>${K.found}</p>${runs.map((r,n)=>`<p class="pano-run">${strip(r)} <button class="primary" onclick="panoGo(${esc(JSON.stringify(r))},'${kind}')">${t("合成这 {n} 张",{n:r.length})}</button></p>`).join('')}`:`<p class="mut">${K.none}</p>`}
   <p>${t("自己挑（当前照片前后几张，按拍摄时间排）：")}</p>
   <div class="pano-pick">${near.map(i=>`<label title="${esc(i.name)}"><input type="checkbox" value="${i.id}" ${pre.has(i.id)?'checked':''}><img src="/thumb/${i.id}?s=200" alt="${esc(i.name)}"></label>`).join('')}</div>
   <p id="panoMsg" class="mut" role="status"></p>
-  <p><button onclick="panoGo([...document.querySelectorAll('.pano-pick input:checked')].map(x=>+x.value))">${t("合成勾选的照片")}</button> <button onclick="closeM()">${t("取消")}</button></p>`,'.pano-pick input')}
-async function panoGo(ids){
+  <p><button onclick="panoGo([...document.querySelectorAll('.pano-pick input:checked')].map(x=>+x.value),'${kind}')">${t("合成勾选的照片")}</button> <button onclick="closeM()">${t("取消")}</button></p>`,'.pano-pick input')}
+async function panoGo(ids,kind='pano'){const K=MERGE(kind);
  if(ids.length<2){$('#panoMsg').textContent=t("至少勾两张");return}
- const cur=modalCurrent(),r=await api('/api/pano',{project:P.id,ids});if(!cur())return;
+ const cur=modalCurrent(),r=await api(K.api,{project:P.id,ids});if(!cur())return;
  if(r.error){$('#panoMsg').textContent=r.error;return}
  const poll=async()=>{if(!cur())return;const s=await api('/api/import/status?job='+r.job);if(!cur())return;
-  if(jobStatus(s)==='error'){renderM(`<h2>${t("没有拼成")}</h2><p>${esc(s.error)}</p><p><button onclick="panoOpen()">${t("换几张再试")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
+  if(jobStatus(s)==='error'){renderM(`<h2>${K.fail}</h2><p>${esc(s.error)}</p><p><button onclick="panoOpen('${kind}')">${t("换几张再试")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
   if(jobStatus(s)==='done'){const pid=P.id;
-   renderM(`<h2>${t("全景拼好了")}</h2><p><img src="/thumb/${s.shot}?s=600" alt="" style="max-width:100%;max-height:50vh;border-radius:4px"></p>
-    <p>${t("{w} × {h} 像素，用上了 {used} / {n} 张。已经加进这个项目并选上。",{w:s.width,h:s.height,used:s.used,n:s.n})}</p>
+   renderM(`<h2>${K.done}</h2><p><img src="/thumb/${s.shot}?s=600" alt="" style="max-width:100%;max-height:50vh;border-radius:4px"></p>
+    <p>${kind==='hdr'?t("{w} × {h} 像素，{n} 张合成。已经加进这个项目并选上。",{w:s.width,h:s.height,n:s.n}):t("{w} × {h} 像素，用上了 {used} / {n} 张。已经加进这个项目并选上。",{w:s.width,h:s.height,used:s.used,n:s.n})}</p>
     ${s.used<s.n?`<p class="mut">${t("有几张和其他照片对不上，没用上。")}</p>`:''}
     <p><button class="primary" id="panoEdit">${t("去调整")}</button> <button id="panoStay">${t("留在选片")}</button></p>`);
    $('#panoEdit').onclick=async()=>{closeM();await openP(pid);lookOpen(s.shot)};
    $('#panoStay').onclick=async()=>{closeM();await openP(pid)};return}
-  renderM(`<h2>${t("正在合成全景…")}</h2><p>${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}</p><p class="mut">${t("原尺寸拼接要一两分钟，可以先做别的。")}</p>`);setTimeout(poll,900)};poll()}
+  renderM(`<h2>${K.busy}</h2><p>${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}</p><p class="mut">${t("原尺寸拼接要一两分钟，可以先做别的。")}</p>`);setTimeout(poll,900)};poll()}
 
 // ---- 转 90° ----
 // 方向是照片本身的（和相机记的方向标记一样），所有版本一起转；后台把蒙版、去污点、裁剪一起换算
