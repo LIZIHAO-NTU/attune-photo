@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,8 +15,9 @@ DEFAULT = dict(fmt="jpeg", size=3000, quality=95, naming="stem", prefix="", orig
 
 
 def downloads_dir() -> Path:
-    """系统的「下载」文件夹：Windows 读系统设置（用户可能把它挪到了别的盘），Mac / Linux 是 ~/Downloads。"""
+    """系统的「下载」文件夹，找不到系统配置就用 ~/Downloads。"""
     if sys.platform == "win32":
+        # Known Folder 只在 Windows 上可用，也可能指向其他盘。
         try:
             import ctypes
             from ctypes import wintypes
@@ -28,14 +30,47 @@ def downloads_dir() -> Path:
             g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
             p = ctypes.c_wchar_p()
             if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(p)) == 0:
-                path = Path(p.value)
-                ctypes.windll.ole32.CoTaskMemFree(p)
-                if path.exists():
-                    return path
+                try:
+                    if p.value:
+                        return Path(p.value)
+                finally:
+                    ctypes.windll.ole32.CoTaskMemFree(p)
         except Exception:
             pass
-    d = Path.home() / "Downloads"
-    return d if d.exists() else Path.home()
+    home = Path.home()
+    if sys.platform.startswith("linux"):
+        # Linux 桌面可能把下载目录改了位置或改成了本地语言名称。
+        path = _xdg_path(os.environ.get("XDG_DOWNLOAD_DIR", ""), home)
+        if path:
+            return path
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+        if not config.is_absolute():
+            config = home / ".config"
+        try:
+            for line in (config / "user-dirs.dirs").read_text(encoding="utf-8").splitlines():
+                match = re.fullmatch(r'\s*XDG_DOWNLOAD_DIR\s*=\s*"((?:[^"\\]|\\.)*)"\s*(?:#.*)?', line)
+                if match and (path := _xdg_path(match[1], home, quoted=True)):
+                    return path
+        except (OSError, UnicodeError):
+            pass
+    return home / "Downloads"
+
+
+def _xdg_path(value: str, home: Path, quoted: bool = False) -> Path | None:
+    # 只展开配置支持的 HOME 前缀和引号转义，不执行 shell。
+    base = ""
+    for prefix in ("$HOME", "${HOME}"):
+        if value == prefix or value.startswith(prefix + "/"):
+            base, value = str(home), value[len(prefix):]
+            break
+    if quoted:
+        value = re.sub(r'\\(["\\$\x60])', r'\1', value)
+    value = base + value
+    if value and "\0" not in value:
+        path = Path(value)
+        if path.is_absolute():
+            return path
+    return None
 
 
 def clean(plan: dict | None) -> dict:
@@ -107,8 +142,14 @@ class Plans:
 _PICK = r"""
 import sys, tkinter as tk
 from tkinter import filedialog
-r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)
-p = filedialog.askdirectory(initialdir=sys.argv[1] or None, title='选择导出到哪个文件夹', mustexist=False)
+r = tk.Tk()
+try:
+    r.withdraw()
+    if sys.platform == 'win32':
+        r.attributes('-topmost', True)
+    p = filedialog.askdirectory(parent=r, initialdir=sys.argv[1] or None, title='选择导出到哪个文件夹', mustexist=False)
+finally:
+    r.destroy()
 sys.stdout.buffer.write((p or '').encode('utf-8'))
 """
 
@@ -116,6 +157,16 @@ sys.stdout.buffer.write((p or '').encode('utf-8'))
 def pick_folder(start: str = "") -> str:
     """弹出系统的选择文件夹窗口（单独一个进程，不卡住服务）。取消返回空字符串。"""
     start = start if start and os.path.isdir(start) else ""
-    r = subprocess.run([sys.executable, "-c", _PICK, start], capture_output=True, timeout=600,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return r.stdout.decode("utf-8", "ignore").strip().replace("/", os.sep)
+    # Tk 在独立进程的主线程运行，只有 Windows 接受隐藏控制台的启动参数。
+    options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    try:
+        r = subprocess.run([sys.executable, "-c", _PICK, start], capture_output=True, timeout=600, **options)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("选择文件夹超时，可以直接粘贴路径。") from None
+    except OSError:
+        raise RuntimeError("无法启动文件夹选择窗口，可以直接粘贴路径。") from None
+    if r.returncode:
+        raise RuntimeError("无法打开文件夹选择窗口。当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以直接粘贴路径。")
+    # 保留路径本身的空格，只有 Windows 需要转换 Tk 返回的斜杠。
+    path = r.stdout.decode("utf-8")
+    return path.replace("/", "\\") if os.name == "nt" else path

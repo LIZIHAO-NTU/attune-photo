@@ -5,8 +5,11 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from collections import defaultdict
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -35,10 +38,18 @@ def _fmt(rows, base):
 def cjk_font(size=20):
     """找一个系统自带的中文字体（Windows / macOS / Linux），找不到就用默认字体。"""
     from PIL import ImageFont
-    for f in (r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf",
-              "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
-              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-              "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"):
+    # 各平台的系统字体位置不同，Windows 也可能装在其他盘。
+    if sys.platform == "win32":
+        fonts = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "Fonts"
+        candidates = (fonts / "msyh.ttc", fonts / "simhei.ttf")
+    elif sys.platform == "darwin":
+        candidates = ("/System/Library/Fonts/PingFang.ttc",
+                      "/System/Library/Fonts/Supplemental/PingFang.ttc",
+                      "/System/Library/Fonts/STHeiti Medium.ttc")
+    else:
+        candidates = ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                      "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc")
+    for f in candidates:
         try:
             return ImageFont.truetype(f, size)
         except OSError:

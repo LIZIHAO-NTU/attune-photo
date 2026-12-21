@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from itertools import product
 from pathlib import Path
 
 TEMPLATE = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Attune Photo">
@@ -37,7 +38,17 @@ def _set_attr(text: str, name: str, value: str | None) -> str:
 
 def sidecar_path(photo: Path, out_dir: Path | None) -> Path:
     photo = Path(photo)
-    return (Path(out_dir) if out_dir else photo.parent) / (photo.stem + ".xmp")
+    if out_dir is not None:
+        return Path(out_dir) / (photo.stem + ".xmp")
+    path = photo.with_suffix(".xmp")
+    if path.exists():
+        return path
+    # 区分大小写的磁盘上也要识别大写或混合大小写的 XMP 扩展名。
+    for letters in product("xX", "mM", "pP"):
+        suffix = "." + "".join(letters)
+        if suffix != ".xmp" and (candidate := photo.with_suffix(suffix)).is_file():
+            return candidate
+    return path
 
 
 def write_rating(photo: str | Path, rating: int, label: str | None = None, out_dir: str | Path | None = None) -> Path:

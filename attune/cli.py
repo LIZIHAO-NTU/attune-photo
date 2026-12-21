@@ -142,7 +142,9 @@ def main(argv=None):
         elif a.cmd == "develop":
             from .benshe import develop
             out = Path(a.out)
-            if out.resolve() == Path(a.input).resolve():
+            original = Path(a.input)
+            # 同一文件还可能通过不同大小写或硬链接访问。
+            if out.resolve() == original.resolve() or (out.exists() and original.exists() and out.samefile(original)):
                 sys.exit("输出路径不能和原图相同")
             im, p, raw = develop(a.input, size=a.size)
             im.save(out, quality=95)
