@@ -59,7 +59,38 @@ def sky(img) -> np.ndarray:
     a = _grabcut(x, label, 2)
     # 树枝缝里的天空也要：颜色和周围天空一样的小块留下，离天空很远的去掉
     near = cv2.dilate(seed.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
-    return _back(cv2.GaussianBlur(a * near, (0, 0), 0.8), img)
+    return fill_sky(img, a * near)
+
+
+def fill_sky(img, a) -> np.ndarray:
+    """把天空补到真正的边上：和附近天空颜色一样的地方（树枝缝、被切掉的一角）补进来，
+    颜色明显不同的树叶、屋檐退出去。这样压暗天空时，树的边缘不会留一圈亮边。"""
+    x = _small(img, 1000)
+    H, W = x.shape[:2]
+    a = cv2.resize(a.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+    lab = cv2.cvtColor(np.ascontiguousarray(x, np.float32), cv2.COLOR_RGB2LAB)
+    core = cv2.erode((a > 0.5).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32)
+    if core.mean() < 0.005:
+        core = (a > 0.5).astype(np.float32)
+    rows = np.where(core.any(1))[0]
+    if not len(rows):
+        return _back(a, img)
+    floor = min(H, rows.max() + H // 50)
+    s, size = W / 30, (W // 8, H // 8)
+    for _ in range(4):                       # 每一轮往外认一圈，直到颜色不像天空
+        c = cv2.resize(core, size, interpolation=cv2.INTER_AREA)
+        w = cv2.GaussianBlur(c, (0, 0), s / 8)
+        mean = cv2.GaussianBlur(cv2.resize(lab * core[..., None], size, interpolation=cv2.INTER_AREA), (0, 0), s / 8) / (w[..., None] + 1e-4)
+        w = cv2.resize(w, (W, H), interpolation=cv2.INTER_LINEAR)
+        d = np.sqrt((((lab - cv2.resize(mean, (W, H), interpolation=cv2.INTER_LINEAR)) * (0.7, 1, 1)) ** 2).sum(-1))
+        d[w < 0.01] = 99
+        core = np.maximum(core, ((d < 6) & (w > 0.02)).astype(np.float32))
+        core[floor:] = 0
+    like = 1 - np.clip((d - 7) / 13, 0, 1)
+    inside = cv2.erode((a > 0.5).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    out = np.where(inside, 1.0, like).astype(np.float32)       # 天空深处（云、太阳）保持全选
+    out[floor:] *= a[floor:]
+    return _back(out, img)
 
 
 def smart(img, strokes) -> np.ndarray:
