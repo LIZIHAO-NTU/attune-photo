@@ -41,3 +41,12 @@ def test_merge_and_apply():
     x = np.random.default_rng(0).random((16, 16, 3)).astype(np.float32)
     y = apply_ops(x, parse("再暖一点，亮一点")[0])
     assert y.shape == x.shape and y[..., 0].mean() > x[..., 0].mean()
+
+
+def test_he_inside_words_not_split():
+    from attune.tweak import parse
+    assert parse("柔和一点")[0].get("contrast", 0) < 0
+    assert parse("再饱和一点")[0].get("vibrance", 0) > 0
+    assert parse("低饱和")[0].get("saturation", 0) < 0
+    ops, ok, _ = parse("暖一点和亮一点")                     # 真正的连接词「和」照样切开
+    assert ops.get("temp", 0) > 0 and ops.get("exposure", 0) > 0

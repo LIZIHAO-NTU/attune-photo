@@ -167,3 +167,10 @@ def test_invalid_requests():
         ]:
             assert request(path, body, status=status)["error"]
             assert request("/api/projects")["projects"] == []
+
+
+def test_shutter_text():
+    from attune.server import _shutter
+    assert _shutter(1 / 250) == "1/250s" and _shutter(0.5) == "1/2s"
+    assert _shutter(2) == "2s" and _shutter(30) == "30s" and _shutter(1.3) == "1.3s"   # 长曝光不能写成 1/0s
+    assert _shutter(None) == "?s"

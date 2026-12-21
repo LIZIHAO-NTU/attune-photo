@@ -140,11 +140,11 @@ async function profOpen(msg){if(!window.STY)window.STY=await api('/api/styles');
  <p>导入：${inp('pfI',s.read_only?'只读档案里只能导入别人的 .paprofile 档案文件':'粘贴分享码（PA1-…），或文件路径：.cube / .xmp 预设 / 参考照片 / .paprofile 档案')} <button onclick="profImport()">导入</button></p>
  <p><a href="/api/profile/export" download><button>导出整份档案（文件）</button></a> <span class="mut">包含学到的偏好和你的风格，不含任何照片和操作记录。</span></p>
  <p style="text-align:right"><button onclick="closeM();home()">完成</button></p>`;$('#m').classList.add('on')}
-async function profAct(act,body){const r=await api('/api/profile/'+act,body);if(r.error)return profOpen(r.error);window.STY=null;profOpen()}
+async function profAct(act,body){const r=await api('/api/profile/'+act,body);if(r.error)return profOpen(r.error);window.STY=null;xReset();profOpen()}
 async function profCode(){if(!window.STY)window.STY=await api('/api/styles');const r=await api('/api/style/code',{name:$('#pfS').value});$('#pfC').textContent=r.code||r.error}
 async function profImport(){const v=$('#pfI').value.trim();if(!v)return;
  const r=v.startsWith('PA1-')?await api('/api/style/import_code',{code:v}):await api('/api/style/import_file',{path:v});
- window.STY=null;if(r.error)return profOpen(r.error);
+ window.STY=null;xReset();if(r.error)return profOpen(r.error);
  profOpen(r.profile?`已导入参考档案「${r.name}」，在「使用者」里切换过去就能用。`:`已导入为新风格「${r.name}」。`)}
 function askExp(){$('#mb').innerHTML=`<h2>你以前修过图吗？</h2><p class="mut">我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。</p>
  <p><button onclick="setExp('beginner')">完全新手</button> <button onclick="setExp('app')">用过手机修图 App</button> <button onclick="setExp('expert')">有经验（Lightroom 等）</button></p>`;$('#m').classList.add('on')}
@@ -171,9 +171,9 @@ function render(){
   h+=`<div class="group"><div class="ghead">第 ${g[0].group+1} 组 · ${g.length} 张 · ${g[0].time||''}
   ${g.length>1?`<button onclick="cmp(${g[0].group})">放大对比</button><span class="q" onclick="modal(HELP.compare)">?</span>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:'推荐',near:'差一点入选',reject:'技术问题'}[it.status];
-   h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" onclick="tog(${it.id})" title="${it.name}">
+   h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" onclick="tog(${it.id})" title="${esc(it.name)}">
    <img loading="lazy" src="/thumb/${it.id}?s=440">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span><span class="lk${P.edited.includes(it.id)?' on':''}" title="${P.edited.includes(it.id)?'这组调色里已调过':'打开「调整」'}（G）" onclick="event.stopPropagation();lookOpen(${it.id})">调整</span>
-   <div class="info">${it.name} · ${it.exif}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).join('；')}</div></div></div>`}
+   <div class="info">${esc(it.name)} · ${esc(it.exif)}${it.raw?' · RAW':''}<div class="why">${(it.reasons||[]).map(esc).join('；')}</div></div></div>`}
   h+='</div></div>'}
  $('#app').innerHTML=h; mark()}
 function setF(f){filter=f;render()}
@@ -190,7 +190,7 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
  const ref=(its.find(i=>i.status==='pick')||its[0]).id;
  const tip=(s.experience!=='expert'&&!localStorage.getItem('seen_compare'))?'<p class="mut">把每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准。点一张可以选中或取消。</p>':'';
  localStorage.setItem('seen_compare',1);
- modal(`<h2>主体放大对比</h2>${tip}<div class="cmp">`+its.map(i=>`<div onclick="tog(${i.id}).then(()=>cmp(${g}))" style="cursor:pointer;outline:${P.selected.includes(i.id)?'2px solid var(--sel)':'none'}"><img src="/crop/${i.id}?ref=${ref}"><span>${i.name} ${{pick:'· 推荐',near:'· 差一点',reject:'· 技术问题'}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
+ modal(`<h2>主体放大对比</h2>${tip}<div class="cmp">`+its.map(i=>`<div onclick="tog(${i.id}).then(()=>cmp(${g}))" style="cursor:pointer;outline:${P.selected.includes(i.id)?'2px solid var(--sel)':'none'}"><img src="/crop/${i.id}?ref=${ref}"><span>${esc(i.name)} ${{pick:'· 推荐',near:'· 差一点',reject:'· 技术问题'}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
 // ================= 第 2 步「调整」：左边照片（可缩放拖动），右边一竖栏功能 =================
 let PAGE='home',E=null;const Z={s:1,x:0,y:0,W:0,H:0,nat:0,hi:false,fit:true};
@@ -512,6 +512,8 @@ document.addEventListener('keyup',e=>{if(e.key==='\\'&&PAGE==='edit')hold(false)
 const XDEF={fmt:'jpeg',size:3000,quality:95,naming:'stem',prefix:'',originals:'none',xmp:true,artist:'',copyright:'',sharpen:'none',base:'',sub:true};
 const X=Object.assign({version:null,job:null,custom:2400,pid:null,asked:false,plan:''},XDEF);
 let XP=null;
+// 换了使用者：导出页的方案、文件夹、作者都属于上一个人，全部清掉（T10 H14）
+function xReset(){XP=null;Object.assign(X,{version:null,job:null,custom:2400,pid:null,asked:false,plan:''},XDEF)}
 const SIZES=[[0,'原尺寸','照片本身的最大尺寸，文件最大'],[3000,'长边 3000 像素','推荐：清晰，文件适中'],[2048,'长边 2048 像素','朋友圈、微博'],[1440,'长边 1440 像素','小红书、Instagram'],[-1,'自定义','']];
 const ORIG=[['none','不复制原片',''],['raw','复制 RAW','没有 RAW 的照片复制相机 JPG'],['all','RAW 和相机 JPG 都复制','']];
 const NAMES=[['stem','原文件名'],['date','拍摄日期_原文件名'],['seq','项目名_序号'],['custom','自定义文字_序号']];

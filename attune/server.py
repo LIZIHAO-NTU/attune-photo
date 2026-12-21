@@ -88,6 +88,15 @@ def _clean_ops(o) -> dict:
     return out
 
 
+def _shutter(t) -> str:
+    """快门速度：1 秒以上直接写秒数（2s、0.8s 写成 1/1s 不对），1 秒以下写成 1/N s。"""
+    if not t:
+        return "?s"
+    if t >= 0.75:
+        return f"{t:g}s" if t == round(t, 1) else f"{t:.1f}s"
+    return f"1/{round(1 / t)}s"
+
+
 def _safe_name(name: str) -> str:
     from .exporter import _safe
     return _safe(name)
@@ -221,7 +230,7 @@ class App:
             if not s:
                 continue
             items.append(dict(p, name=s["stem"], time=s["shot_time"], raw=bool(s["raw"]),
-                              exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} 1/{round(1 / s['exposure']) if s['exposure'] else '?'}s ISO{s['iso'] or '?'}"))
+                              exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} {_shutter(s['exposure'])} ISO{s['iso'] or '?'}"))
         from . import versions as V
         V.ensure(rec)
         return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items,
