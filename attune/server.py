@@ -173,7 +173,8 @@ class App:
                     profile=self.profile.name,
                     versions=[dict(id=v["id"], name=v["name"]) for v in rec["versions"]],
                     active_version=rec["active_version"],
-                    edited=sorted(int(k) for k in V.get(rec)["edits"]))
+                    edited=sorted(int(k) for k in V.get(rec)["edits"]),
+                    edits=V.get(rec)["edits"], version_default=V.get(rec)["default"])
 
     def project_summary(self, p: dict, events: list | None = None) -> dict:
         """主页「胶片时间线」用：拍摄日期、拍摄参数范围、6 张代表缩略图。"""
@@ -434,6 +435,9 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .strip img{width:92px;height:62px;object-fit:cover;display:block;flex:none;background:#000}
 .roll:hover .strip{outline:2px solid var(--accent)}
 .roll .acts{display:flex;gap:8px;margin-left:auto}
+.fs{position:sticky;bottom:-20px;z-index:2;display:flex;gap:4px;overflow-x:auto;padding:8px 6px;margin-top:10px;background:var(--strip);border-radius:4px;border-top:4px dotted var(--hole);border-bottom:4px dotted var(--hole);max-width:min(86vw,1200px)}
+.fs img{width:84px;height:56px;object-fit:cover;flex:none;cursor:pointer;opacity:.6;border:2px solid transparent;border-radius:2px}
+.fs img.sel{opacity:.85}.fs img:hover{opacity:1}.fs img.cur{opacity:1;border-color:var(--accent)}
 </style></head><body>
 <div id="app"></div>
 <div class="modal" id="m"><div class="box" id="mb"></div></div>
@@ -630,7 +634,8 @@ function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
 async function learn(){const r=await api('/api/learn',{project:P.id});modal(`<h2>${r.message&&r.message.startsWith('已用')?'偏好已更新':'这次没有更新'}</h2><p>${r.message||r.error}</p>`)}
 let L=null;
 async function lookOpen(id){if(!window.STY)window.STY=await api('/api/styles');
- const s=P.settings||{};L={id,style:'本色',s:1,t:{},said:[],unk:[],tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);
+ const s=P.settings||{};const e=(P.edits||{})[id]||P.version_default||{};
+ L={id,style:e.style||'本色',s:e.strength??1,t:e.tweak||{},said:[],unk:[],tip:s.experience!=='expert'&&!localStorage.getItem('seen_look')};localStorage.setItem('seen_look',1);
  L.hint=await api('/api/style_hint?id='+id);lookShow()}
 function lookShow(){const it=P.items.find(i=>i.id===L.id);
  $('#mb').innerHTML=`<h2>调色 · ${esc(it.name)} <span class="q" onclick="L.tip=!L.tip;lookShow()">?</span></h2>
@@ -644,12 +649,19 @@ function lookShow(){const it=P.items.find(i=>i.id===L.id);
  ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
  <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
  ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style=${esc(JSON.stringify(h.style))};L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
- <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="把这张的风格、强度和微调同步到其他已选照片">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张</button> <label class="mut" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
+ <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="把这张的风格、强度和微调同步到其他已选照片">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张</button> <label class="mut" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>
+ ${filmstrip()}`;$('#m').classList.add('on');const c=document.querySelector('.fs .cur');c&&c.scrollIntoView({block:'nearest',inline:'center'})}
+function lookList(){return P.items.filter(visible)}
+function filmstrip(){const its=lookList();if(its.length<2)return '';
+ return `<div class="fs" aria-label="胶片条：点一张换过去，也可以按 ← →">${its.map(i=>`<img loading="lazy" src="/thumb/${i.id}?s=200" title="${esc(i.name)}" class="${i.id===L.id?'cur':''} ${P.selected.includes(i.id)?'sel':''}" onclick="lookOpen(${i.id})">`).join('')}</div>`}
+function lookStep(d){const its=lookList();const k=its.findIndex(i=>i.id===L.id);const n=its[k+d];if(n)lookOpen(n.id)}
 function origShow(on){const im=$('#limg');if(!im||!L)return;
  if(on){if(!im.dataset.cur)im.dataset.cur=im.src;im.src='/thumb/'+L.id+'?s=1400';$('#lstate').textContent='正在看：原片（相机直出）'}
  else if(im.dataset.cur){im.src=im.dataset.cur;delete im.dataset.cur;$('#lstate').textContent=''}}
 document.addEventListener('keydown',e=>{if(e.key==='\\'&&L&&$('#limg')&&$('#m').classList.contains('on')&&e.target.tagName!=='INPUT'){e.preventDefault();origShow(true)}});
 document.addEventListener('keyup',e=>{if(e.key==='\\')origShow(false)});
+document.addEventListener('keydown',e=>{if(!(L&&$('#limg')&&$('#m').classList.contains('on'))||e.target.tagName==='INPUT')return;
+ if(e.key==='ArrowRight'){e.preventDefault();lookStep(1)}else if(e.key==='ArrowLeft'){e.preventDefault();lookStep(-1)}});
 async function lookChoose(){await api('/api/look/choose',{project:P&&P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM();openP(P.id)}
 async function lookSync(){const tg=P.selected.filter(i=>i!==L.id);if(!tg.length)return modal('<p>先在总览里选中要同步的照片。</p>');
  await api('/api/look/choose',{project:P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});
