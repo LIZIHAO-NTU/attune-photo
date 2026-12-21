@@ -29,19 +29,30 @@ def test_fit_removes_black_corners():
     assert y.min() > 0.99                                                # 转过之后框里没有黑角
 
 
-def test_level_angle_finds_tilted_horizon():
-    im = Image.new("RGB", (800, 533), (70, 120, 190))
+def _building(tilt_deg):
+    """一排竖直的楼边（左右两边都有），整张照片顺时针歪了 tilt_deg 度。"""
+    im = Image.new("RGB", (900, 600), (180, 190, 200))
     d = ImageDraw.Draw(im)
-    # 海平线向右下倾斜 3°（图像 y 向下）
+    for x in (120, 260, 380, 520, 640, 780):
+        d.rectangle([x, 60, x + 40, 560], fill=(60, 55, 50))
+    return im.rotate(-tilt_deg, resample=Image.Resampling.BICUBIC, fillcolor=(180, 190, 200))
+
+
+def test_level_angle_from_verticals():
+    a = G.level_angle(_building(2.0))
+    assert a is not None and abs(a - 2.0) < 0.4
+    y = G.apply(np.asarray(_building(2.0), np.float32) / 255, G.fit(dict(x=0, y=0, w=1, h=1, angle=a), 900, 600))
+    assert abs(G.level_angle(Image.fromarray((y * 255).astype(np.uint8))) or 0) < 0.3
+    assert G.level_angle(_building(0.0)) == 0.0
+
+
+def test_level_angle_ignores_lone_horizon():
+    """只有一条斜的横线（可能是透视）：不乱转。"""
     import math
+    im = Image.new("RGB", (800, 533), (70, 120, 190))
     t = math.tan(math.radians(3))
-    d.polygon([(0, 260), (800, 260 + 800 * t), (800, 533), (0, 533)], fill=(20, 50, 70))
-    a = G.level_angle(im)
-    assert a is not None and abs(a - 3) < 0.5
-    # 转回来之后，左右两端的海平线高度应该一致
-    y = G.apply(np.asarray(im, np.float32) / 255, dict(x=0, y=0, w=1, h=1, angle=a))
-    col = lambda xx: int(np.argmax(y[:, xx, 2] < 0.5))
-    assert abs(col(150) - col(650)) <= 3
+    ImageDraw.Draw(im).polygon([(0, 260), (800, 260 + 800 * t), (800, 533), (0, 533)], fill=(20, 50, 70))
+    assert G.level_angle(im) is None
 
 
 def test_level_angle_none_without_lines():

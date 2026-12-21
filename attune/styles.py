@@ -65,14 +65,122 @@ def _band_weights(hue):
     return w / (w.sum(-1, keepdims=True) + 1e-6)
 
 
+def curve_lut(points, n: int = 1024) -> np.ndarray:
+    """曲线：经过所有控制点的平滑单调曲线（Fritsch–Carlson 单调三次插值），不会出现过冲和折角。"""
+    p = np.array(sorted((float(a), float(b)) for a, b in points), float)
+    xs, ys = p[:, 0], np.clip(p[:, 1], 0, 1)
+    keep = np.concatenate([[True], np.diff(xs) > 1e-4])
+    xs, ys = xs[keep], ys[keep]
+    t = np.linspace(0, 1, n)
+    if len(xs) < 2:
+        return t.astype(np.float32)
+    h = np.diff(xs)
+    d = np.diff(ys) / h
+    m = np.empty(len(xs))
+    m[0], m[-1] = d[0], d[-1]
+    for i in range(1, len(xs) - 1):
+        m[i] = 0.0 if d[i - 1] * d[i] <= 0 else 3 * (h[i - 1] + h[i]) / ((2 * h[i] + h[i - 1]) / d[i - 1] + (h[i] + 2 * h[i - 1]) / d[i])
+    tc = np.clip(t, xs[0], xs[-1])
+    k = np.clip(np.searchsorted(xs, tc) - 1, 0, len(xs) - 2)
+    s = (tc - xs[k]) / h[k]
+    y = ((2 * s ** 3 - 3 * s ** 2 + 1) * ys[k] + (s ** 3 - 2 * s ** 2 + s) * h[k] * m[k] +
+         (-2 * s ** 3 + 3 * s ** 2) * ys[k + 1] + (s ** 3 - s ** 2) * h[k] * m[k + 1])
+    y = np.where(t < xs[0], ys[0], np.where(t > xs[-1], ys[-1], y))
+    return np.clip(y, 0, 1).astype(np.float32)
+
+
+def _detail_scale(x) -> float:
+    """细节类运算的半径跟着画面尺寸走，预览（约 1400 像素）和导出大图看起来一致。"""
+    return max(x.shape[:2]) / 1400
+
+
+def _denoise(x, lum: float, col: float):
+    """降噪：明亮度用双边滤波（保边缘），颜色噪点在 Lab 的 a、b 通道上模糊。0..1。"""
+    k = _detail_scale(x)
+    if col > 0:
+        lab = cv2.cvtColor(np.clip(x, 0, 1), cv2.COLOR_RGB2LAB)
+        s = (0.8 + 3.5 * col) * k
+        for c in (1, 2):
+            lab[..., c] = cv2.GaussianBlur(lab[..., c], (0, 0), s)
+        x = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
+    if lum > 0:
+        y = cv2.bilateralFilter(np.ascontiguousarray(x, np.float32), 0, 0.03 + 0.12 * lum, (1.0 + 2.5 * lum) * k)
+        x = x + min(1.0, lum * 1.2) * (y - x)
+    return x
+
+
+def _local_contrast(x, amount: float, sigma: float, midtones: bool):
+    """在亮度上加减局部反差：质感（细）和清晰度（粗）。只改亮度，颜色不跟着变脏。"""
+    L = _luma(x)
+    b = cv2.GaussianBlur(L, (0, 0), sigma)
+    d = L - b
+    if midtones:                                      # 清晰度主要作用在中间调，避免高光、暗部出光晕
+        d = d * (1 - np.abs(2 * L - 1) ** 2)
+    L2 = np.clip(L + amount * (1.6 if amount > 0 else 1.0) * d, 0, 1)
+    return x * ((L2 + 1e-4) / (L + 1e-4))[..., None]
+
+
+def _dehaze(x, amount: float):
+    """去雾（暗通道法）：估计雾的亮度和浓度后反推；负数 = 加一层雾。-1..1。"""
+    if amount < 0:
+        A = np.percentile(x, 99, axis=(0, 1))
+        return x + (-amount) * 0.6 * (A - x)
+    h, w = x.shape[:2]
+    s = 400 / max(h, w)
+    small = cv2.resize(x, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+    dark = cv2.erode(small.min(-1), np.ones((9, 9), np.uint8))
+    A = small.reshape(-1, 3)[np.argsort(dark.ravel())[-max(1, dark.size // 1000):]].mean(0)
+    t = 1 - 0.9 * amount * cv2.erode((small / np.maximum(A, 1e-3)).min(-1), np.ones((9, 9), np.uint8))
+    t = cv2.resize(cv2.GaussianBlur(t, (0, 0), 3), (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+    return np.clip((x - A) / np.maximum(t, 0.25) + A, 0, 1)
+
+
+def _sharpen(x, amount: float, radius: float = 1.0):
+    """锐化：只锐化亮度，带一点阈值，避免把平滑的天空和噪点也锐化。0..1。"""
+    L = _luma(x)
+    b = cv2.GaussianBlur(L, (0, 0), max(0.5, radius * _detail_scale(x) * 0.8))
+    d = L - b
+    d = np.sign(d) * np.maximum(np.abs(d) - 0.004, 0)
+    L2 = np.clip(L + amount * 2.2 * d, 0, 1)
+    return x * ((L2 + 1e-4) / (L + 1e-4))[..., None]
+
+
+def _grade(x, g: dict):
+    """三区着色：阴影 / 中间调 / 高光各自染一种颜色。g = {"shadow": [色相, 强度0..1], "mid": [...], "high": [...], "balance": -1..1}"""
+    L = _luma(x)[..., None]
+    bal = float(g.get("balance", 0.0))
+    p = 0.5 - 0.25 * bal                              # balance 正 = 更多算作高光
+    ms = np.clip((p - L) / p, 0, 1) ** 1.5
+    mh = np.clip((L - p) / (1 - p), 0, 1) ** 1.5
+    mm = np.clip(1 - ms - mh, 0, 1)
+    for key, m in (("shadow", ms), ("mid", mm), ("high", mh)):
+        v = g.get(key)
+        if v and v[1] > 0:
+            tint = _rgb(np.array([[[float(v[0]) % 360, 1.0, 1.0]]], np.float32))[0, 0]
+            x = x + m * float(v[1]) * 0.3 * (tint - tint.mean())
+    return np.clip(x, 0, 1)
+
+
+def wb_from_patch(rgb_mean) -> tuple[float, float]:
+    """白平衡吸管：给一块本该是中性灰的颜色（sRGB 0–1 的均值），算出让它变成中性要的 temp、tint（-2..2）。"""
+    r, g, b = (max(1e-4, float(v)) for v in _lin(np.asarray(rgb_mean, np.float64)))
+    t = 2 * (np.log2(b) - np.log2(r))
+    tint = 4 * (np.log2(g) - (np.log2(r) + np.log2(b)) / 2)
+    return float(np.clip(t, -2, 2)), float(np.clip(tint, -2, 2))
+
+
 def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
     """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。"""
     x = x.astype(np.float32)
+    if o.get("denoise") or o.get("denoise_color"):              # 降噪放在最前面：先去噪再调反差
+        x = _denoise(x, max(0.0, o.get("denoise", 0.0)), max(0.0, o.get("denoise_color", 0.0)))
     if o.get("exposure") or o.get("temp") or o.get("tint"):
         lin = _lin(x) * 2 ** o.get("exposure", 0.0)               # 档
         t, g = o.get("temp", 0.0), o.get("tint", 0.0)             # -1..1：暖 / 品红
         lin = lin * np.array([2 ** (0.25 * t), 2 ** (-0.25 * g), 2 ** (-0.25 * t)], np.float32)
         x = _srgb(lin).astype(np.float32)
+    if o.get("dehaze"):                                            # -1..1
+        x = _dehaze(x, float(o["dehaze"])).astype(np.float32)
     L = _luma(x)[..., None]
     for key, lo, hi, sign in (("highlights", 0.5, 1.0, 1), ("shadows", 0.0, 0.5, 1)):
         v = o.get(key, 0.0)                                       # -1..1
@@ -90,13 +198,17 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         s = (s - s0) / (s1 - s0)
         x = x + abs(c) * (s - x) if c > 0 else x + abs(c) * 0.5 * (0.5 - x) * (1 - np.abs(2 * x - 1))
     if "curve" in o:                                               # [[x, y], ...] 0..1
-        pts = np.array(o["curve"], float)
-        x = np.interp(x, pts[:, 0], pts[:, 1]).astype(np.float32)
+        lut = curve_lut(o["curve"])
+        x = lut[np.clip(np.rint(np.clip(x, 0, 1) * 1023), 0, 1023).astype(np.int32)]
     for ch, key in enumerate(("curve_r", "curve_g", "curve_b")):
         if key in o:
-            pts = np.array(o[key], float)
-            x[..., ch] = np.interp(x[..., ch], pts[:, 0], pts[:, 1])
+            lut = curve_lut(o[key])
+            x[..., ch] = lut[np.rint(np.clip(x[..., ch], 0, 1) * 1023).astype(np.int32)]
     x = np.clip(x, 0, 1)
+    if o.get("texture"):                                           # -1..1：细小纹理（皮肤、树叶、石头）
+        x = np.clip(_local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False), 0, 1)
+    if o.get("clarity"):                                           # -1..1：中间调的大块反差
+        x = np.clip(_local_contrast(x, float(o["clarity"]), 18 * _detail_scale(x), True), 0, 1)
     if any(k in o for k in ("hsl", "saturation", "vibrance", "split")):
         h = _hsv(x)
         if "hsl" in o:                                             # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
@@ -124,6 +236,10 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
                     hue, s = sp[key]
                     tint = _rgb(np.array([[[hue, 1.0, 1.0]]], np.float32))[0, 0]
                     x = x + m * s * 0.35 * (tint - x.mean(-1, keepdims=True)) * (1 - np.abs(2 * L - 1) * 0.5)
+    if o.get("grade"):                                             # 三区着色
+        x = _grade(x, o["grade"])
+    if o.get("sharpen"):                                           # 0..1
+        x = np.clip(_sharpen(x, max(0.0, float(o["sharpen"]))), 0, 1)
     if o.get("bw"):                                                # 黑白：按颜色加权混合（默认橙色滤镜）
         mix = np.array(o["bw"] if isinstance(o["bw"], list) else [0.35, 0.55, 0.10], np.float32)
         x = np.repeat((x @ mix)[..., None], 3, -1)

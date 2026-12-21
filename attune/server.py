@@ -26,8 +26,24 @@ from .projects import Projects
 
 _LOCK = threading.Lock()
 
-_TWEAK_KEYS = {"temp": 1, "tint": 1, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
-               "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1}
+_TWEAK_KEYS = {"temp": 2, "tint": 2, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
+               "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,
+               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1}
+_NONNEG = {"fade", "grain", "sharpen", "denoise", "denoise_color"}
+
+
+def _clean_curve(c):
+    if not isinstance(c, list) or not 2 <= len(c) <= 16:
+        return None
+    pts = []
+    for p in c:
+        if not (isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) and v == v for v in p)):
+            return None
+        pts.append([round(max(0.0, min(1.0, float(p[0]))), 4), round(max(0.0, min(1.0, float(p[1]))), 4)])
+    pts.sort()
+    if all(abs(a - b) < 1e-3 for a, b in pts):      # 一条直线 = 没调
+        return None
+    return pts
 
 
 def _clean_ops(o) -> dict:
@@ -39,7 +55,23 @@ def _clean_ops(o) -> dict:
     for k, lim in _TWEAK_KEYS.items():
         v = o.get(k)
         if isinstance(v, (int, float)) and v == v:
-            out[k] = max(-lim, min(lim, float(v)))
+            out[k] = max(0.0 if k in _NONNEG else -lim, min(lim, float(v)))
+    for k in ("curve", "curve_r", "curve_g", "curve_b"):
+        c = _clean_curve(o.get(k))
+        if c:
+            out[k] = c
+    g = o.get("grade")
+    if isinstance(g, dict):
+        gg = {}
+        for k in ("shadow", "mid", "high"):
+            v = g.get(k)
+            if isinstance(v, list) and len(v) == 2 and all(isinstance(t, (int, float)) and t == t for t in v) and v[1] > 0:
+                gg[k] = [float(v[0]) % 360, max(0.0, min(1.0, float(v[1])))]
+        b = g.get("balance")
+        if gg:
+            if isinstance(b, (int, float)) and b == b:
+                gg["balance"] = max(-1.0, min(1.0, float(b)))
+            out["grade"] = gg
     h = o.get("hsl")
     if isinstance(h, dict):
         hsl = {}
@@ -51,6 +83,11 @@ def _clean_ops(o) -> dict:
         if hsl:
             out["hsl"] = hsl
     return out
+
+
+def _safe_name(name: str) -> str:
+    from .exporter import _safe
+    return _safe(name)
 
 
 class App:
@@ -112,8 +149,19 @@ class App:
         self.jobs[jid] = job
         return jid
 
+    def _downloads(self) -> Path:
+        if not hasattr(self, "_dl"):
+            from .exportplan import downloads_dir
+            self._dl = downloads_dir()
+        return self._dl
+
+    def export_plans(self):
+        from .exportplan import Plans
+        return Plans(self.profile.dir)
+
     def start_export(self, pid: str, folder: str, xmp: bool, nine: str | None = None, version: str | None = None,
-                     size: int = 3000, quality: int = 95, naming: str = "stem", ids: list | None = None) -> str:
+                     size: int = 3000, quality: int = 95, naming: str = "stem", ids: list | None = None,
+                     **more) -> str:
         from .exporter import ExportJob
         overrides = None
         if ids is not None:
@@ -127,7 +175,7 @@ class App:
                                    name=f"{k + 1:02d}") for k, sid in enumerate(ids)}
             self.profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
         job = ExportJob(self, pid, folder, size=size, xmp=xmp, ids=ids, overrides=overrides, version=version,
-                        quality=quality, naming=naming).start()
+                        quality=quality, naming=naming, **more).start()
         jid = "e" + str(int(time.time() * 1000))
         self.jobs[jid] = job
         return jid
@@ -181,7 +229,7 @@ class App:
                     edited=sorted(int(k) for k in V.get(rec)["edits"]),
                     edits=V.get(rec)["edits"], version_default=V.get(rec)["default"],
                     vedits={v["id"]: dict(edits=v["edits"], default=v["default"]) for v in rec["versions"]},
-                    export_dir=str(Path.home() / "Pictures" / "同调导出" / rec["name"]))
+                    export_dir=str(self._downloads() / _safe_name(rec["name"])))
 
     def project_summary(self, p: dict, events: list | None = None) -> dict:
         """主页「胶片时间线」用：拍摄日期、拍摄参数范围、6 张代表缩略图。"""
@@ -345,6 +393,23 @@ class App:
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=90)
         return buf.getvalue()
 
+    def wb_pick(self, sid: int, style: str, strength: float, crop: dict | None, x: float, y: float) -> dict:
+        """白平衡吸管：点一块本该是白色或灰色的地方，算出让它变中性的色温、色调。"""
+        from . import geometry as G
+        from .styles import apply, wb_from_patch
+        im = G.apply(self.base_render(sid, 1400), crop)
+        if style and style != "本色":
+            im = apply(im, self.find_style(style), strength)
+        H, W = im.shape[:2]
+        r = max(2, round(min(H, W) * 0.006))
+        cx, cy = round(min(max(x, 0), 1) * (W - 1)), round(min(max(y, 0), 1) * (H - 1))
+        patch = im[max(0, cy - r):cy + r + 1, max(0, cx - r):cx + r + 1].reshape(-1, 3)
+        m = patch.mean(0)
+        if m.max() < 0.04 or m.min() > 0.985:
+            return dict(error="这里太暗或者过曝了，换一块灰色或白色的地方试试")
+        t, g = wb_from_patch(m)
+        return dict(temp=round(t, 3), tint=round(g, 3))
+
     def original(self, sid: int, size: int = 1400, crop: dict | None = None) -> bytes:
         """相机直出（内嵌预览），套上和调整后一样的裁剪，方便左右对比。"""
         from . import geometry as G
@@ -360,7 +425,7 @@ class App:
         from .compose import ComposePref, suggest_crop
         im = load_preview(self.path_of(sid), 1000)
         W, H = im.size
-        ang0 = G.level_angle(im)
+        ang0, why = G.decide(G.find_lines(im))
         ang = ang0 or 0.0
         p = self.profile.dir / "compose.json"
         pref = ComposePref(**json.loads(p.read_text("utf-8"))) if p.exists() else ComposePref.neutral()
@@ -370,7 +435,7 @@ class App:
             f = G.fit(dict(x=c.x, y=c.y, w=c.w, h=c.h, angle=ang), W, H)
             if not any(abs(f["x"] - o["x"]) < 0.02 and abs(f["w"] - o["w"]) < 0.02 for o in out):
                 out.append(dict(f, label=c.label))
-        return dict(angle=ang0, crops=out, learned=pref.n > 0,
+        return dict(angle=ang0, why=why, crops=out, learned=pref.n > 0,
                     describe=pref.describe() if pref.n else [], aspect=W / H)
 
     # ---------- 图片 ----------
@@ -435,6 +500,19 @@ header h1{font-size:16px;margin:0 8px 0 0}button,.tab{background:var(--btn);colo
 .tab.on{background:var(--tab-on);border-color:var(--tab-on-line)}.grow{flex:1}.mut{color:var(--mut)}
 button.primary{background:var(--accent);color:var(--on-acc);border-color:transparent;font-weight:600}
 input,select{background:var(--input);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+/* 系统控件跟着主题走：滚动条细、半透明，鼠标放上去才明显；单选、复选、下拉都用主题色 */
+:root,[data-theme="dark"]{color-scheme:dark;--sb:#ffffff1f;--sb-h:#ffffff55}
+[data-theme="film"]{color-scheme:dark;--sb:#e8d8be22;--sb-h:#e8d8be5c}
+[data-theme="light"]{color-scheme:light;--sb:#0000001f;--sb-h:#00000052}
+*{scrollbar-width:thin;scrollbar-color:var(--sb) transparent}
+*:hover{scrollbar-color:var(--sb-h) transparent}
+input[type=radio],input[type=checkbox],input[type=range],progress{accent-color:var(--accent)}
+input[type=radio],input[type=checkbox]{width:14px;height:14px;vertical-align:-2px;margin:0 4px 0 0;cursor:pointer}
+select{padding:5px 8px;cursor:pointer}select option{background:var(--panel);color:var(--fg)}
+input:where(:not([type=range],[type=radio],[type=checkbox])){padding:5px 8px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input::placeholder{color:var(--mut);opacity:.7}
+::selection{background:var(--accent);color:var(--on-acc)}
 a{color:var(--accent)}
 .group{margin:14px 16px;padding:10px;background:var(--panel);border-radius:10px}
 .ghead{display:flex;gap:10px;align-items:center;margin-bottom:8px;color:var(--mut);font-size:12px}
@@ -457,9 +535,13 @@ a{color:var(--accent)}
 .cmp img.qimg{width:min(27vw,420px);height:min(27vw,420px);object-fit:contain;background:var(--img)}
 .cmp div:hover img.qimg{outline:2px solid var(--sel)}
 header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
-.theme{display:flex;gap:3px;padding:3px;border-radius:18px;background:var(--panel);border:1px solid var(--line);align-items:center}
-.theme button{border:none;border-radius:14px;padding:3px 10px;background:transparent;display:flex;gap:6px;align-items:center;font-size:12px}
-.theme button.on{background:var(--accent);color:var(--on-acc)}.theme i{width:10px;height:10px;border-radius:5px;border:1px solid var(--line);display:inline-block}
+.ask{border:1px solid var(--accent);border-radius:8px;padding:10px 12px;margin:8px}
+.seg-s{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px;flex:none}
+.seg-s button{position:relative;z-index:1;background:none;border:none;border-radius:999px;color:var(--mut);white-space:nowrap;display:flex;gap:6px;align-items:center;justify-content:center;transition:color .2s}
+.seg-s button.on{color:var(--on-acc)}.seg-s button:hover:not(.on){color:var(--fg)}
+.seg-s .knob{position:absolute;top:3px;bottom:3px;left:3px;border-radius:999px;background:var(--accent);transition:transform .3s cubic-bezier(.3,.8,.2,1);pointer-events:none}
+.pnav{margin:0 auto}.pnav button{padding:7px 32px;font-size:15px;font-weight:600;letter-spacing:2px}
+.tnav button{padding:2px 8px;font-size:11px;gap:4px}.tnav i{width:7px;height:7px;border-radius:4px;border:1px solid var(--line);display:inline-block}
 .search{width:min(320px,40vw);height:32px;padding:0 14px;border-radius:16px}
 .home{display:flex;gap:28px;padding:24px 28px;align-items:flex-start;flex-wrap:wrap}
 .drop{width:240px;flex:none;border:1.5px dashed var(--line);border-radius:12px;background:var(--panel);padding:28px 18px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center}
@@ -476,7 +558,7 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .fs img{width:84px;height:56px;object-fit:cover;flex:none;cursor:pointer;opacity:.6;border:2px solid transparent;border-radius:2px}
 .fs img.sel{opacity:.85}.fs img:hover{opacity:1}.fs img.cur{opacity:1;border-color:var(--accent)}
 :root,[data-theme="dark"]{--stage:#202125}[data-theme="film"]{--stage:#100e0b}[data-theme="light"]{--stage:#cfcbc4}
-.pages{display:flex;gap:4px;align-items:center}.pages .tab{font-weight:600}
+
 .hrow{flex-basis:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 /* ---- 调整 / 导出：左边照片，右边一竖栏功能 ---- */
 .ed{height:100vh;display:flex;flex-direction:column}.ed header{position:static}
@@ -533,8 +615,8 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .cbox b[data-h=nw]{left:0;top:0;cursor:nwse-resize}.cbox b[data-h=n]{left:50%;top:0;cursor:ns-resize}.cbox b[data-h=ne]{left:100%;top:0;cursor:nesw-resize}
 .cbox b[data-h=e]{left:100%;top:50%;cursor:ew-resize}.cbox b[data-h=se]{left:100%;top:100%;cursor:nwse-resize}.cbox b[data-h=s]{left:50%;top:100%;cursor:ns-resize}
 .cbox b[data-h=sw]{left:0;top:100%;cursor:nesw-resize}.cbox b[data-h=w]{left:0;top:50%;cursor:ew-resize}
-.xgrid{flex:1;overflow:auto;padding:16px;display:flex;flex-wrap:wrap;gap:10px;align-content:flex-start}
-.xc{width:200px;background:var(--card);border-radius:8px;overflow:hidden;font-size:11px;color:var(--mut)}
+.xgrid{flex:1;overflow:auto;padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start}
+.xc{background:var(--card);border-radius:8px;overflow:hidden;font-size:11px;color:var(--mut)}
 .xc img{width:100%;height:134px;object-fit:contain;background:var(--img);display:block}.xc div{padding:4px 8px;display:flex;gap:4px;flex-wrap:wrap}
 .pill{border-radius:8px;padding:0 6px;border:1px solid var(--line)}.pill.warn{border-color:var(--near);color:var(--near)}
 .chk2{list-style:none;padding:0;margin:0;font-size:12px}.chk2 li{display:flex;gap:8px;margin:5px 0}.chk2 .i{flex:none;width:16px;text-align:center}
@@ -578,8 +660,14 @@ async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'content
 function firstTime(key){const s=P&&P.settings||{}; if(s.experience==='expert')return; if(localStorage.getItem('seen_'+key))return; localStorage.setItem('seen_'+key,1); modal(HELP[key])}
 const THEMES=[['film','胶片','#e8b46a'],['dark','暗色','#3a3d48'],['light','亮色','#ffffff']];
 function curTheme(){return localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'film')}
-function setTheme(t){localStorage.setItem('theme',t);document.documentElement.dataset.theme=t;document.querySelectorAll('.theme button').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);b.setAttribute('aria-pressed',b.dataset.t===t)})}
-const themeBar=()=>`<span class="theme" role="group" aria-label="界面配色" title="界面配色">${THEMES.map(([k,n,c])=>`<button data-t="${k}" class="${curTheme()===k?'on':''}" aria-pressed="${curTheme()===k}" onclick="setTheme('${k}')"><i style="background:${c}"></i>${n}</button>`).join('')}</span>`;
+const SEGPOS={};
+function segS(id,items,cur,label,click){const k=Math.max(0,items.findIndex(x=>x[0]===cur)),from=SEGPOS[id]??k;SEGPOS[id]=k;
+ if(from!==k)setTimeout(()=>segMove(id,k),30);
+ return `<span class="seg-s ${id}" id="${id}" role="tablist" aria-label="${label}">${items.map(([v,html],i)=>`<button role="tab" aria-selected="${i===k}" class="${i===from?'on':''}" onclick="${click}('${v}')">${html}</button>`).join('')}<span class="knob" style="width:calc((100% - 6px)/${items.length});transform:translateX(${from*100}%)"></span></span>`}
+function segMove(id,k){const el=document.getElementById(id);if(!el)return;SEGPOS[id]=k;el.querySelector('.knob').style.transform=`translateX(${k*100}%)`;
+ el.querySelectorAll('button').forEach((b,i)=>{b.classList.toggle('on',i===k);b.setAttribute('aria-selected',i===k)})}
+function setTheme(t){localStorage.setItem('theme',t);document.documentElement.dataset.theme=t;segMove('tnav',THEMES.findIndex(x=>x[0]===t))}
+const themeBar=()=>segS('tnav',THEMES.map(([k,n,c])=>[k,`<i style="background:${c}"></i>${n}`]),curTheme(),'界面配色','setTheme');
 let HOME=null, HQ='';
 async function home(){PAGE='home';route('');
  HOME=await api('/api/projects'); if(!HOME.experience){askExp();}
@@ -690,7 +778,7 @@ function render(){
  PAGE='cull';route('cull/'+P.id);
  const sel=new Set(P.selected),G=groups();
  const cnt=k=>P.items.filter(i=>i.status===k).length;
- let h=`<header><button onclick="home()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('cull')}<span class="grow"></span>${themeBar()}<div class="hrow">
+ let h=`<header><button onclick="home()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('cull')}${themeBar()}<div class="hrow">
  <span class="tab ${filter==='all'?'on':''}" onclick="setF('all')">全部 ${P.items.length}</span>
  <span class="tab ${filter==='pick'?'on':''}" onclick="setF('pick')">推荐 ${cnt('pick')}</span>
  <span class="tab ${filter==='near'?'on':''}" onclick="setF('near')">差一点入选 ${cnt('near')}</span>
@@ -730,19 +818,21 @@ let PAGE='home',E=null;const Z={s:1,x:0,y:0,W:0,H:0,nat:0,hi:false,fit:true};
 const enc=encodeURIComponent;
 Object.assign(HELP,{
  crop:`<h2>裁剪与拉直</h2><p>拖动框的边和角调整裁剪；选一个比例后框会锁定比例。角度滑块用来拉直，转动后框会自动缩小，保证四角没有空白。</p><p>原图不会被改动：裁剪只在预览和导出时生效，随时可以回来改。Enter 完成，Esc 取消。</p>`,
- aicrop:`<h2>按你的习惯裁剪</h2><p>先自动拉直（找海平线、屋檐这类长直线），再按<b>你自己</b>的构图习惯给出几种裁法：比如你喜欢主体更紧、放在三分线、地平线偏低……</p><p>这些习惯来自你的构图小测，不是别人的审美。还没学到的时候，它只帮你拉直，不替你决定怎么裁。全部在你的电脑上计算。</p>`,
- editkeys:`<h2>调整页快捷键</h2><p>← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Esc 回到选片</p><p>滚轮缩放，按住拖动照片；双击滑块的名字复位。</p>`});
-function pagesNav(cur){return `<nav class="pages" aria-label="步骤">${[['cull','1 选片'],['edit','2 调整'],['export','3 导出']].map(([k,t])=>`<span class="tab ${cur===k?'on':''}" onclick="goPage('${k}')">${t}</span>`).join('<span class="mut">›</span>')}</nav>`}
+ aicrop:`<h2>按你的习惯裁剪</h2><p>先试着自动拉直（看楼边、柱子这类竖直的线；把握不够就不转，交给你手动拉），再按<b>你自己</b>的构图习惯给出几种裁法：比如你喜欢主体更紧、放在三分线、地平线偏低……</p><p>这些习惯来自你的构图小测，不是别人的审美。还没学到的时候，它只帮你拉直，不替你决定怎么裁。全部在你的电脑上计算。</p>`,
+ editkeys:`<h2>调整页快捷键</h2><p>← → 上一张 / 下一张 · 空格 选中 / 取消 · 按住 \\ 看原片 · Y 左右对比 · R 裁剪 · Z 适应 / 100% · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Esc 回到选片</p><p>滚轮缩放，按住拖动照片；双击滑块的名字复位。</p>`,
+ outsharp:`<h2>输出锐化</h2><p>照片缩小以后会显得有点软，导出时补一点锐化可以抵消。</p><p><b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。</p><p>调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。</p>`,
+ origcopy:`<h2>复制原片</h2><p>把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。</p><p>原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。</p><p>同时导出成片和原片时，会分成「成片」「原片」两个文件夹。</p>`,
+ wb:`<h2>白平衡吸管</h2><p>点「白平衡吸管」，再点照片里<b>本来应该是白色或灰色</b>的地方（白墙、灰色路面、云），色温和色调会自动调到让那里变成中性。</p><p>点到有颜色的东西上会整张偏色；不满意可以撤销（Ctrl+Z）或者再点一处。</p>`,
+ curve:`<h2>曲线</h2><p>横轴是原来的亮度（左暗右亮），纵轴是调整后的亮度。曲线往上拱，那一段变亮；往下压，变暗。</p><p>常用：轻微的 S 形（暗部往下、亮部往上）加对比；把左下角的点往上提，暗部发灰、有胶片感。</p><p>红 / 绿 / 蓝 曲线分别调一个颜色通道，可以用来做偏色效果。背景是当前照片的直方图。</p>`,
+ hsl:`<h2>分色调整（HSL）</h2><p>单独调某一种颜色：比如只让天空的蓝更深、只让树叶的绿更柔和，其他颜色不动。</p><p>先在上面选「色相 / 饱和度 / 明度」，再拖对应颜色的滑块。色相是把这种颜色往相邻颜色推（比如绿往黄推）。</p>`,
+ grade:`<h2>三区着色</h2><p>给阴影、中间调、高光分别加一点颜色。常见的用法：阴影偏青蓝、高光偏橙，就是电影里常见的冷暖对比。</p><p>色相选颜色，浓度决定加多少；「平衡」决定阴影和高光的分界偏向哪边。</p>`});
+function pagesNav(cur){return segS('pnav',[['cull','选片'],['edit','调整'],['export','导出']],cur,'步骤','goPage')}
 async function goPage(k){if(PAGE==='edit')await edLeave();
  if(k==='cull'){render();return}
  if(k==='export'){expPage();return}
  const its=lookList();const id=(E&&P.items.some(i=>i.id===E.id))?E.id:(P.selected[0]||(its[0]&&its[0].id));
  if(id)lookOpen(id);else modal('<p>这个项目里还没有照片。</p>')}
 async function goHome(){if(PAGE==='edit')await edLeave();home()}
-const SATG='linear-gradient(90deg,#888,#e84c4c,#e8c23a,#4cc96b,#4c8de8)';
-const SL=[['亮',[['exposure','曝光',-2,2,.05,1],['contrast','对比度',-100,100,1,.01],['highlights','高光',-100,100,1,.01],['shadows','阴影',-100,100,1,.01],['whites','白色',-100,100,1,.02],['blacks','黑色',-100,100,1,.02]]],
- ['颜色',[['temp','色温',-100,100,1,.01,'linear-gradient(90deg,#3d6bd8,#bbb,#e8c23a)'],['tint','色调',-100,100,1,.01,'linear-gradient(90deg,#3cae4a,#bbb,#c94fc9)'],['vibrance','自然饱和度',-100,100,1,.01,SATG],['saturation','饱和度',-100,100,1,.01,SATG]]],
- ['效果',[['fade','褪色',0,100,1,.002],['grain','颗粒',0,100,1,.01],['vignette','暗角',-100,100,1,.01]]]];
 const ICON={
  tone:'<svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
  crop:'<svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/></svg>',
@@ -756,13 +846,13 @@ async function lookOpen(id,rebuild){
  if(!window.STY)window.STY=await api('/api/styles');
  const e=(P.edits||{})[id]||P.version_default||{};const was=(PAGE==='edit'&&E)?E:null;
  E={id,style:e.style||'本色',s:e.strength??1,t:JSON.parse(JSON.stringify(e.tweak||{})),crop:e.crop?Object.assign({},e.crop):null,
-  said:[],unk:[],hist:[],redo:[],dirty:false,tool:'tone',cmp:was?was.cmp:'single',sx:was?was.sx:.5,shut:was?was.shut:{},ratio:'orig',hint:[]};
+  said:[],unk:[],hist:[],redo:[],dirty:false,tool:'tone',cmp:was?was.cmp:'single',sx:was?was.sx:.5,ratio:'orig',hint:[]};
  E.hist=[snap()];
  if(PAGE!=='edit'||rebuild){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
  edPanel();edStrip();Z.W=0;edLoad(true);firstTime('look');
  api('/api/style_hint?id='+id).then(h=>{if(E&&E.id===id&&Array.isArray(h)){E.hint=h;if(E.tool==='tone')edPanel()}})}
 function edFrame(){
- $('#app').innerHTML=`<div class="ed"><header><button onclick="goHome()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}<span class="grow"></span>${verTabs()}<span class="q" title="快捷键" onclick="modal(HELP.editkeys)">⌨</span>${themeBar()}</header>
+ $('#app').innerHTML=`<div class="ed"><header><button onclick="goHome()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}${verTabs()}<span class="q" title="快捷键" onclick="modal(HELP.editkeys)">⌨</span>${themeBar()}</header>
  <div class="edmain"><div class="left">
   <div class="stage" id="stage"><div class="view" id="view"><img id="eimg" alt="调整后的照片" draggable="false"><img id="oimg" alt="原片" draggable="false"><div id="cbox" class="cbox" style="display:none">${['nw','n','ne','e','se','s','sw','w'].map(h=>`<b data-h="${h}"></b>`).join('')}</div></div>
    <div class="split" id="split"><span>原片</span><span>调整后</span></div><div class="olabel">原片（相机直出）</div><div class="busy" id="busy"></div></div>
@@ -796,6 +886,7 @@ function loadHi(cb){if(Z.hi||Z.hiBusy||!E)return;Z.hiBusy=true;const id=E.id,key
   Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);applyZ();cb&&cb()};
  im.onerror=()=>{Z.hiBusy=false;$('#busy').classList.remove('on')};im.src=u}
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
+ if(E.pick&&E.tool!=='crop'){e.preventDefault();return wbAt(e)}
  const st=$('#stage');st.classList.add('drag');const x0=e.clientX-Z.x,y0=e.clientY-Z.y;
  const mv=ev=>{Z.x=ev.clientX-x0;Z.y=ev.clientY-y0;Z.fit=false;applyZ()};
  const up=()=>{st.classList.remove('drag');removeEventListener('pointermove',mv);removeEventListener('pointerup',up);maybeHi()};
@@ -818,9 +909,10 @@ function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2
  im.onerror=next;im.src=u}
 function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.round(160*im.naturalHeight/im.naturalWidth));
  const o=document.createElement('canvas');o.width=w;o.height=h;const g=o.getContext('2d');g.drawImage(im,0,0,w,h);
- const d=g.getImageData(0,0,w,h).data,B=[0,1,2].map(()=>new Array(64).fill(0));
- for(let i=0;i<d.length;i+=4){B[0][d[i]>>2]++;B[1][d[i+1]>>2]++;B[2][d[i+2]>>2]++}
- const mx=Math.max(1,...B.flatMap(b=>b.slice(1,63)))*1.1,x=c.getContext('2d'),W=c.width,H=c.height;
+ const d=g.getImageData(0,0,w,h).data,B=[0,1,2,3].map(()=>new Array(64).fill(0));
+ for(let i=0;i<d.length;i+=4){B[0][d[i]>>2]++;B[1][d[i+1]>>2]++;B[2][d[i+2]>>2]++;B[3][(d[i]*.2126+d[i+1]*.7152+d[i+2]*.0722)>>2]++}
+ window.HB=B;curveDraw();
+ const mx=Math.max(1,...B.slice(0,3).flatMap(b=>b.slice(1,63)))*1.1,x=c.getContext('2d'),W=c.width,H=c.height;
  x.globalCompositeOperation='source-over';x.fillStyle='#111';x.fillRect(0,0,W,H);x.globalCompositeOperation='lighter';
  ['rgba(235,70,70,.8)','rgba(70,200,90,.8)','rgba(80,130,240,.8)'].forEach((col,k)=>{x.fillStyle=col;x.beginPath();x.moveTo(0,H);
   B[k].forEach((v,i)=>x.lineTo(i*W/63,H-Math.min(1,v/mx)*(H-4)));x.lineTo(W,H);x.closePath();x.fill()});
@@ -836,28 +928,95 @@ async function edSel(){const on=!P.selected.includes(E.id);const r=await api('/a
 function edStrip(){const its=lookList();$('#fs').innerHTML=its.map(i=>`<img loading="lazy" src="/thumb/${i.id}?s=200" title="${esc(i.name)}" alt="" class="${i.id===E.id?'cur':''} ${P.selected.includes(i.id)?'sel':''}" onclick="lookOpen(${i.id})">`).join('');
  const c=$('#fs .cur');c&&c.scrollIntoView({block:'nearest',inline:'center'})}
 function lookStep(d){const its=lookList();const k=its.findIndex(i=>i.id===E.id);const n=its[k+d];if(n)lookOpen(n.id)}
-function sec(key,title,body,extra=''){return `<section class="${E.shut[key]?'shut':''}"><h3 onclick="E.shut['${key}']=!E.shut['${key}'];this.parentNode.classList.toggle('shut')"><span class="car">▼</span>${title}${extra}</h3><div class="body">${body}</div></section>`}
-function edPanel(){const p=$('#panel');if(!p)return;edBar();p.innerHTML=E.tool==='crop'?cropPanel():tonePanel();cropDraw()}
+const SATG='linear-gradient(90deg,#888,#e84c4c,#e8c23a,#4cc96b,#4c8de8)';
+const HUEG='linear-gradient(90deg,#e84c4c,#e8c23a,#4cc96b,#4cc9c9,#4c6de8,#b04ce8,#e84c4c)';
+// [路径, 名字, 最小, 最大, 步长, 显示值 × sc = 存的值, 轨道颜色]
+const SL=[['明暗',[['exposure','曝光',-2,2,.05,1],['contrast','对比度',-100,100,1,.01],['highlights','高光',-100,100,1,.01],['shadows','阴影',-100,100,1,.01],['whites','白色',-100,100,1,.02],['blacks','黑色',-100,100,1,.02]]],
+ ['白平衡与色彩',[['temp','色温',-100,100,1,.02,'linear-gradient(90deg,#3d6bd8,#bbb,#e8c23a)'],['tint','色调',-100,100,1,.02,'linear-gradient(90deg,#3cae4a,#bbb,#c94fc9)'],['vibrance','自然饱和度',-100,100,1,.01,SATG],['saturation','饱和度',-100,100,1,.01,SATG]]],
+ ['质感',[['texture','纹理',-100,100,1,.01],['clarity','清晰度',-100,100,1,.01],['dehaze','去除薄雾',-100,100,1,.01]]],
+ ['锐化与降噪',[['sharpen','锐化',0,100,1,.01],['denoise','降噪（明亮度）',0,100,1,.01],['denoise_color','降噪（颜色）',0,100,1,.01]]],
+ ['效果',[['vignette','暗角',-100,100,1,.01],['grain','颗粒',0,100,1,.01],['fade','褪色',0,100,1,.002]]]];
+const BANDS=[['Red','红','#e84c4c'],['Orange','橙','#e8913a'],['Yellow','黄','#e8d23a'],['Green','绿','#4cc96b'],['Aqua','青','#4cc9c9'],['Blue','蓝','#4c6de8'],['Purple','紫','#9a4ce8'],['Magenta','品红','#e84cc0']];
+const HSLM=[['色相',0,.3],['饱和度',1,.01],['明度',2,.01]];
+const ZONES=[['shadow','阴影',210],['mid','中间调',35],['high','高光',45]];
+const SHUT=JSON.parse(localStorage.getItem('shut')||'{"曲线":1,"分色":1,"三区着色":1,"锐化与降噪":1}');
+// ---- 通用：按路径读写调整值（hsl.Red.1、grade.shadow.0 这样的路径） ----
+function getP(p){const k=p.split('.');let o=E.t;for(const x of k){if(o==null)return undefined;o=o[x]}return o}
+function setPv(p,v){const k=p.split('.');
+ if(k.length===1){if(Math.abs(v)<1e-6)delete E.t[k[0]];else E.t[k[0]]=+(+v).toFixed(4);return}
+ if(k[0]==='hsl'){const h=E.t.hsl=E.t.hsl||{},b=h[k[1]]=h[k[1]]||[0,0,0];b[+k[2]]=+(+v).toFixed(4);if(b.every(x=>!x))delete h[k[1]];if(!Object.keys(h).length)delete E.t.hsl;return}
+ if(k[0]==='grade'){const g=E.t.grade=E.t.grade||{};
+  if(k[1]==='balance'){if(Math.abs(v)<1e-6)delete g.balance;else g.balance=+(+v).toFixed(3)}
+  else{const z=g[k[1]]=g[k[1]]||[ZONES.find(t=>t[0]===k[1])[2],0];z[+k[2]]=+(+v).toFixed(3);if(!z[1])delete g[k[1]]}
+  if(!['shadow','mid','high'].some(z=>g[z]))delete E.t.grade}}
 const fmt=(v,st)=>st<1?(v>0?'+':'')+(+v).toFixed(2):(v>0?'+':'')+Math.round(v);
-function slRow([k,label,mn,mx,st,sc,tr]){const v=(E.t[k]||0)/sc;
- return `<div class="sl ${E.t[k]?'changed':''}" id="sl_${k}"><label title="双击复位" ondblclick="setT('${k}',0)">${label}</label><output id="o_${k}">${fmt(v,st)}</output>
- <input type="range" min="${mn}" max="${mx}" step="${st}" value="${v}" aria-label="${label}" ${tr?`style="--track:${tr}"`:''} oninput="setT('${k}',this.value*${sc},1)" onchange="commit()" ondblclick="setT('${k}',0)"></div>`}
-function setT(k,v,live){v=+v;if(Math.abs(v)<1e-6)delete E.t[k];else E.t[k]=+v.toFixed(4);
- const row=SL.flatMap(s=>s[1]).find(r=>r[0]===k),o=$('#o_'+k);if(o)o.textContent=fmt((E.t[k]||0)/row[5],row[4]);
- const el=$('#sl_'+k);if(el)el.classList.toggle('changed',!!E.t[k]);
- if(!live){const inp=$('#sl_'+k+' input');if(inp)inp.value=(E.t[k]||0)/row[5];commit()}changed()}
+const pid=p=>p.replace(/\./g,'_');
+function slRow([p,label,mn,mx,st,sc,tr],def){const raw=getP(p),v=(raw??def??0)/sc,on=raw!=null&&raw!==(def??0)&&raw!==0;
+ return `<div class="sl ${on?'changed':''}" id="sl_${pid(p)}"><label title="双击复位" ondblclick="setT('${p}',${def??0})">${label}</label><output id="o_${pid(p)}">${fmt(v,st)}</output>
+ <input type="range" min="${mn}" max="${mx}" step="${st}" value="${v}" aria-label="${label}" ${tr?`style="--track:${tr}"`:''} oninput="setT('${p}',this.value*${sc},1,${st},${sc})" onchange="commit()" ondblclick="setT('${p}',${def??0})"></div>`}
+function setT(p,v,live,st,sc){setPv(p,+v);
+ if(st!==undefined){const o=$('#o_'+pid(p));if(o)o.textContent=fmt(+v/sc,st);const el=$('#sl_'+pid(p));if(el)el.classList.toggle('changed',!!+v)}
+ if(!live){commit();edPanel()}changed()}
+function sec(key,title,body,extra=''){return `<section class="${SHUT[key]?'shut':''}"><h3 onclick="SHUT['${key}']=!SHUT['${key}'];localStorage.setItem('shut',JSON.stringify(SHUT));this.parentNode.classList.toggle('shut');if(!SHUT['${key}']&&'${key}'==='曲线')curveDraw()"><span class="car">▼</span>${title}${extra}</h3><div class="body">${body}</div></section>`}
+function edPanel(){const p=$('#panel');if(!p)return;edBar();p.innerHTML=E.tool==='crop'?cropPanel():tonePanel();cropDraw();if(E.tool!=='crop')curveDraw()}
+const rows=t=>SL.find(s=>s[0]===t)[1].map(r=>slRow(r)).join('');
+const QH=h=>` <span class="q" onclick="event.stopPropagation();modal(HELP.${h})">?</span>`;
+let HSLMODE=0,CCH='curve';
 function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';const others=P.selected.filter(i=>i!==E.id).length;
- return sec('style','风格',`<div class="styles">${STY.map(s=>`<button class="sty ${s.name===E.style?'on':''}" title="${esc(s.note)}" onclick="setStyle(${esc(JSON.stringify(s.name))})">${esc(s.name)}</button>`).join('')}</div>
+ return sec('风格','风格',`<div class="styles">${STY.map(s=>`<button class="sty ${s.name===E.style?'on':''}" title="${esc(s.note)}" onclick="setStyle(${esc(JSON.stringify(s.name))})">${esc(s.name)}</button>`).join('')}</div>
   ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>强度</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="风格强度" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed()" onchange="commit()"></div>`:''}
   <p class="mut small">${esc(note)}</p>
-  ${E.hint&&E.hint.length?`<p class="mut small">类似的画面你常用：${E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${esc(h.style)}（${Math.round(h.share*100)}%）</a>`).join('、')}</p>`:''}`,
-  ` <span class="q" onclick="event.stopPropagation();modal(HELP.look)">?</span>`)
- +sec('say','一句话微调',`<input id="ltw" placeholder="例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()"><p><button onclick="lookTweak()">试试</button></p>
+  ${E.hint&&E.hint.length?`<p class="mut small">类似的画面你常用：${E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${esc(h.style)}（${Math.round(h.share*100)}%）</a>`).join('、')}</p>`:''}`,QH('look'))
+ +sec('一句话','一句话微调',`<input id="ltw" placeholder="例如：再暖一点、天空更蓝、别那么灰" onkeydown="if(event.key==='Enter')lookTweak()"><p><button onclick="lookTweak()">试试</button></p>
   ${E.said.length||E.unk.length?`<p class="mut small">${E.said.length?'已调整：'+esc(E.said.join('、')):''}${E.unk.length?`　没听懂：${esc(E.unk.join('、'))}（可以换个说法，比如「更亮」「更冷」）`:''}</p>`:''}<p class="mut small">听懂的话会直接改下面的滑块。</p>`)
- +SL.map(([t,rows])=>sec(t,t,rows.map(slRow).join(''))).join('')
- +sec('sync','同步',`<p><button class="full" onclick="lookSync()" ${others?'':'disabled'} title="把这张的风格、强度和滑块同步到其他已选照片（裁剪不同步）">同步到已选的 ${others} 张</button></p>
-  <p><label class="mut small" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label></p>`,` <span class="q" onclick="event.stopPropagation();modal(HELP.sync)">?</span>`)
+ +sec('明暗','明暗',rows('明暗'))
+ +sec('白平衡与色彩','白平衡与色彩',`<p><button id="wbp" class="${E.pick?'primary':''}" onclick="wbPick()" title="点一下这个按钮，再点照片里本该是白色或灰色的地方">${E.pick?'在照片上点一处白色或灰色…':'白平衡吸管'}</button></p>`+rows('白平衡与色彩'),QH('wb'))
+ +sec('曲线','曲线',`<div class="seg" style="margin-bottom:6px">${[['curve','亮度'],['curve_r','红'],['curve_g','绿'],['curve_b','蓝']].map(([k,t])=>`<button class="${CCH===k?'on':''}" onclick="CCH='${k}';edPanel()">${t}${E.t[k]?' ·':''}</button>`).join('')}</div>
+  <canvas id="crv" width="300" height="300" style="width:100%;aspect-ratio:1;background:#111;border-radius:4px;touch-action:none;cursor:crosshair" aria-label="曲线：点一下加点，拖动调整，双击删点"></canvas>
+  <p class="small mut" style="display:flex;justify-content:space-between"><span>点一下加点，拖动调整，双击删点</span><a href="#" onclick="delete E.t[CCH];commit();edPanel();changed();return false">复位</a></p>`,QH('curve'))
+ +sec('分色','分色调整（HSL）',`<div class="seg" style="margin-bottom:6px">${HSLM.map(([t],i)=>`<button class="${HSLMODE===i?'on':''}" onclick="HSLMODE=${i};edPanel()">${t}</button>`).join('')}</div>
+  ${BANDS.map(([b,n,c])=>slRow([`hsl.${b}.${HSLMODE}`,n,-100,100,1,HSLM[HSLMODE][2],HSLMODE===0?`linear-gradient(90deg,${c}88,${c},${c}88)`:HSLMODE===1?`linear-gradient(90deg,#888,${c})`:`linear-gradient(90deg,#222,${c},#eee)`])).join('')}`,QH('hsl'))
+ +sec('三区着色','三区着色',ZONES.map(([z,n,h])=>`<p class="small" style="margin:6px 0 0"><b>${n}</b></p>`+slRow([`grade.${z}.0`,'色相',0,360,1,1,HUEG],h)+slRow([`grade.${z}.1`,'浓度',0,100,1,.01])).join('')
+  +slRow(['grade.balance','平衡（偏阴影 ↔ 偏高光）',-100,100,1,.01]),QH('grade'))
+ +sec('质感','质感',rows('质感'))
+ +sec('锐化与降噪','锐化与降噪',rows('锐化与降噪')+'<p class="mut small">放大到 100% 看效果更准。</p>')
+ +sec('效果','效果',rows('效果'))
+ +sec('同步','同步',`<p><button class="full" onclick="lookSync()" ${others?'':'disabled'} title="把这张的风格、强度和所有滑块同步到其他已选照片（裁剪不同步）">同步到已选的 ${others} 张</button></p>
+  <p><label class="mut small" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label></p>`,QH('sync'))
  +`<section><button class="full" onclick="edReset()">复位这张（回到这组的默认）</button></section>`}
+// ---- 白平衡吸管 ----
+function wbPick(){E.pick=!E.pick;$('#stage').style.cursor=E.pick?'crosshair':'';edPanel()}
+async function wbAt(e){const p=npt(e);E.pick=false;$('#stage').style.cursor='';if(p.x<0||p.y<0||p.x>1||p.y>1){edPanel();return}
+ const r=await api(`/api/wb?id=${E.id}&style=${enc(E.style)}&s=${E.s}`+geoQ()+`&x=${p.x}&y=${p.y}`);
+ if(r.error){edPanel();return modal(`<p>${esc(r.error)}</p>`)}
+ setPv('temp',r.temp);setPv('tint',r.tint);commit();edPanel();changed()}
+// ---- 曲线 ----
+function curvePts(){return (E.t[CCH]||[[0,0],[1,1]]).map(p=>p.slice())}
+function curveFn(pts){const P2=pts.slice().sort((a,b)=>a[0]-b[0]),xs=P2.map(p=>p[0]),ys=P2.map(p=>p[1]),n=xs.length;
+ const h=[],d=[];for(let i=0;i<n-1;i++){h.push(xs[i+1]-xs[i]||1e-6);d.push((ys[i+1]-ys[i])/(h[i]))}
+ const m=new Array(n);m[0]=d[0];m[n-1]=d[n-2];for(let i=1;i<n-1;i++)m[i]=d[i-1]*d[i]<=0?0:3*(h[i-1]+h[i])/((2*h[i]+h[i-1])/d[i-1]+(h[i]+2*h[i-1])/d[i]);
+ return t=>{if(t<=xs[0])return ys[0];if(t>=xs[n-1])return ys[n-1];let k=0;while(k<n-2&&t>xs[k+1])k++;const s=(t-xs[k])/h[k];
+  return Math.min(1,Math.max(0,(2*s**3-3*s**2+1)*ys[k]+(s**3-2*s**2+s)*h[k]*m[k]+(-2*s**3+3*s**2)*ys[k+1]+(s**3-s**2)*h[k]*m[k+1]))}}
+function curveDraw(){const c=$('#crv');if(!c||!c.offsetWidth)return;const x=c.getContext('2d'),W=c.width,H=c.height,pts=curvePts(),f=curveFn(pts);
+ x.clearRect(0,0,W,H);x.fillStyle='#111';x.fillRect(0,0,W,H);
+ if(window.HB){const B=HB[{curve:3,curve_r:0,curve_g:1,curve_b:2}[CCH]],mx=Math.max(1,...B.slice(1,63))*1.1;x.fillStyle='#ffffff22';x.beginPath();x.moveTo(0,H);B.forEach((v,i)=>x.lineTo(i*W/63,H-Math.min(1,v/mx)*H));x.lineTo(W,H);x.fill()}
+ x.strokeStyle='#ffffff22';x.lineWidth=1;for(let i=1;i<4;i++){x.beginPath();x.moveTo(i*W/4,0);x.lineTo(i*W/4,H);x.moveTo(0,i*H/4);x.lineTo(W,i*H/4);x.stroke()}
+ x.beginPath();x.moveTo(0,H);x.lineTo(W,0);x.stroke();
+ x.strokeStyle={curve:'#eee',curve_r:'#f06060',curve_g:'#60d080',curve_b:'#6090f0'}[CCH];x.lineWidth=2;x.beginPath();
+ for(let i=0;i<=W;i+=2){const y=f(i/W);i?x.lineTo(i,H-y*H):x.moveTo(i,H-y*H)}x.stroke();
+ x.fillStyle='#fff';for(const [a,b] of pts){x.beginPath();x.arc(a*W,H-b*H,5,0,7);x.fill()}
+ if(!c.dataset.on){c.dataset.on=1;c.addEventListener('pointerdown',curveDown);c.addEventListener('dblclick',curveDbl)}}
+function cxy(e){const r=$('#crv').getBoundingClientRect();return [Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,1-(e.clientY-r.top)/r.height))]}
+function curveSet(pts){const id=pts.every(([a,b])=>Math.abs(a-b)<1e-3);if(id)delete E.t[CCH];else E.t[CCH]=pts.map(([a,b])=>[+a.toFixed(4),+b.toFixed(4)]);curveDraw();changed()}
+function curveDown(e){e.preventDefault();const [px,py]=cxy(e);let pts=curvePts().sort((a,b)=>a[0]-b[0]);
+ let k=pts.findIndex(([a,b])=>Math.hypot(a-px,b-py)<.04);
+ if(k<0){if(pts.length>=12)return;const f=curveFn(pts);pts.push([px,f(px)]);pts.sort((a,b)=>a[0]-b[0]);k=pts.findIndex(p=>p[0]===px)}
+ const mv=ev=>{const [x2,y2]=cxy(ev);const lo=k>0?pts[k-1][0]+.01:0,hi=k<pts.length-1?pts[k+1][0]-.01:1;
+  pts[k]=[k===0?0:k===pts.length-1?1:Math.min(hi,Math.max(lo,x2)),y2];curveSet(pts)};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);commit();edPanel()};
+ addEventListener('pointermove',mv);addEventListener('pointerup',up);curveSet(pts)}
+function curveDbl(e){const [px,py]=cxy(e);const pts=curvePts().sort((a,b)=>a[0]-b[0]);const k=pts.findIndex(([a,b])=>Math.hypot(a-px,b-py)<.05);
+ if(k>0&&k<pts.length-1){pts.splice(k,1);curveSet(pts);commit();edPanel()}}
 function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();changed()}
 // ---- 撤销、保存 ----
 const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.crop});
@@ -941,10 +1100,10 @@ function cropPanel(){const c=E.crop||{angle:0};
   <p><button onclick="cropLevel()">自动拉直</button> <button onclick="setAngle(0);edPanel()">角度归零</button></p><p class="mut small" id="lvmsg"></p></section>
  <section><p><button onclick="cropFull()">复位裁剪</button></p><p style="display:flex;gap:8px"><button class="primary" style="flex:1" onclick="cropDone()">完成（Enter）</button><button onclick="cropCancel()">取消（Esc）</button></p>
   <p class="mut small">拖动框和四角调整；在框外拖动可以移动照片，滚轮缩放。原图不会被改动。</p></section>`}
-function lvText(a){return a?`已自动拉直 ${a>0?'+':''}${a.toFixed(1)}°。`:(a===0?'水平已经是正的。':'没找到可靠的水平线（比如海平线、屋檐），没有转动。')}
+function lvText(a,why){return a?`按${why||'竖直的线'}，建议转 ${a>0?'+':''}${a.toFixed(1)}°（已经转好，不对就点「角度归零」）。`:(a===0?'看起来已经是正的。':`这张照片上自动拉直不可用（${why||'把握不够'}），请拖动下面的角度滑块手动拉直。`)}
 function aiBox(a){if(a.loading)return '<p class="mut small">正在看这张照片…</p>';
- if(!a.learned)return `<p class="small">${lvText(a.angle)}</p><p class="mut small">还没学到你的构图习惯，所以这次只做了拉直，不替你决定怎么裁。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。</p><p><button onclick="quizStart()">去做构图小测</button></p>`;
- return `<p class="small">${lvText(a.angle)}按你的习惯给了 ${a.crops.length} 种裁法：</p><div class="seg">${a.crops.map((c,i)=>`<button class="${a.k===i?'on':''}" onclick="aiPick(${i})">${'ABCDE'[i]}</button>`).join('')}</div>
+ if(!a.learned)return `<p class="small">${lvText(a.angle,a.why)}</p><p class="mut small">还没学到你的构图习惯，所以这次只做了拉直，不替你决定怎么裁。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。</p><p><button onclick="quizStart()">去做构图小测</button></p>`;
+ return `<p class="small">${lvText(a.angle,a.why)}按你的习惯给了 ${a.crops.length} 种裁法：</p><div class="seg">${a.crops.map((c,i)=>`<button class="${a.k===i?'on':''}" onclick="aiPick(${i})">${'ABCDE'[i]}</button>`).join('')}</div>
  <p class="mut small">${a.describe.map(esc).join('；')}</p>`}
 async function cropAI(){firstTime('aicrop');const rp=ratioPx(),id=E.id;E.ai={loading:true};edPanel();
  const r=await api(`/api/crop/suggest?id=${id}`+(E.ratio!=='orig'&&rp?`&aspect=${rp}`:''));
@@ -953,7 +1112,7 @@ async function cropAI(){firstTime('aicrop');const rp=ratioPx(),id=E.id;E.ai={loa
  if(r.angle){E.cbase={x:0,y:0,w:1,h:1,angle:0};setAngle(r.angle)}edPanel()}
 function aiPick(i){const c=cp(E.ai.crops[i]);delete c.label;E.crop=c;E.cbase=cp(c);E.ai.k=i;edPanel()}
 async function cropLevel(){$('#lvmsg').textContent='正在找水平线…';const id=E.id;const r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
- if(r.angle)setAngle(r.angle);edPanel();$('#lvmsg').textContent=r.angle?`转了 ${r.angle>0?'+':''}${r.angle.toFixed(1)}°，让海平线、屋檐这类长直线变水平。`:lvText(r.angle)}
+ if(r.angle){E.cbase=E.cbase||cp(E.crop);setAngle(r.angle)}edPanel();$('#lvmsg').textContent=lvText(r.angle,r.why)}
 // ---- 键盘 ----
 function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=='range'&&t.type!=='checkbox'&&t.type!=='radio')||tag==='TEXTAREA';if(typing)return;
  const k=e.key;
@@ -971,47 +1130,96 @@ function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=
  else if(k==='?')modal(HELP.editkeys)}
 document.addEventListener('keyup',e=>{if(e.key==='\\'&&PAGE==='edit')hold(false)});
 // ================= 第 3 步「导出」 =================
-const X={size:3000,quality:95,naming:'stem',xmp:true,version:null,folder:'',job:null,custom:2400,pid:null};
+const XDEF={fmt:'jpeg',size:3000,quality:95,naming:'stem',prefix:'',originals:'none',xmp:true,artist:'',copyright:'',sharpen:'none',base:'',sub:true};
+const X=Object.assign({version:null,job:null,custom:2400,pid:null,asked:false,plan:''},XDEF);
+let XP=null;
 const SIZES=[[0,'原尺寸','照片本身的最大尺寸，文件最大'],[3000,'长边 3000 像素','推荐：清晰，文件适中'],[2048,'长边 2048 像素','朋友圈、微博'],[1440,'长边 1440 像素','小红书、Instagram'],[-1,'自定义','']];
+const ORIG=[['none','不复制原片',''],['raw','复制 RAW','没有 RAW 的照片复制相机 JPG'],['all','RAW 和相机 JPG 都复制','']];
+const NAMES=[['stem','原文件名'],['date','拍摄日期_原文件名'],['seq','项目名_序号'],['custom','自定义文字_序号']];
+const SHARP=[['none','不锐化'],['screen','屏幕'],['print','打印']];
 const vOf=()=>(P.vedits||{})[X.version]||{edits:P.edits||{},default:P.version_default||{}};
-function expPage(){PAGE='export';route('export/'+P.id);if(X.pid!==P.id){X.pid=P.id;X.folder=P.export_dir;X.job=null;X.version=null}if(!X.version||!(P.vedits||{})[X.version])X.version=P.active_version;
- $('#app').innerHTML=`<div class="ed"><header><button onclick="goHome()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('export')}<span class="grow"></span>${themeBar()}</header>
- <div class="edmain"><div class="left"><div class="xgrid" id="xgrid"></div></div><aside class="side" id="xside" style="width:360px"></aside></div></div>`;
+const safeName=n=>(n.replace(/[<>:"\/\\|?*\x00-\x1f]/g,'_').replace(/^[ .]+|[ .]+$/g,'')||'照片');
+function xFolder(){const b=(X.base||(XP&&XP.downloads)||'').replace(/[\\\/]+$/,'');if(!X.sub||!b)return b;const sep=b.includes('/')&&!b.includes('\\')?'/':'\\';return b+sep+safeName(P.name)}
+const xPlan=()=>Object.fromEntries(Object.keys(XDEF).map(k=>[k,X[k]]));
+function xPlanText(p){const f=XP.formats.find(x=>x[0]===p.fmt);
+ return [p.fmt==='none'?'只导出原片':(f?f[1]:p.fmt),p.fmt!=='none'?(p.size?`长边 ${p.size}`:'原尺寸'):'',p.originals!=='none'?(p.originals==='raw'?'+ 复制 RAW':'+ 复制 RAW 和 JPG'):'',
+  p.artist?'作者：'+p.artist:'',p.base?'到 '+p.base:''].filter(Boolean).join(' · ')}
+async function expPage(){PAGE='export';route('export/'+P.id);if(X.pid!==P.id){X.pid=P.id;X.job=null;X.version=null}if(!X.version||!(P.vedits||{})[X.version])X.version=P.active_version;
+ if(!XP)XP=await api('/api/export/plans');
+ $('#app').innerHTML=`<div class="ed"><header><button onclick="goHome()">← 项目</button><h1>${esc(P.name)}</h1>${pagesNav('export')}${themeBar()}</header>
+ <div class="edmain"><div class="left"><div class="xgrid" id="xgrid"></div></div><aside class="side" id="xside" style="width:380px"></aside></div></div>`;
  xGrid();xSide()}
 function lookURLof(id,w){const v=vOf(),e=v.edits[id]||Object.assign({tweak:{}},v.default);
  return `/look/${id}?style=${enc(e.style||'本色')}&s=${e.strength??1}`+(e.tweak&&Object.keys(e.tweak).length?'&t='+enc(JSON.stringify(e.tweak)):'')+(e.crop?'&c='+enc(JSON.stringify(e.crop)):'')+`&w=${w}`}
-function xGrid(){const ids=P.selected,v=vOf();if(!ids.length){$('#xgrid').innerHTML='<p class="mut">还没有选中照片。回到「1 选片」点照片选中，再来导出。</p>';return}
+function xGrid(){const ids=P.selected,v=vOf();if(!ids.length){$('#xgrid').innerHTML='<p class="mut">还没有选中照片。回到「选片」点照片选中，再来导出。</p>';return}
  $('#xgrid').innerHTML=ids.map(id=>{const it=P.items.find(i=>i.id===id)||{name:id},e=v.edits[id];
   return `<div class="xc"><img loading="lazy" src="${lookURLof(id,440)}" alt="" onclick="lookOpen(${id})" style="cursor:pointer" title="点一下回去调整"><div><span>${esc(it.name)}</span>${e?'<span class="pill">已调整</span>':''}${e&&e.crop?'<span class="pill">已裁剪</span>':''}${it.status==='reject'?'<span class="pill warn">技术问题</span>':''}</div></div>`}).join('')}
+function xUse(p){Object.assign(X,XDEF,p);X.asked=true;if(p.size&&!SIZES.some(z=>z[0]===p.size))X.custom=p.size;xSide()}
+async function xPlanSave(){const n=prompt('给这个导出方案起个名字（例如「发小红书」「给客户」「印刷」）',X.plan||'');if(!n)return;
+ const r=await api('/api/export/plans',{action:'save',name:n,plan:xPlan()});if(r.error)return modal(`<p>${esc(r.error)}</p>`);XP=Object.assign(XP,r);X.plan=n;xSide()}
+async function xPlanDel(){if(!X.plan||!confirm(`删除方案「${X.plan}」？（只删这个设置，不影响任何照片）`))return;
+ const r=await api('/api/export/plans',{action:'delete',name:X.plan});XP=Object.assign(XP,r);X.plan='';xSide()}
+async function xPick(){const b=$('#xpick');b.disabled=true;b.textContent='在弹出的窗口里选…';
+ const r=await api('/api/pickdir',{start:X.base||XP.downloads});b.disabled=false;
+ if(r.error){modal(`<p>${esc(r.error)}</p>`)}else if(r.path){X.base=r.path}xSide()}
+const radio=(name,list,cur,set)=>`<div class="opt">${list.map(([v,t,d])=>`<label><input type="radio" name="${name}" ${cur===v?'checked':''} onchange="${set}('${v}')"> <span>${t}${d?` <span class="mut">${d}</span>`:''}</span></label>`).join('')}</div>`;
+function xSet(k,v){X[k]=v;X.plan='';xSide()}
 function xSide(){const ids=P.selected,v=vOf(),E2=v.edits,item=i=>P.items.find(t=>t.id===i)||{};
  const edited=ids.filter(i=>E2[i]).length,cropped=ids.filter(i=>E2[i]&&E2[i].crop).length,
-  tight=ids.filter(i=>{const c=E2[i]&&E2[i].crop;return c&&c.w*c.h<.3}).length,rej=ids.filter(i=>item(i).status==='reject').length,raw=ids.some(i=>item(i).raw);
+  tight=ids.filter(i=>{const c=E2[i]&&E2[i].crop;return c&&c.w*c.h<.3}).length,rej=ids.filter(i=>item(i).status==='reject').length,raw=ids.some(i=>item(i).raw),noraw=ids.filter(i=>!item(i).raw).length;
+ const fin=X.fmt!=='none',both=fin&&X.originals!=='none',folder=xFolder(),first=item(ids[0]).name||'DSC_0001',ext=fin?({jpeg:'.jpg',tiff16:'.tif',tiff8:'.tif',png:'.png',webp:'.webp',avif:'.avif'})[X.fmt]:'';
  const chk=[ids.length?['ok','✓',`${ids.length} 张已选，全部导出`]:['bad','✗','还没有选中照片'],
-  ['ok','✓',`${edited} 张按你的调整导出${ids.length-edited?`；其余 ${ids.length-edited} 张按这组的默认「${esc((v.default||{}).style||'本色')}」`:''}`],
-  ...(cropped?[['ok','✓',`${cropped} 张带裁剪 / 拉直`]]:[]),
-  ...(tight?[['warn','!',`${tight} 张裁得比较紧（保留不到三成画面），导出后会小于所选尺寸`]]:[]),
+  ...(fin?[['ok','✓',`${edited} 张按你的调整导出${ids.length-edited?`；其余 ${ids.length-edited} 张按这组的默认「${esc((v.default||{}).style||'本色')}」`:''}`],
+   ...(cropped?[['ok','✓',`${cropped} 张带裁剪 / 拉直`]]:[]),
+   ...(tight?[['warn','!',`${tight} 张裁得比较紧（保留不到三成画面），导出后会小于所选尺寸`]]:[]),
+   ['ok','✓','嵌入 sRGB 色彩配置：在任何屏幕、浏览器、打印店看到的颜色都一致']]:[]),
+  ...(X.originals==='raw'&&noraw?[['ok','✓',`${noraw} 张没有 RAW，会复制相机 JPG`]]:[]),
+  ...(both?[['ok','✓','成片放进「成片」文件夹，原片放进「原片」文件夹']]:[]),
   ...(rej?[['warn','!',`${rej} 张被标为「技术问题」（例如模糊），确认一下是不是故意留下的`]]:[]),
-  ['ok','✓','不带位置信息（GPS 已去掉），只保留拍摄时间、相机和镜头'],['ok','✓','原图不会被改动，也不能导出到原片所在的文件夹']];
- const preset=SIZES.some(z=>z[0]===X.size&&z[0]>=0);
- $('#xside').innerHTML=`<section><h3>调色版本</h3>${P.versions.length>1?`<div class="seg">${P.versions.map(x=>`<button class="${x.id===X.version?'on':''}" onclick="X.version='${x.id}';xGrid();xSide()">${esc(x.name)}</button>`).join('')}</div>`:`<p class="small">${esc(P.versions[0].name)}</p>`}</section>
- <section><h3>尺寸</h3><div class="opt">${SIZES.map(([s,t,d])=>`<label><input type="radio" name="xs" ${(s>=0?X.size===s:!preset)?'checked':''} onchange="X.size=${s<0?'X.custom':s};xSide()"> <span>${t} <span class="mut">${d}</span></span></label>`).join('')}
-  ${!preset?`<label>长边 <input type="number" min="320" max="12000" step="10" value="${X.size}" style="width:90px;padding:2px 6px" onchange="X.custom=X.size=Math.max(320,Math.min(12000,+this.value||2400))"> 像素</label>`:''}
+  ['ok','✓','不带位置信息（GPS 已去掉），只保留拍摄时间、相机和镜头'],['ok','✓','原图不会被改动或移动；原片是复制一份，复制完会核对']];
+ const preset=SIZES.some(z=>z[0]===X.size&&z[0]>=0),lossy=['jpeg','webp','avif'].includes(X.fmt);
+ const ask=!X.asked&&XP.last?`<section class="ask"><p><b>按上次的方案导出？</b></p><p class="small mut">${esc(xPlanText(XP.last))}</p><p style="display:flex;gap:8px"><button class="primary" onclick="xUse(XP.last)">按上次的来</button><button onclick="X.asked=true;xSide()">重新设置</button></p></section>`:'';
+ $('#xside').innerHTML=ask+`<section><h3>导出方案</h3><div style="display:flex;gap:6px"><select aria-label="导出方案" style="flex:1" onchange="if(this.value){X.plan=this.value;xUse(XP.saved.find(s=>s.name===this.value).plan);X.plan=this.value;xSide()}">
+   <option value="">${XP.saved.length?'选一个存过的方案…':'还没有存过方案'}</option>${XP.saved.map(s=>`<option ${s.name===X.plan?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+   <button onclick="xPlanSave()" title="把下面的设置存成一个方案，下次一键用">存成方案</button>${X.plan?`<button onclick="xPlanDel()" title="删除这个方案">删除</button>`:''}</div></section>
+ <section><h3>调色版本</h3>${P.versions.length>1?`<div class="seg">${P.versions.map(x=>`<button class="${x.id===X.version?'on':''}" onclick="X.version='${x.id}';xGrid();xSide()">${esc(x.name)}</button>`).join('')}</div>`:`<p class="small">${esc(P.versions[0].name)}</p>`}</section>
+ <section><h3>成片格式</h3>${radio('xfmt',[...XP.formats,['none','不导出成片','只复制原片']],X.fmt,'xSetFmt')}</section>
+ ${fin?`<section><h3>尺寸</h3><div class="opt">${SIZES.map(([s,t,d])=>`<label><input type="radio" name="xs" ${(s>=0?X.size===s:!preset)?'checked':''} onchange="xSet('size',${s<0?'X.custom':s})"> <span>${t} <span class="mut">${d}</span></span></label>`).join('')}
+  ${!preset?`<label>长边 <input type="number" min="320" max="12000" step="10" value="${X.size}" style="width:90px;padding:2px 6px" onchange="X.custom=X.size=Math.max(320,Math.min(12000,+this.value||2400));X.plan=''"> 像素</label>`:''}
   ${X.size===0&&raw?'<span class="mut">RAW 会完整解码，比较慢（每张几秒）。</span>':''}</div></section>
- <section><h3>画质</h3><div class="seg">${[[95,'高'],[90,'标准'],[80,'小文件']].map(([q,t])=>`<button class="${X.quality===q?'on':''}" onclick="X.quality=${q};xSide()">${t}（${q}）</button>`).join('')}</div></section>
- <section><h3>文件名</h3><div class="opt"><label><input type="radio" name="xn" ${X.naming==='stem'?'checked':''} onchange="X.naming='stem'"> 原文件名 <span class="mut">${esc((item(ids[0]).name)||'DSC_0001')}.jpg</span></label>
-  <label><input type="radio" name="xn" ${X.naming==='seq'?'checked':''} onchange="X.naming='seq'"> 项目名_序号 <span class="mut">${esc(P.name)}_001.jpg</span></label></div>
-  <p><label class="small"><input type="checkbox" ${X.xmp?'checked':''} onchange="X.xmp=this.checked"> 同时写 .xmp 星级文件（Lightroom 可以直接读）</label></p></section>
- <section><h3>导出到</h3><input id="xf" value="${esc(X.folder)}" oninput="X.folder=this.value" aria-label="导出文件夹"><p class="mut small">没有会自动新建。</p></section>
+ ${lossy?`<section><h3>画质</h3><div class="seg">${[[95,'高'],[90,'标准'],[80,'小文件']].map(([q,t])=>`<button class="${X.quality===q?'on':''}" onclick="xSet('quality',${q})">${t}（${q}）</button>`).join('')}</div></section>`:''}
+ <section><h3>输出锐化${QH('outsharp')}</h3><div class="seg">${SHARP.map(([k,t])=>`<button class="${X.sharpen===k?'on':''}" onclick="xSet('sharpen','${k}')">${t}</button>`).join('')}</div></section>`:''}
+ <section><h3>原片${QH('origcopy')}</h3>${radio('xo',ORIG,X.originals,'xSetOrig')}</section>
+ ${fin?`<section><h3>文件名</h3><div class="opt">${NAMES.map(([k,t])=>`<label><input type="radio" name="xn" ${X.naming===k?'checked':''} onchange="xSet('naming','${k}')"> ${t}</label>`).join('')}</div>
+  ${X.naming==='custom'?`<p><input value="${esc(X.prefix)}" placeholder="${esc(P.name)}" aria-label="文件名前面的文字" oninput="X.prefix=this.value;X.plan='';$('#xeg').textContent=xEg()"></p>`:''}
+  <p class="mut small">例如：<span id="xeg">${esc(xEg())}</span></p></section>`:''}
+ <section><h3>作者与版权 <span class="mut small">（可以不填）</span></h3>
+  <p><input value="${esc(X.artist)}" placeholder="作者，例如：张三 / Zhang San" aria-label="作者" oninput="X.artist=this.value;X.plan=''"></p>
+  <p><input value="${esc(X.copyright)}" placeholder="版权，例如：© 2026 张三" aria-label="版权" oninput="X.copyright=this.value;X.plan=''"></p>
+  <p class="mut small">写进照片信息里（EXIF 和 XMP），中文也可以。不会印在照片上。</p></section>
+ <section><h3>星级</h3><p><label class="small"><input type="checkbox" ${X.xmp?'checked':''} onchange="X.xmp=this.checked;X.plan=''"> 同时写 .xmp 星级文件（Lightroom、Bridge 可以直接读）</label></p></section>
+ <section><h3>导出到</h3><div style="display:flex;gap:6px"><input id="xf" value="${esc(X.base||XP.downloads)}" oninput="X.base=this.value;X.plan='';$('#xff').textContent=xFolder()" aria-label="导出到哪个文件夹" style="flex:1"><button id="xpick" onclick="xPick()">选择…</button></div>
+  <p><label class="small"><input type="checkbox" ${X.sub?'checked':''} onchange="X.sub=this.checked;X.plan='';$('#xff').textContent=xFolder()"> 在里面新建一个「${esc(safeName(P.name))}」文件夹</label></p>
+  <p class="mut small">会导出到：<span id="xff" style="word-break:break-all">${esc(folder)}</span>${both?'（里面分「成片」「原片」两个文件夹）':''}</p>
+  ${X.base&&X.base!==XP.downloads?`<p class="small"><a href="#" onclick="X.base='';X.plan='';xSide();return false">改回「下载」文件夹</a></p>`:''}</section>
  <section><h3>导出前检查</h3><ul class="chk2">${chk.map(([c,i,t])=>`<li><span class="i ${c}">${i}</span><span>${t}</span></li>`).join('')}</ul></section>
  <section id="xrun">${xRun()}</section>`}
+function xSetFmt(v){xSet('fmt',v)}
+function xSetOrig(v){xSet('originals',v)}
+function xEg(){const it=P.items.find(t=>t.id===P.selected[0])||{},n=it.name||'DSC_0001',ext=({jpeg:'.jpg',tiff16:'.tif',tiff8:'.tif',png:'.png',webp:'.webp',avif:'.avif'})[X.fmt]||'';
+ const d=(it.time||'').slice(0,10).replace(/[-:]/g,'')||'20260101';
+ return ({stem:n,date:d+'_'+n,seq:safeName(P.name)+'_001',custom:safeName(X.prefix||P.name)+'_001'})[X.naming]+ext}
 function xRun(){const j=X.job;
  if(j&&j.state){const s=j.state;
-  if(s.stage==='完成'){const ls=s.long_side;return `<p><b>导出完成</b>：${s.done} 张${ls?`，长边 ${ls[0]===ls[1]?ls[0]:ls.join('–')} 像素`:''}</p><p class="mut small">${esc(s.folder)}</p><p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">打开文件夹</button><button onclick="X.job=null;xSide()">再导出一次</button></p>`}
+  if(s.stage==='完成'){const ls=s.long_side;return `<p><b>导出完成</b>：${s.done} 张${ls?`，长边 ${ls[0]===ls[1]?ls[0]:ls.join('–')} 像素`:''}${s.copied?`；复制了 ${s.copied} 个原片文件`:''}</p><p class="mut small">${esc(s.folder)}</p><p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">打开文件夹</button><button onclick="X.job=null;xSide()">再导出一次</button></p>`}
   if(s.stage==='出错')return `<p style="color:var(--rej)">没有完成：${esc(s.error)}</p><p><button onclick="X.job=null;xSide()">知道了</button></p>`;
   return `<p>正在导出… ${s.done} / ${s.total||P.selected.length}</p><div class="bar"><i style="width:${s.total?100*s.done/s.total:0}%"></i></div>`}
  return `<button class="primary full" style="padding:9px" ${P.selected.length?'':'disabled'} onclick="xGo()">导出 ${P.selected.length} 张</button><p class="mut small" id="xmsg"></p>`}
-async function xGo(){const r=await api('/api/export',{project:P.id,folder:X.folder,xmp:X.xmp,version:X.version,size:X.size,quality:X.quality,naming:X.naming});
+async function xGo(){const p=xPlan();
+ const r=await api('/api/export',{project:P.id,folder:xFolder(),xmp:X.xmp,version:X.version,size:X.size,quality:X.quality,naming:X.naming,
+  fmt:X.fmt,originals:X.originals,artist:X.artist,copyright:X.copyright,sharpen:X.sharpen,prefix:X.prefix,plan:p});
  if(r.error){$('#xmsg').textContent=r.error;return}
+ XP.last=p;X.asked=true;
  X.job={id:r.job,state:{stage:'排队中',done:0,total:P.selected.length}};$('#xrun').innerHTML=xRun();
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);if(!X.job||X.job.id!==r.job)return;X.job.state=s;if(PAGE==='export'&&$('#xrun'))$('#xrun').innerHTML=xRun();
   if(s.stage!=='完成'&&s.stage!=='出错')setTimeout(poll,700)};poll()}
@@ -1117,7 +1325,7 @@ def make_handler(app: App):
                 if u.path.startswith("/look/"):
                     from . import geometry as G
                     sid = int(u.path.split("/")[2])
-                    t = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 2000 else {}
+                    t = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 8000 else {}
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
@@ -1127,6 +1335,15 @@ def make_handler(app: App):
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = max(200, min(3200, int(q.get("w", ["1400"])[0])))
                     return self._send(200, app.original(int(u.path.split("/")[2]), w, c), "image/jpeg")
+                if u.path == "/api/wb":
+                    from . import geometry as G
+                    c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
+                    return self._json(app.wb_pick(int(q["id"][0]), q.get("style", ["本色"])[0],
+                                                  float(q.get("s", ["1"])[0]), c, float(q["x"][0]), float(q["y"][0])))
+                if u.path == "/api/export/plans":
+                    from .outfmt import FORMATS
+                    return self._json(dict(app.export_plans().read(), downloads=str(app._downloads()),
+                                           formats=[[k, v[0], v[2]] for k, v in FORMATS.items()]))
                 if u.path == "/api/crop/suggest":
                     a = q.get("aspect", [""])[0]
                     return self._json(app.crop_suggest(int(q["id"][0]), float(a) if a else None))
@@ -1218,12 +1435,33 @@ def make_handler(app: App):
                                                              str(b.get("style", "本色")), float(b.get("strength", 1.0)))})
                 if u.path == "/api/export":
                     try:
-                        return self._json({"job": app.start_export(
+                        more = {k: str(b[k]) for k in ("fmt", "originals", "artist", "copyright", "sharpen", "prefix")
+                                if k in b}
+                        jid = app.start_export(
                             b["project"], b["folder"], bool(b.get("xmp", True)), b.get("nine"), b.get("version"),
                             size=int(b.get("size", 3000)), quality=int(b.get("quality", 95)),
-                            naming=str(b.get("naming", "stem")), ids=b.get("ids"))})
+                            naming=str(b.get("naming", "stem")), ids=b.get("ids"), **more)
+                        if isinstance(b.get("plan"), dict):
+                            app.export_plans().set_last(b["plan"])      # 记住这次的设置，下次问要不要照用
+                        return self._json({"job": jid})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/export/plans":
+                    P = app.export_plans()
+                    try:
+                        if b.get("action") == "save":
+                            P.save(str(b.get("name", "")), b.get("plan") or {})
+                        elif b.get("action") == "delete":
+                            P.delete(str(b.get("name", "")))
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                    return self._json(P.read())
+                if u.path == "/api/pickdir":
+                    from .exportplan import pick_folder
+                    try:
+                        return self._json({"path": pick_folder(str(b.get("start", "")))})
+                    except Exception as e:
+                        return self._json({"error": f"没能打开选择文件夹的窗口：{e}。可以直接把路径粘贴到框里。"}, 500)
                 if u.path == "/api/reveal":
                     # 只打开「导出任务」自己的文件夹，不接受任意路径
                     job = app.jobs.get(str(b.get("job")))

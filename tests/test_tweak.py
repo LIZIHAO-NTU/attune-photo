@@ -28,7 +28,7 @@ def test_clean_ops_whitelist():
     from attune.server import _clean_ops
     o = _clean_ops({"temp": 9, "curve": [[0, 1]] * 9999, "hsl": {"Blue": [0, 5, 0], "Evil": [1, 1, 1], "Red": "x"},
                     "exposure": float("nan")})
-    assert o == {"temp": 1.0, "hsl": {"Blue": [0.0, 1.0, 0.0]}}
+    assert o == {"temp": 2.0, "hsl": {"Blue": [0.0, 1.0, 0.0]}}
     assert _clean_ops("nope") == {} and _clean_ops(None) == {}
 
 
