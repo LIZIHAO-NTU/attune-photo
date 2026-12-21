@@ -118,7 +118,7 @@ const HELP={
  <p class="mut">${t("我们不评判照片美不美，只学习你喜欢什么。")}</p>`,
  pano:()=>`<h2>${t("合成全景")}</h2><p>${t("站在同一个位置，转动相机拍几张，相邻两张重叠三成左右，就能拼成一张更宽（或更高）的照片。")}</p><p>${t("会自动对齐、拉直地平线、统一亮度、找不显眼的接缝，再裁掉四周的空白。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("拼不好的情况：画面里有走动的人或车（会有重影、半截）；手持拍很近的东西（转动时前后景错位）；变了焦或换了位置。")}</p>`,
  compare:()=>`<h2>${t("主体放大对比")}</h2><p>${t("把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。")}</p>`,
- keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中/取消 · 1–5 打星，0 清除 · C 放大对比当前组 · G 打开「调整」 · ? 帮助")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
+ keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中/取消 · P 选中 · X 取消 · 1–5 打星，0 清除 · 加按 Shift 做完跳到下一张 · C 放大对比当前组 · G 打开「调整」 · ? 帮助")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
  migrate:()=>`<h2>${t("从老照片学习")}</h2><p>${t("你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。")}</p>
  <p>${t("学到的只是你自己的习惯，存在你的档案里；不会上传，也不会给别人用。之后你在界面里的每次增删还会继续更新它，新的不如旧的就不启用。")}</p>`,
  nine:()=>`<h2>${t("九图")}</h2><p>${t("从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。")}</p>
@@ -1119,7 +1119,13 @@ document.addEventListener('keydown',e=>{
  if(PAGE==='edit')return edKey(e);if(PAGE!=='cull')return;
  if(e.target.matches('input,select,textarea,[contenteditable="true"]'))return;
  const cs=[...document.querySelectorAll('.card')];if(e.key==='ArrowRight'){focusIdx=Math.min(cs.length-1,focusIdx+1)}else if(e.key==='ArrowLeft'){focusIdx=Math.max(0,focusIdx-1)}
- else if(e.key===' '){e.preventDefault();const c=cs[focusIdx];if(c)tog(+c.dataset.id);return}else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
+ else if(e.key===' '||/^[pPxX]$/.test(e.key)||(e.shiftKey&&/^Digit[0-5]$/.test(e.code))){
+  // P 选中、X 取消（和 Lightroom 一样）；按住 Shift 做完自动跳到下一张，连续选片不用再按方向键
+  e.preventDefault();const c=cs[focusIdx];if(!c)return;const id=+c.dataset.id,k=e.key.toLowerCase(),on=P.selected.includes(id);
+  const job=k===' '?tog(id):k==='p'?(on?null:tog(id)):k==='x'?(on?tog(id):null):setStars(id,+e.code.slice(5));
+  if(!e.shiftKey)return;Promise.resolve(job).then(()=>{const cs2=[...document.querySelectorAll('.card')];focusIdx=Math.min(cs2.length-1,focusIdx+1);mark();
+   if(e.target.closest('.card'))focusEl(cs2[focusIdx]?.querySelector('img'));cs2[focusIdx]&&cs2[focusIdx].scrollIntoView({block:'nearest'})});return}
+ else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
  else if(e.key==='g'||e.key==='G'){const c=cs[focusIdx];if(c)lookOpen(+c.dataset.id);return}
  else if(/^[0-5]$/.test(e.key)){const c=cs[focusIdx];if(c)setStars(+c.dataset.id,+e.key);return}
  else if(e.key==='?'){modal(HELP.status());return}else return;

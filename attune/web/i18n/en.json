@@ -968,7 +968,7 @@
   "已复制。到别的照片上按 Ctrl+Shift+V 粘贴。": "Copied. Press Ctrl+Shift+V on another photo to paste.",
   "还没有复制调整：先在调好的照片上按 Ctrl+Shift+C。": "Nothing copied yet: press Ctrl+Shift+C on a photo you've adjusted.",
   "已粘贴，Ctrl+Z 可以撤销。": "Pasted. Press Ctrl+Z to undo.",
-  "← → 移动 · 空格 选中/取消 · 1–5 打星，0 清除 · C 放大对比当前组 · G 打开「调整」 · ? 帮助": "← → Move · Space Select or deselect · 1–5 Rate, 0 Clear · C Compare this group · G Edit · ? Help",
+  "← → 移动 · 空格 选中/取消 · P 选中 · X 取消 · 1–5 打星，0 清除 · 加按 Shift 做完跳到下一张 · C 放大对比当前组 · G 打开「调整」 · ? 帮助": "← → Move · Space Select or deselect · P Select · X Deselect · 1–5 Rate, 0 Clear · add Shift to move on afterwards · C Compare this group · G Edit · ? Help",
   "{n} 星": "{n} star[s:n]",
   "已清除星级": "Rating cleared",
   "有星级的 {n} 张": "{n} rated photo[s:n]",
