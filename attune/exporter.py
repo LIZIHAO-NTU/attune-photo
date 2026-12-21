@@ -166,7 +166,7 @@ class ExportJob:
             from .styles import apply_ops
             x = apply_ops(x, c["tweak"])
         x = self._resize(x)
-        return self._output_sharpen(x)
+        return self._output_sharpen(x), aspect
 
     def _resize(self, x):
         h, w = x.shape[:2]
@@ -180,7 +180,7 @@ class ExportJob:
         if self.sharpen:
             from .styles import _detail_scale, _sharpen
             x = np.clip(_sharpen(x, self.sharpen, radius=1.0 / max(_detail_scale(x), 1e-3)), 0, 1)              # 输出锐化：缩小之后做
-        return x, aspect
+        return x
 
     def _run(self):
         try:

@@ -86,7 +86,7 @@ def exports(image, repeats, folder):
         samples = []
         for _ in range(repeats):
             start = perf_counter()
-            x = job._render(1, {}, {"style": "本色", "tweak": tweak}, {})
+            x, _ = job._render(1, {}, {"style": "本色", "tweak": tweak}, None)   # (sid, ov, 调色, 裁剪)
             sharp_end = perf_counter()
             outfmt.save(x, path, fmt, job.quality)
             end = perf_counter()
