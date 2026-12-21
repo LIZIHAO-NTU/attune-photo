@@ -817,7 +817,7 @@ function splitDrag(e){e.preventDefault();e.stopPropagation();const r=$('#stage')
  const mv=ev=>{E.sx=Math.min(.98,Math.max(.02,(ev.clientX-r.left)/r.width));splitPos()};
  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)}
 // ---- 裁剪与拉直 ----
-const RAT=()=>[['orig',t("原比例")],['free',t("自由")],['1:1','1:1'],['4:5','4:5'],['3:2','3:2'],['2:3','2:3'],['16:9','16:9'],['9:16','9:16']];
+const RAT=()=>[['orig',t("原比例")],['free',t("自由")],['1:1','1:1'],['4:5','4:5'],['3:4','3:4'],['4:3','4:3'],['3:2','3:2'],['2:3','2:3'],['16:9','16:9'],['9:16','9:16']];
 const cp=o=>Object.assign({},o);
 function setTool(t){if(!E)return;if(E.tool==='crop'){cropDone();if(!LOCAL_TOOLS.includes(t))return}
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
