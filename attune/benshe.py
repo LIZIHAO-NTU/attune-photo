@@ -106,6 +106,15 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
         except Exception:
             pass
         return x, True
+    if p.suffix.lower() in (".tif", ".tiff"):
+        # 16 位 TIFF（例如合成的全景）按 16 位读，Pillow 会把它压成 8 位，调色时容易断层
+        a = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
+        if a is not None and a.dtype == np.uint16 and a.ndim == 3 and a.shape[2] >= 3:
+            x = cv2.cvtColor(a[..., :3], cv2.COLOR_BGR2RGB).astype(np.float32) / 65535
+            s = size / max(x.shape[:2])
+            if s < 1:
+                x = cv2.resize(x, (round(x.shape[1] * s), round(x.shape[0] * s)), interpolation=cv2.INTER_AREA)
+            return srgb_to_linear(x), False
     im = load_preview(p, size)
     return srgb_to_linear(np.asarray(im, np.float32) / 255), False
 

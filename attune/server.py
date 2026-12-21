@@ -246,6 +246,10 @@ class App:
         from .importer import ImportJob
         return self._start_job(ImportJob(self, folder, by_shoot_date, into))
 
+    def start_pano(self, pid: str, ids) -> str:
+        from .panorama import PanoJob
+        return self._start_job(PanoJob(self, pid, ids))
+
     def start_migrate(self, cards: str, finals: str, learn_color: bool) -> str:
         from .migrate import MigrateJob
         return self._start_job(MigrateJob(self, cards, finals, learn_color), exclusive=True)
@@ -1305,6 +1309,14 @@ def make_handler(app: App):
                         return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")), b.get("into") or None)})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/pano":
+                    try:
+                        return self._json({"job": app.start_pano(b["project"], b.get("ids") or [])})
+                    except (ValueError, KeyError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/pano/suggest":
+                    from .panorama import suggest
+                    return self._json({"runs": suggest(app, b["project"])})
                 if u.path == "/api/mask/draft":
                     return self._json(app.mask_draft(b.get("masks"), b.get("heal"), int(b["shot"]) if b.get("shot") is not None else None))
                 if u.path == "/api/crop/upright":
