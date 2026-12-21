@@ -80,3 +80,14 @@ def test_split_keeps_other_adjustments():
     assert split(t) == ((0.3, 0.6), {"exposure": 0.5}) and t == {"denoise": 0.3, "exposure": 0.5}
     assert split({"denoise_color": 0.4}) == ((0.0, 0.4), {})
     assert split(None) == ((0.0, 0.0), {})
+
+
+def test_mask_preview_uses_the_denoised_photo():
+    import threading
+    from attune import server
+    app = server.App.__new__(server.App)
+    seen = []
+    app.healed = lambda sid, size, spots, noise=(0.0, 0.0): seen.append(noise) or np.zeros((10, 10, 3), np.float32)
+    app._drafts = {"tok": ([], [])}
+    app._finder = None
+    assert app.mask_check(1, "tok", (0.4, 0.8)) == [] and seen == [(0.4, 0.8)]

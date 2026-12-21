@@ -774,14 +774,16 @@ class App:
         with _CACHE_LOCK:
             return self._drafts[token][which]
 
-    def mask_image(self, sid: int, token: str, mask: str, part: str | None, size: int, crop: dict | None) -> bytes:
+    def mask_image(self, sid: int, token: str, mask: str, part: str | None, size: int, crop: dict | None,
+                   noise=(0.0, 0.0)) -> bytes:
         """选区的灰度图，界面用它显示红色覆盖。part：只看其中一个部分。"""
         from . import geometry as G
         from . import masks as M
         m = next(m for m in self.drafted(token) if m["id"] == mask)
         if part:
             m = dict(m, invert=False, parts=[dict(p, mode="add", on=True) for p in m["parts"] if p["id"] == part])
-        pic = M.Picture(self.healed(sid, size, self.drafted(token, 1)), self.finder)
+        # 和调整时用同一张图：降噪以后亮度、颜色范围的选区更干净
+        pic = M.Picture(self.healed(sid, size, self.drafted(token, 1), noise), self.finder)
         problems = []
         a = np.rint(np.clip(G.apply(pic.alpha(m, problems), crop), 0, 1) * 255).astype(np.uint8)
         rgba = np.zeros((*a.shape, 4), np.uint8)
@@ -791,10 +793,10 @@ class App:
         Image.fromarray(rgba).save(buf, "PNG", compress_level=1)
         return buf.getvalue()
 
-    def mask_check(self, sid: int, token: str) -> list[dict]:
+    def mask_check(self, sid: int, token: str, noise=(0.0, 0.0)) -> list[dict]:
         """每个部分选中了多大面积，以及哪些算不出来。"""
         from . import masks as M
-        pic = M.Picture(self.healed(sid, 1400, self.drafted(token, 1)), self.finder)
+        pic = M.Picture(self.healed(sid, 1400, self.drafted(token, 1), noise), self.finder)
         out = []
         for m in self.drafted(token):
             for p in m["parts"]:
@@ -1105,8 +1107,11 @@ def make_handler(app: App):
                 if u.path.startswith("/mask/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
+                    from .denoise import split
+                    ops = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 300 else {}
                     return self._send(200, app.mask_image(int(u.path.split("/")[2]), q["m"][0], q["k"][0], q.get("p", [None])[0],
-                                                          max(200, min(1400, int(q.get("w", ["1000"])[0]))), c), "image/png", no_cache=True)
+                                                          max(200, min(1400, int(q.get("w", ["1000"])[0]))), c,
+                                                          split(ops)[0]), "image/png", no_cache=True)
                 if u.path == "/api/feedback":
                     from . import feedback
                     return self._json(dict(info=feedback.info(app, i18n.language.get()), github=feedback.GITHUB, email=feedback.EMAIL))
@@ -1308,7 +1313,8 @@ def make_handler(app: App):
                     from . import heal
                     return self._json({"heal": heal.find_dust(app.base_render(int(b["shot"]), 2400, cache=False))})
                 if u.path == "/api/mask/check":
-                    return self._json({"parts": app.mask_check(int(b["shot"]), b["token"])})
+                    from .denoise import split
+                    return self._json({"parts": app.mask_check(int(b["shot"]), b["token"], split(_clean_ops(b.get("t")))[0])})
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
                     from . import geometry as G

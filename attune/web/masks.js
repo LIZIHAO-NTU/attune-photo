@@ -40,11 +40,11 @@ async function maskSync(){const e=E;if(!e||!e.m.length&&!e.d.length){if(e){e.mt=
   if(e.tool==='heal'&&!MDRAG)maskHandles()}catch{}}
 const shapeOf=()=>JSON.stringify(E.m.map(m=>[m.id,m.parts.map(p=>({...p,mode:0,on:0,invert:0}))]));
 async function maskCheck(){const e=E,key=shapeOf();if(!e.m.length||!e.mt||e.mck===key)return;e.mck=key;
- let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt})}catch{return}
+ let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt,t:noiseOps(e)})}catch{return}
  if(E!==e||!r.parts)return;e.mc={};for(const p of r.parts)e.mc[p.part]=p;if(e.tool==='mask'&&!MDRAG)edPanel()}
 function maskOverlay(){const o=$('#mov');if(!o||!E)return;const m=curM(),on=E.tool==='mask'&&E.ov&&m&&m.parts.length&&E.mt;
  maskHandles();if(!on){o.style.display='none';E.mou='';return}
- const u=`/mask/${E.id}?m=${E.mt}&k=${enc(m.id)}`+geoQ();if(E.mou===u){o.style.display='block';mcanClear();return}
+ const n=noiseOps(E),u=`/mask/${E.id}?m=${E.mt}&k=${enc(m.id)}`+(Object.keys(n).length?'&t='+enc(JSON.stringify(n)):'')+geoQ();if(E.mou===u){o.style.display='block';mcanClear();return}
  E.mou=u;const im=new Image();im.onload=()=>{if(!E||E.mou!==u)return;o.style.maskImage=o.style.webkitMaskImage=`url("${u}")`;o.style.display='block';mcanClear()};im.src=u}
 function maskAfter(){if(E.tool==='mask'){maskOverlay();maskCheck()}else if(E.tool==='heal')mcanClear()}
 // ---- 增删改 ----
@@ -169,3 +169,5 @@ function maskKey(e){const k=e.key,p=curP();
  return false}
 document.addEventListener('keydown',e=>{if(PAGE==='edit'&&E&&LOCAL_TOOLS.includes(E.tool)&&e.key===' '&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)&&!(e.target.dataset&&e.target.dataset.spot)&&!$('#m').classList.contains('on')){e.preventDefault();e.stopImmediatePropagation();if(!MSPACE){MSPACE=true;maskHandles()}}},true);
 document.addEventListener('keyup',e=>{if(e.key===' '&&MSPACE){MSPACE=false;if(E&&PAGE==='edit')maskHandles()}});
+// 蒙版预览要和调整用同一张图：只带上降噪这两项（降噪在所有调整之前做）
+function noiseOps(e){const o={};for(const k of ['denoise','denoise_color'])if(e.t&&e.t[k])o[k]=e.t[k];return o}
