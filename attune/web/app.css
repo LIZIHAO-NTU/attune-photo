@@ -127,7 +127,8 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .sl input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:var(--fg);margin-top:-5px;border:2px solid var(--panel)}
 .sl input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--fg);border:2px solid var(--panel)}
 .sl.changed label{color:var(--accent)}
-.styles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.sty{padding:6px 2px;font-size:12px}
+.styles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.sty{padding:3px 3px 5px;font-size:12px;overflow:hidden}
+.sty .th{display:block;aspect-ratio:3/2;margin-bottom:4px;border-radius:4px;background-color:var(--tab-on);background-image:var(--sheet);background-repeat:no-repeat}
 .sty.on{background:var(--tab-on);border-color:var(--tab-on-line)}
 .small{font-size:12px}.side p{margin:.4em 0}.side .full{width:100%}.side input[type=text],.side input:not([type]){width:100%;padding:5px 7px}
 .seg{display:flex;flex-wrap:wrap;gap:4px}.seg button{font-size:12px;padding:3px 8px}.seg button.on{background:var(--tab-on);border-color:var(--tab-on-line)}

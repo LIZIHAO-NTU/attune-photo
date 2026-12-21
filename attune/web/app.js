@@ -491,9 +491,16 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edU
   if(E&&E.id===id&&ei){
    if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
-   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);cropDraw();applyZ();maskAfter();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
+   ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
  im.onerror=()=>{if(E)E.mj='';next()};im.src=u}
+// 风格按钮上的小图：大图出来以后再取，换照片、改裁剪、增减风格时更新
+function styleSheet(){const p=$('#panel');if(!p||!E||!window.STY)return;
+ const id=E.id,u=`/styles/${id}?n=${STY.length}-${enc(STY[STY.length-1].name)}`+(E.crop?'&c='+enc(JSON.stringify(E.crop)):'');
+ if(p.dataset.sheet===u)return;
+ if(p.dataset.shot!==''+id)p.style.removeProperty('--sheet');
+ p.dataset.sheet=u;p.dataset.shot=id;
+ const im=new Image();im.onload=()=>{if(p.dataset.sheet===u)p.style.setProperty('--sheet',`url("${u}")`)};im.onerror=()=>{if(p.dataset.sheet===u)p.dataset.sheet=''};im.src=u}
 function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.round(160*im.naturalHeight/im.naturalWidth));
  const o=document.createElement('canvas');o.width=w;o.height=h;const g=o.getContext('2d');g.drawImage(im,0,0,w,h);
  const d=g.getImageData(0,0,w,h).data,B=[0,1,2,3].map(()=>new Array(64).fill(0));
@@ -564,7 +571,7 @@ const helpLabels=()=>({look:t("本色和风格"),wb:t("白平衡吸管"),curve:t
 const QH=h=>` <span class="q" ${action(helpLabels()[h]+t("说明"))} onclick="event.stopPropagation();helpM('${h}')">?</span>`;
 let HSLMODE=0,CCH='curve';
 function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';const others=P.selected.filter(i=>i!==E.id).length;
- return sec('风格',t("风格"),`<div class="styles">${STY.map(s=>`<button class="sty ${s.name===E.style?'on':''}" title="${esc(styleNote(s.note))}" ${pressed(s.name===E.style)} onclick="setStyle(${esc(JSON.stringify(s.name))})">${esc(styleName(s.name))}</button>`).join('')}</div>
+ return sec('风格',t("风格"),`<div class="styles">${STY.map((s,i)=>`<button class="sty ${s.name===E.style?'on':''}" title="${esc(styleNote(s.note))}" ${pressed(s.name===E.style)} onclick="setStyle(${esc(JSON.stringify(s.name))})"><i class="th" style="background-size:100% ${STY.length*100}%;background-position:0 ${i/Math.max(1,STY.length-1)*100}%"></i>${esc(styleName(s.name))}</button>`).join('')}</div>
   ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>${t("强度")}</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="${t("风格强度")}" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed()" onchange="commit()"></div>`:''}
   <p class="mut small">${esc(styleNote(note))}</p>
   ${E.hint&&E.hint.length?`<p class="mut small">${t("类似的画面你常用：{n}",{n:E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${t("{style}（{m}%）",{style:esc(styleName(h.style)),m:Math.round(h.share*100)})}</a>`).join(t("、"))})}</p>`:''}

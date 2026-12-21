@@ -166,6 +166,29 @@ class App:
     def active_slot(self):
         return self._job_slot or self.profile.settings.get("active_style") or "默认"
 
+    def style_list(self) -> list:
+        """界面上列出的风格（不含本色），顺序和按钮一致。"""
+        from .sharing import load_styles
+        from .styles import BUILTIN
+        return [(s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
+
+    def style_sheet(self, sid: int, crop: dict | None = None) -> bytes:
+        """这张照片套上每个风格的小图，从上到下拼成一张，第一格是本色。给风格按钮当背景。"""
+        import cv2
+        from . import geometry as G
+        from .styles import apply
+        W, H = 168, 112
+        x = G.apply(self.base_render(sid, 1400), crop)
+        h, w = x.shape[:2]
+        k = max(W / w, H / h)
+        x = cv2.resize(x, (max(W, round(w * k)), max(H, round(h * k))), interpolation=cv2.INTER_AREA)
+        top, left = (x.shape[0] - H) // 2, (x.shape[1] - W) // 2
+        x = np.ascontiguousarray(x[top:top + H, left:left + W], np.float32)
+        cells = [x] + [apply(x.copy(), s, 1.0) for s, _ in self.style_list()]
+        buf = io.BytesIO()
+        Image.fromarray(np.rint(np.clip(np.concatenate(cells), 0, 1) * 255).astype(np.uint8)).save(buf, "JPEG", quality=88)
+        return buf.getvalue()
+
     def find_style(self, name: str):
         from .sharing import load_styles
         from .styles import BUILTIN, RENAMED
@@ -980,11 +1003,9 @@ def make_handler(app: App):
                         state["said"] = [t(x) for x in state["said"]]
                     return self._json(state)
                 if u.path == "/api/styles":
-                    from .sharing import load_styles
-                    from .styles import BUILTIN
                     return self._json([dict(name=source("本色"), note=source("还原你拍摄时看到的样子"))] +
-                                      [dict(name=s.name, note=s.note) for s in BUILTIN] +
-                                      [dict(name=s.name, note=s.note, mine=True) for s in load_styles(app.profile) if not s.hidden])
+                                      [dict(name=s.name, note=s.note, **({"mine": True} if mine else {}))
+                                       for s, mine in app.style_list()])
                 if u.path == "/api/profile":
                     return self._json(app.profile_info())
                 if u.path == "/api/profile/export":
@@ -1010,6 +1031,10 @@ def make_handler(app: App):
                     if not job or not getattr(job, "preview", None):
                         return self._json({"error": "not found"}, 404)
                     return self._send(200, job.preview, "image/jpeg")
+                if u.path.startswith("/styles/"):
+                    from . import geometry as G
+                    c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
+                    return self._send(200, app.style_sheet(int(u.path.split("/")[2]), c), "image/jpeg", no_cache=True)
                 if u.path.startswith("/look/"):
                     from . import geometry as G
                     sid = int(u.path.split("/")[2])
