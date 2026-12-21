@@ -129,7 +129,7 @@ const HELP={
  <p>${t("<b>分享</b>：单个风格用一串<b>分享码</b>，复制给朋友就行；整份档案（你的选片偏好、调色偏好和风格）用<b>文件</b>分享。导入别人的东西只会新增，不会覆盖你自己的任何东西；别人的档案导入后是只读的参考档案。")}</p>`,
  look:()=>`<h2>${t("「本色」和「风格」")}</h2>
  <p>${t("<b>本色</b>：还原你拍摄时看到的颜色和明暗，只修正过曝、欠曝和偏色，不额外加风格。它会根据你的习惯慢慢微调，越用越像你想要的样子。")}</p>
- <p>${t("<b>风格</b>：调好的电影感、胶片、梦核等风格，效果固定，每次都一样稳定。用强度滑块控制浓淡。我们会记住你在什么画面下喜欢用哪个风格，但不会改变风格本身。")}</p>`
+ <p>${t("<b>风格</b>：调好的胶片、电影、日系、夜景、黑白等风格，效果固定，每次都一样稳定。用强度滑块控制浓淡。我们会记住你在什么画面下喜欢用哪个风格，但不会改变风格本身。")}</p>`
 };
 let MODAL=0;
 let dialog=null;
@@ -289,7 +289,7 @@ async function profOpen(msg){const back=dialogOpener(),current=dialog;if(!window
   ${s.read_only?'':`<button onclick="profAct('new_slot',{})">${t("重新开始（旧档位保留）")}</button>`}</p>
  <p><label><input type="checkbox" ${s.learning?'checked':''} ${s.read_only?'disabled':''} onchange="profAct('learning',{on:this.checked})"> ${t("自动学习我的选择")}</label>
   <span class="mut">${t("关掉后不再记录任何操作，已学到的偏好保持不变。")}</span></p>
- <p><b>${t("风格")}</b>${t("（内置 6 个 + 你导入的 {n} 个）：{m}",{n:d.styles.length,m:d.styles.map(x=>`<span class="tab" title="${esc(styleNote(x.note))}">${esc(x.name)}</span>`).join(' ')||`<span class="mut">${t("还没有")}</span>`})}</p>
+ <p><b>${t("风格")}</b>${t("（内置 {k} 个 + 你导入的 {n} 个）：{m}",{k:builtinStyles.size-1,n:d.styles.length,m:d.styles.map(x=>`<span class="tab" title="${esc(styleNote(x.note))}">${esc(x.name)}</span>`).join(' ')||`<span class="mut">${t("还没有")}</span>`})}</p>
  <p>${t("分享某个风格：")}<select id="pfS" aria-label="${t("要分享的风格")}" style="border-radius:6px;padding:4px">${(window.STY||[]).concat([]).map(x=>x.name).filter(n=>n!=='本色').map(n=>`<option value="${esc(n)}">${esc(styleName(n))}</option>`).join('')}</select>
   <button onclick="profCode()">${t("生成分享码")}</button> <span id="pfC" class="mut"></span></p>
  <p>${t("导入：{n}",{n:inp('pfI',s.read_only?t("只读档案里只能导入别人的 .paprofile 档案文件"):t("粘贴分享码（PA1-…），或文件路径：.cube / .xmp 预设 / 参考照片 / .paprofile 档案"))})} <button onclick="profImport()">${t("导入")}</button></p>

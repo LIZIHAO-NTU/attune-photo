@@ -9,6 +9,8 @@ from collections import defaultdict
 
 import numpy as np
 
+from .styles import RENAMED
+
 MIN_CHOICES = 3
 
 
@@ -17,7 +19,7 @@ def choices(events: list[dict]) -> list[dict]:
     last = {}
     for e in events:
         if e.get("kind") == "style_choice" and "shot" in e:
-            last[int(e["shot"])] = e
+            last[int(e["shot"])] = {**e, "style": RENAMED.get(e.get("style"), e.get("style"))}
     return list(last.values())
 
 

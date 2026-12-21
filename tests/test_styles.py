@@ -104,3 +104,50 @@ def test_lightroom_preset(tmp):
     y = apply(x, s)
     assert y.mean() > x.mean() + 0.05             # +1 档更亮
     assert np.ptp(y[0, 0]) < 1e-3                 # 饱和度 -100 → 灰
+
+
+def _patch(*rgb):
+    return np.broadcast_to(np.array(rgb, np.float32), (40, 60, 3)).copy()
+
+
+def test_skin_stays_natural_in_everyday_looks():
+    """常用风格不能把肤色推成蓝、绿或者大红。冷色夜景、黑金和黑白这类特效风格除外。"""
+    import colorsys
+    for s in BUILTIN:
+        if s.name in ("霓虹夜色", "黑金", "黑白"):
+            continue
+        for skin in ((0.88, 0.70, 0.60), (0.62, 0.43, 0.33), (0.40, 0.27, 0.21)):
+            y = apply(_patch(*skin), s)[10:30, 15:45].mean((0, 1))
+            hue = colorsys.rgb_to_hsv(*y)[0] * 360
+            assert 4 < hue < 48, (s.name, skin, hue)
+
+
+def test_black_and_gold_keeps_brightness_of_other_colors():
+    """去色后亮度不变：蓝色灯光不能变成刺眼的白。"""
+    from attune.styles import apply_ops
+    y = apply_ops(_patch(0.1, 0.2, 0.9), dict(keep_hue=[35, 40]))
+    assert np.ptp(y, axis=-1).max() < 0.01 and abs(y.mean() - 0.229) < 0.01
+    gold = apply_ops(_patch(0.9, 0.6, 0.2), dict(keep_hue=[35, 40]))
+    assert np.abs(gold - _patch(0.9, 0.6, 0.2)).max() < 0.01
+
+
+def test_halation_glows_around_bright_lights_only():
+    from attune.styles import apply_ops
+    x = np.full((200, 300, 3), 0.08, np.float32)
+    x[90:110, 140:160] = 1
+    y = apply_ops(x, dict(halation=1.0))
+    ring = y[100, 163] - x[100, 163]
+    assert ring[0] > 0.03 and ring[0] > 2 * ring[1] > 0 and np.abs(y[5, 5] - x[5, 5]).max() < 0.005
+    blue = _patch(0.1, 0.2, 1.0)
+    assert np.abs(apply_ops(blue, dict(halation=1.0)) - blue).max() < 0.005
+
+
+def test_renamed_styles_still_open_old_projects():
+    from attune import style_pref
+    from attune.versions import current_names, edit_of
+    rec = dict(versions=[dict(id="v1", name="倾城", default=dict(style="倾城", strength=0.8),
+                              edits={"3": dict(style="梦核", strength=0.5, tweak={})})], active_version="v1")
+    current_names(rec)
+    assert edit_of(rec, 1)["style"] == "暗调" and edit_of(rec, 3)["style"] == "柔光"
+    assert rec["versions"][0]["name"] == "倾城"      # 版本名可能是用户起的，不改
+    assert style_pref.choices([dict(kind="style_choice", shot=1, style="梦核")])[0]["style"] == "柔光"

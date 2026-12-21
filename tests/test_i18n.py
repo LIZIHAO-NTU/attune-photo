@@ -54,7 +54,7 @@ _EXCEPTIONS = {
     "importer": "导入:", "intent": "本色", "migrate": "迁移: 迁移成片: 真实渲染更接近比例",
     "nine": "本色 一二三四五六七八九十 月 十 暗调 明亮 暖 冷",
     "prefs": "默认", "projects": "年 月 日 日–", "reference": "参考图风格",
-    "server": "默认 本色 完成 出错", "sharing": "本色", "versions": "本色",
+    "server": "默认 本色 完成 出错", "sharing": "本色", "versions": "本色", "styles": "倾城 梦核 暗调 柔光",
     "tweak": "太 太亮的地方 去灰 压高光 提阴影",
 }
 

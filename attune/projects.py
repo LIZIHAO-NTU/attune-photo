@@ -112,7 +112,7 @@ class Projects:
 
     def get(self, pid: str) -> dict:
         with _UPDATE_LOCK:
-            return json.loads(self._path(pid).read_text("utf-8"))
+            return versions.current_names(json.loads(self._path(pid).read_text("utf-8")))
 
     def save(self, rec: dict):
         """新项目第一次落盘就有自己的本色版本，不能继承同一张照片的历史调色。"""

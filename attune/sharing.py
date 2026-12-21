@@ -53,10 +53,10 @@ def style_from_code(code: str) -> Style:
 def save_style(profile: Profile, style: Style) -> str:
     """存成这个档案的一个新风格；重名就加（1）（2），从不覆盖。"""
     import numpy as np
-    from .styles import BUILTIN
+    from .styles import BUILTIN, RENAMED
     with profile.lock:
         profile.require_writable()
-        taken = {s.name for s in BUILTIN} | {"本色"}
+        taken = {s.name for s in BUILTIN} | {"本色", *RENAMED}
         base = style.name
         name, i = base, 1
         while name in taken or (profile.dir / "styles" / f"{_SAFE.sub('_', name)}.json").exists():

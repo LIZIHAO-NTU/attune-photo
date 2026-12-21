@@ -391,6 +391,13 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         x = np.clip(_local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False), 0, 1)
     if o.get("clarity"):                                           # -1..1：中间调的大块反差
         x = np.clip(_local_contrast(x, float(o["clarity"]), 18 * _detail_scale(x), True), 0, 1)
+    if o.get("keep_hue"):                                          # [色相, 半宽]：只留这个色相附近的颜色，其余变成同样亮度的灰
+        center, width = o["keep_hue"]
+        for block in _blocks(x):
+            away = np.abs((_hsv(block)[..., 0] - center + 180) % 360 - 180)
+            keep = np.clip((width + 20 - away) / 20, 0, 1)[..., None]
+            gray = _luma(block)[..., None]
+            block[:] = gray + keep * (block - gray)
     if any(k in o for k in ("hsl", "saturation", "vibrance", "split")):
         h = _hsv(x)
         if "hsl" in o:                                             # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
@@ -419,7 +426,7 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
     if o.get("bw"):                                                # 黑白：按颜色加权混合（默认橙色滤镜）
         mix = np.array(o["bw"] if isinstance(o["bw"], list) else [0.35, 0.55, 0.10], np.float32)
         x = x @ mix
-    if o.get("glow"):                                              # 柔光 / 梦核
+    if o.get("glow"):                                              # 柔光
         b = cv2.GaussianBlur(x, (0, 0), max(x.shape[:2]) / 80)
         # x 是本次调整的私有副本。复用两块缓冲区，黑白图只模糊一次。
         b *= o["glow"]
@@ -429,6 +436,11 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         np.subtract(1, x, out=x)
     if o.get("bw"):
         x = np.repeat(x[..., None], 3, -1)
+    if o.get("halation"):                                          # 灯光红晕：高光透过片基反射，在亮处外圈留下偏红的光
+        light = np.clip((_luma(x) - 0.75) * 4, 0, 1)
+        ring = np.clip(cv2.GaussianBlur(light, (0, 0), max(x.shape[:2]) / 70) - 0.5 * light, 0, 1)
+        for ch, k in enumerate((1.0, 0.3, 0.12)):
+            x[..., ch] += o["halation"] * k * ring * (1 - x[..., ch])
     if o.get("vignette") or o.get("grain"):
         _finish(x, o.get("vignette"), o.get("grain"))
     return np.clip(x, 0, 1, out=x).astype(np.float32, copy=False)
@@ -474,6 +486,25 @@ BUILTIN = [
           ops=dict(fade=0.05, temp=0.45, contrast=0.15, saturation=-0.1, grain=0.35,
                    hsl={"Orange": [0, 0.1, 0.05], "Green": [-12, -0.2, 0], "Blue": [-5, -0.15, 0]},
                    split={"shadow": [200, 0.12], "highlight": [38, 0.35]})),
+    Style(source("日系清新"), note=source("明亮、低反差、颜色清淡，带一点青绿"),
+          ops=dict(exposure=0.3, contrast=-0.3, highlights=-0.3, shadows=0.35, fade=0.03, temp=-0.15, saturation=-0.12,
+                   hsl={"Green": [15, -0.2, 0.2], "Yellow": [10, -0.15, 0.1], "Orange": [0, -0.05, 0.15], "Blue": [-12, -0.05, 0.15]},
+                   split={"shadow": [185, 0.18]})),
+    Style(source("浓郁风光"), note=source("颜色饱满、天空更深、草木更绿，适合风景"),
+          ops=dict(contrast=0.22, vibrance=0.35, saturation=0.08, highlights=-0.2, clarity=0.15,
+                   hsl={"Green": [8, 0.1, -0.1], "Blue": [0, 0.1, -0.15], "Aqua": [5, 0.1, -0.05], "Orange": [3, -0.28, 0.05], "Red": [0, -0.12, 0]})),
+    Style(source("沉静纪实"), note=source("颜色收敛、暗部扎实，适合街头和日常"),
+          ops=dict(contrast=0.2, saturation=-0.2, highlights=-0.15, shadows=-0.1,
+                   hsl={"Blue": [-15, -0.2, -0.1], "Red": [5, -0.1, -0.05], "Green": [-10, -0.2, -0.05], "Yellow": [-5, -0.1, 0]},
+                   split={"shadow": [210, 0.1], "highlight": [45, 0.1]})),
+    Style(source("怀旧琥珀"), note=source("褪色、泛黄的高光，像放了很多年的相片"),
+          ops=dict(fade=0.06, contrast=-0.05, saturation=-0.18, temp=0.2, grain=0.3,
+                   curve_b=[[0, 0.05], [0.5, 0.47], [1, 0.88]], hsl={"Blue": [-15, -0.25, 0], "Green": [-15, -0.2, 0]},
+                   split={"shadow": [20, 0.12], "highlight": [42, 0.35]})),
+    Style(source("港风"), note=source("红色浓郁、暗部偏青绿、带颗粒，像八九十年代的港片"),
+          ops=dict(contrast=0.2, fade=0.03, saturation=0.05, grain=0.35, vignette=-0.2,
+                   hsl={"Red": [-3, 0.2, -0.05], "Orange": [-4, 0.08, 0], "Yellow": [-8, 0.05, 0], "Green": [25, -0.1, -0.1], "Blue": [-20, -0.15, -0.05]},
+                   split={"shadow": [170, 0.28], "highlight": [35, 0.3]})),
     Style(source("青橙电影"), note=source("阴影偏青、高光和肤色偏橙，反差略高"),
           ops=dict(contrast=0.3, split={"shadow": [190, 0.5], "highlight": [32, 0.4], "balance": -0.2},
                    hsl={"Green": [40, -0.4, -0.1], "Blue": [-10, 0.1, -0.1], "Orange": [0, 0.15, 0.05]},
@@ -482,16 +513,30 @@ BUILTIN = [
           ops=dict(saturation=-0.3, fade=0.04, contrast=0.1,
                    hsl={"Green": [25, -0.45, -0.1], "Yellow": [-10, -0.3, 0], "Aqua": [0, -0.2, 0]},
                    split={"shadow": [165, 0.25], "highlight": [45, 0.15]})),
-    Style(source("倾城"), note=source("压暗、浓郁、阴影偏冷高光偏暖的暗调电影感"),
+    Style(source("暗调"), note=source("压暗、浓郁、阴影偏冷高光偏暖的暗调电影感"),
           ops=dict(exposure=-0.3, contrast=0.35, highlights=-0.4, saturation=0.05,
                    split={"shadow": [205, 0.4], "highlight": [30, 0.35]}, vignette=-0.4,
                    hsl={"Red": [0, 0.15, -0.1], "Orange": [0, 0.1, 0]})),
-    Style(source("梦核"), note=source("柔光、低反差、粉青色调，像记忆里的画面"),
+    Style(source("柔光"), note=source("柔光、低反差、粉青色调，像记忆里的画面"),
           ops=dict(fade=0.1, contrast=-0.4, glow=0.35, saturation=-0.15,
                    split={"shadow": [185, 0.3], "highlight": [330, 0.3]}, exposure=0.15)),
+    Style(source("霓虹夜色"), note=source("冷蓝的暗部，灯光带一圈红晕，适合夜景"),
+          ops=dict(temp=-0.8, contrast=0.2, vibrance=0.15, halation=1.0, grain=0.25,
+                   split={"shadow": [195, 0.5], "highlight": [195, 0.1]},
+                   hsl={"Green": [30, -0.2, 0], "Orange": [0, -0.1, 0.05]})),
+    Style(source("黑金"), note=source("只留下金色的灯光，其余接近黑白，适合城市夜景"),
+          ops=dict(contrast=0.3, clarity=0.2, exposure=-0.05, keep_hue=[35, 40],
+                   hsl={"Red": [18, -0.1, 0], "Orange": [6, 0.15, 0.1], "Yellow": [-14, 0, 0.05]},
+                   split={"highlight": [40, 0.25]})),
+    Style(source("冷峻"), note=source("高反差、低饱和、质感硬朗，像留银冲洗的电影"),
+          ops=dict(saturation=-0.5, contrast=0.45, clarity=0.25, grain=0.3, split={"shadow": [215, 0.12]})),
     Style(source("黑白"), note=source("橙色滤镜式黑白，天空更深、肤色更亮"),
           ops=dict(bw=[0.35, 0.55, 0.10], contrast=0.25, grain=0.2)),
 ]
+
+
+# 改过名的内置风格。旧项目和旧记录里还存着原来的名字，读取时换成现在的。
+RENAMED = {"倾城": "暗调", "梦核": "柔光"}
 
 
 def builtin(name: str) -> Style:

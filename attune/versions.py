@@ -24,6 +24,16 @@ def ensure(rec: dict) -> dict:
     return rec
 
 
+def current_names(rec: dict) -> dict:
+    """内置风格改过名：把旧项目里的旧名换成现在的。"""
+    from .styles import RENAMED
+    for v in rec.get("versions") or []:
+        for e in (v.get("default"), *(v.get("edits") or {}).values()):
+            if e and e.get("style") in RENAMED:
+                e["style"] = RENAMED[e["style"]]
+    return rec
+
+
 def get(rec: dict, vid: str | None = None) -> dict:
     ensure(rec)
     vid = vid or rec["active_version"]

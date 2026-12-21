@@ -144,7 +144,8 @@ class App:
 
     def find_style(self, name: str):
         from .sharing import load_styles
-        from .styles import BUILTIN
+        from .styles import BUILTIN, RENAMED
+        name = RENAMED.get(name, name)
         for s in list(BUILTIN) + load_styles(self.profile):
             if s.name == name:
                 return s
