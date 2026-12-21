@@ -21,3 +21,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["attune*"]
+
+[tool.setuptools.package-data]
+attune = ["web/*"]
