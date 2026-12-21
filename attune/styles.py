@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -37,12 +39,20 @@ class Style:
 # ---------------------------------------------------------------- 基础运算
 
 def _lin(x):
-    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+    y = x + 0.055
+    y /= 1.055
+    np.power(y, 2.4, out=y)
+    np.copyto(y, x / 12.92, where=x <= 0.04045)
+    return y
 
 
 def _srgb(x):
     x = np.clip(x, 0, 1)
-    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)
+    y = x ** (1 / 2.4)
+    y *= 1.055
+    y -= 0.055
+    np.copyto(y, 12.92 * x, where=x <= 0.0031308)
+    return y
 
 
 def _luma(x):
@@ -207,43 +217,174 @@ def wb_from_patch(rgb_mean) -> tuple[float, float]:
     return float(np.clip(t, -2, 2)), float(np.clip(tint, -2, 2))
 
 
-def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
-    """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。"""
-    x = x.astype(np.float32)
-    if o.get("denoise") or o.get("denoise_color"):              # 降噪放在最前面：先去噪再调反差
-        x = _denoise(x, max(0.0, o.get("denoise", 0.0)), max(0.0, o.get("denoise_color", 0.0)))
-    if o.get("exposure") or o.get("temp") or o.get("tint"):
-        lin = _lin(x) * 2 ** o.get("exposure", 0.0)               # 档
-        t, g = o.get("temp", 0.0), o.get("tint", 0.0)             # -1..1：暖 / 品红
-        lin = lin * np.array([2 ** (0.25 * t), 2 ** (-0.25 * g), 2 ** (-0.25 * t)], np.float32)
-        x = _srgb(lin).astype(np.float32)
-    if o.get("dehaze"):                                            # -1..1
-        x = _dehaze(x, float(o["dehaze"])).astype(np.float32)
-    if o.get("highlights") or o.get("shadows"):
-        L = _luma(x)[..., None]
-    for key, lo, hi, sign in (("highlights", 0.5, 1.0, 1), ("shadows", 0.0, 0.5, 1)):
-        v = o.get(key, 0.0)                                       # -1..1
-        if v:
-            m = np.clip((L - lo) / (hi - lo), 0, 1) if key == "highlights" else np.clip((hi - L) / (hi - lo), 0, 1)
-            x = x + v * 0.25 * m * (1 - x if v > 0 else x)
-    if o.get("whites") or o.get("blacks") or o.get("fade"):
-        bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)    # fade：抬黑（胶片感）
-        wh = 1 + 0.06 * o.get("whites", 0.0)
-        x = bk + (wh - bk) * x
-    if o.get("contrast"):                                          # -1..1
-        c = o["contrast"]
-        s = 1 / (1 + np.exp(-(x - 0.5) * (4 + 6 * abs(c))))
-        s0, s1 = 1 / (1 + np.exp((4 + 6 * abs(c)) / 2)), 1 / (1 + np.exp(-(4 + 6 * abs(c)) / 2))
-        s = (s - s0) / (s1 - s0)
-        x = x + abs(c) * (s - x) if c > 0 else x + abs(c) * 0.5 * (0.5 - x) * (1 - np.abs(2 * x - 1))
-    if "curve" in o:                                               # [[x, y], ...] 0..1
-        lut = curve_lut(o["curve"])
-        x = lut[np.clip(np.rint(np.clip(x, 0, 1) * 1023), 0, 1023).astype(np.int32)]
+# 多个预览和导出共用线程上限。每个任务只写自己的连续几行。
+_workers = ThreadPoolExecutor(max_workers=4)
+
+
+def _by_rows(x, adjust):
+    rows = max(1, 81920 // max(1, x.shape[1]))
+    if len(x) <= rows:
+        adjust(slice(None))
+    else:
+        list(_workers.map(adjust, (slice(i, i + rows) for i in range(0, len(x), rows))))
+
+
+def _expose(x, o):
+    # 保留两次乘法的舍入顺序，否则后续曲线可能选到相邻一档。
+    lin = _lin(x)
+    if o.get("exposure"):
+        lin = lin * 2 ** o["exposure"]
+    t, g = o.get("temp", 0.0), o.get("tint", 0.0)
+    if t:
+        lin[..., 0] *= np.float32(2 ** (0.25 * t))
+        lin[..., 2] *= np.float32(2 ** (-0.25 * t))
+    if g:
+        lin[..., 1] *= np.float32(2 ** (-0.25 * g))
+    x[:] = _srgb(lin)
+
+
+def _contrast(x, c):
+    if c < 0:
+        return x + abs(c) * 0.5 * (0.5 - x) * (1 - np.abs(2 * x - 1))
+    k = 4 + 6 * c
+    s = (0.5 - x) * k
+    np.exp(s, out=s)
+    s += 1
+    np.reciprocal(s, out=s)
+    # 两端归一化保留原来的双精度，直到曲线取整。
+    s0, s1 = 1 / (1 + np.exp(k / 2)), 1 / (1 + np.exp(-k / 2))
+    s = s - s0
+    s /= s1 - s0
+    s -= x
+    s *= c
+    s += x
+    return s
+
+
+def _curves(o):
+    # 总曲线和单通道曲线串联时，在 1024 个表项上完成第二次查表。
+    base = curve_lut(o["curve"]) if "curve" in o else None
+    channels = {}
     for ch, key in enumerate(("curve_r", "curve_g", "curve_b")):
         if key in o:
             lut = curve_lut(o[key])
-            x[..., ch] = lut[np.rint(np.clip(x[..., ch], 0, 1) * 1023).astype(np.int32)]
-    np.clip(x, 0, 1, out=x)
+            channels[ch] = lut if base is None else lut[np.rint(base * 1023).astype(np.int32)]
+    if base is not None:
+        if not channels:
+            return {None: base}
+        for ch in range(3):
+            channels.setdefault(ch, base)
+    return channels
+
+
+def _basic(x, o):
+    """按原顺序完成降噪、曝光和白平衡、去雾、明暗调整与曲线。"""
+    light = o.get("exposure") or o.get("temp") or o.get("tint")
+    denoise = o.get("denoise") or o.get("denoise_color")
+    whole = denoise or o.get("dehaze")
+    if whole:
+        x = x.astype(np.float32)
+    if denoise:
+        x = _denoise(x, max(0.0, o.get("denoise", 0.0)), max(0.0, o.get("denoise_color", 0.0)))
+    if o.get("dehaze"):  # 去雾需要整图统计，不能和前后步骤一起分块。
+        if light:
+            _by_rows(x, lambda rows: _expose(x[rows], o))
+            light = False
+        x = _dehaze(x, float(o["dehaze"])).astype(np.float32, copy=False)
+    high, low = o.get("highlights"), o.get("shadows")
+    levels = o.get("whites") or o.get("blacks") or o.get("fade")
+    if levels:
+        bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)
+        wh = 1 + 0.06 * o.get("whites", 0.0)
+    contrast = o.get("contrast")
+    curves = _curves(o)
+
+    # 降噪、去雾已有私有副本。其余情况分块复制，绝不写调用者的数组。
+    result = x if whole and x.dtype == np.float32 else np.empty(x.shape, np.float32)
+
+    def adjust(rows):
+        block = result[rows]
+        if result is not x:
+            block[:] = x[rows]
+        y = block
+        if light:
+            _expose(y, o)
+        if high or low:
+            L = _luma(y)
+            for v, direction in ((high, 2), (low, -2)):
+                if v:
+                    m = np.clip((L - 0.5) * direction, 0, 1)
+                    # 参数可能是双精度标量，保留计算结果的精度直到曲线取整。
+                    y = y + (v * 0.25 * m)[..., None] * (1 - y if v > 0 else y)
+        if levels:
+            y = bk + (wh - bk) * y
+        if contrast:
+            y = _contrast(y, contrast)
+        np.clip(y, 0, 1, out=y)
+        for ch, lut in curves.items():
+            a = y if ch is None else y[..., ch]
+            a *= 1023
+            np.rint(a, out=a)
+            a[:] = lut[a.astype(np.int32)]
+        if y is not block:
+            block[:] = y
+
+    _by_rows(x, adjust)
+    return result
+
+
+def _vignette(h, w):
+    # 横纵坐标各存一条，靠广播得到半径。
+    dx = (np.arange(w, dtype=np.float32) - w / 2) / (w / 2)
+    dy = (np.arange(h, dtype=np.float32) - h / 2) / (h / 2)
+    r = dy[:, None] ** 2 + dx ** 2
+    r *= 0.5
+    np.sqrt(r, out=r)
+    r -= 0.3
+    np.maximum(r, 0, out=r)
+    r *= r
+    r *= 1.5
+    return r
+
+
+def _grain(h, w):
+    n = np.random.default_rng(0).normal(0, 1, (h, w)).astype(np.float32)
+    return cv2.GaussianBlur(n, (0, 0), 0.7)
+
+
+@lru_cache(maxsize=4)
+def _preview_mask(make, h, w):
+    mask = make(h, w)
+    mask.flags.writeable = False
+    return mask
+
+
+def _finish(x, vignette, grain):
+    h, w = x.shape[:2]
+    # 最多缓存四张单通道预览蒙版（合计不超过 32 MiB），不保留导出大图。
+    def mask(make):
+        return _preview_mask(make, h, w) if h * w <= 2 * 1024 ** 2 else make(h, w)
+
+    falloff = mask(_vignette) if vignette else None
+    noise = mask(_grain) if grain else None
+
+    def adjust(rows):
+        y = x[rows]
+        if vignette:
+            scale = 1 + vignette * falloff[rows]
+            for ch in range(3):
+                y[..., ch] *= scale
+        if grain:
+            amount = grain * 0.08 * noise[rows] * (1 - np.abs(2 * _luma(y) - 1))
+            for ch in range(3):
+                y[..., ch] += amount
+
+    _by_rows(x, adjust)
+
+
+def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
+    """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。"""
+    x = _basic(x, o)
     if o.get("texture"):                                           # -1..1：细小纹理（皮肤、树叶、石头）
         x = np.clip(_local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False), 0, 1)
     if o.get("clarity"):                                           # -1..1：中间调的大块反差
@@ -252,11 +393,19 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         h = _hsv(x)
         if "hsl" in o:                                             # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
             _adjust_hsl(h, o["hsl"])
-        if o.get("vibrance"):                                      # 低饱和的颜色加得多
-            h[..., 1] = np.clip(h[..., 1] * (1 + o["vibrance"] * (1 - h[..., 1])), 0, 1)
-        if o.get("saturation") is not None and o.get("saturation") != 0:
-            h[..., 1] = np.clip(h[..., 1] * (1 + o["saturation"]), 0, 1)
-        x = _rgb(h)
+        vibrance, saturation = o.get("vibrance"), o.get("saturation")
+        if vibrance or saturation:
+            def adjust(rows):
+                s = h[rows, :, 1]
+                if vibrance:  # 低饱和的颜色加得多
+                    s *= 1 + vibrance * (1 - s)
+                    np.clip(s, 0, 1, out=s)
+                if saturation:
+                    s *= 1 + saturation
+                    np.clip(s, 0, 1, out=s)
+
+            _by_rows(h, adjust)
+        x = cv2.cvtColor(h, cv2.COLOR_HSV2RGB, dst=x)
     if "split" in o or o.get("grade"):
         for block in _blocks(x):
             if "split" in o:                                       # 分离色调：{"shadow": [色相, 强度], "highlight": [...], "balance": -1..1}
@@ -278,16 +427,8 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
         np.subtract(1, x, out=x)
     if o.get("bw"):
         x = np.repeat(x[..., None], 3, -1)
-    if o.get("vignette"):                                          # -1..1，负 = 压暗四角
-        hh, ww = x.shape[:2]
-        yy, xx = np.mgrid[0:hh, 0:ww]
-        r = np.hypot((xx - ww / 2) / (ww / 2), (yy - hh / 2) / (hh / 2)) / np.sqrt(2)
-        x = x * (1 + o["vignette"] * np.clip(r - 0.3, 0, 1) ** 2 * 1.5)[..., None]
-    if o.get("grain"):                                             # 0..1，固定种子 = 同一张图每次结果相同
-        rng = np.random.default_rng(0)
-        n = cv2.GaussianBlur(rng.normal(0, 1, x.shape[:2]).astype(np.float32), (0, 0), 0.7)
-        L = _luma(x)[..., None]
-        x = x + o["grain"] * 0.08 * n[..., None] * (1 - np.abs(2 * L - 1))
+    if o.get("vignette") or o.get("grain"):
+        _finish(x, o.get("vignette"), o.get("grain"))
     return np.clip(x, 0, 1, out=x).astype(np.float32, copy=False)
 
 
