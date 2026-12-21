@@ -258,13 +258,14 @@ class Picture:
 
     def alpha(self, m, problems: list | None = None) -> np.ndarray:
         """problems：收集算不出来的部分，返回给界面说明；这些部分当作没有。"""
-        a = None
+        a, missing = None, False
         for p in m["parts"]:
             if not p["on"]:
                 continue
             try:
                 b = self.part(p)
             except Unavailable as e:
+                missing = True
                 if problems is not None:
                     problems.append(dict(mask=m["id"], part=p["id"], error=str(e)))
                 if p["mode"] == "int" or p["mode"] == "add" and a is None:
@@ -280,6 +281,8 @@ class Picture:
                 a = a * b
         if a is None:
             return np.zeros(self.full.shape[:2], np.float32)
+        if missing and a.max() <= 0:
+            return a                 # 什么都没识别到时，反选也不能变成整张照片
         return 1 - a if m["invert"] else a
 
 

@@ -170,6 +170,8 @@ class SyncJob(Job):
             app.profile.log("sync", project=self.pid, src=self.src, n=len(out), said=self.state["said"])
             self.state.update(stage=source("完成"))
         except Exception as ex:
+            from . import feedback
+            feedback.note(ex, "sync")
             self.state.update(stage=source("出错"), error=str(ex))
 
 

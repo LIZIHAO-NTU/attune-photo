@@ -186,6 +186,8 @@ class NineJob(Job):
                               captions=captions([meta[i]["shot_time"] or "" for i in order],
                                                 [tone(x) for x in shown], len(order)))
         except Exception as e:
+            from . import feedback
+            feedback.note(e, "nine")
             self.state.update(stage=source("出错"), error=str(e))
 
 

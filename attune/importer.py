@@ -104,4 +104,6 @@ class ImportJob(Job):
             rec = self.app.create_project(where, args, name, str(self.folder), manual_notice=notice)
             self.state.update(stage=source("完成"), project=rec["id"], n=len(rec["shots"]))
         except Exception as e:  # 界面上显示原因，不让线程悄悄死掉
+            from . import feedback
+            feedback.note(e, "import")
             self.state.update(stage=source("出错"), error=str(e))

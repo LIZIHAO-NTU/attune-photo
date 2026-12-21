@@ -183,6 +183,33 @@ function segMove(id,k){const el=document.getElementById(id);if(!el)return;SEGPOS
  el.querySelectorAll('button').forEach((b,i)=>{b.classList.toggle('on',i===k);b.setAttribute('aria-checked',i===k);b.tabIndex=i===k?0:-1})}
 function setTheme(t){localStorage.setItem('theme',t);document.documentElement.dataset.theme=t;segMove('tnav',THEMES().findIndex(x=>x[0]===t))}
 const themeBar=()=>segS('tnav',THEMES().map(([k,n,c])=>[k,`<i aria-hidden="true" style="background:${c}"></i>${n}`]),curTheme(),t("界面配色"),'setTheme');
+// ---- 反馈：内容全部看得见、能改，由用户自己发出去 ----
+const JSERR=[];
+const hidePaths=s=>String(s).replace(/[A-Za-z]:[\\/][^\n"']*|\/(?:Users|home|Volumes)\/[^\n"']*/g,'…').slice(0,160);
+addEventListener('error',e=>{JSERR.push(`page: ${hidePaths(e.message)} @ ${String(e.filename||'').split('/').pop().split('?')[0]}:${e.lineno}`);if(JSERR.length>8)JSERR.shift()});
+addEventListener('unhandledrejection',e=>{JSERR.push('page: '+hidePaths(e.reason&&e.reason.message||e.reason));if(JSERR.length>8)JSERR.shift()});
+let FB={};
+async function feedbackOpen(){const back=dialogOpener();let r;try{r=await api('/api/feedback')}catch{r={info:'',github:'',email:''}}
+ FB=r;const kinds=[['bug',t("遇到问题")],['idea',t("想要的功能")],['taste',t("推荐或颜色不合心意")]],d=JSON.parse(localStorage.getItem('fb_draft')||'{}');
+ showM(`<h2>${t("反馈")}</h2><p class="mut">${t("写好后由你自己发出去。程序不会联网，也不会自动发送任何东西。")}</p>
+  <p>${kinds.map(([k,n],i)=>`<label style="margin-right:14px"><input type="radio" name="fbk" value="${k}" ${(d.kind||'bug')===k?'checked':''} onchange="fbKeep()"> ${n}</label>`).join('')}</p>
+  <p><textarea id="fbT" rows="6" maxlength="4000" aria-label="${t("反馈内容")}" placeholder="${t("当时在做什么？希望是什么样？实际是什么样？")}" oninput="fbKeep()">${esc(d.text)}</textarea></p>
+  <p><label><input type="checkbox" id="fbO" checked onchange="$('#fbI').hidden=!this.checked"> ${t("附上诊断信息（下面就是全部内容，可以直接改）")}</label></p>
+  <textarea id="fbI" class="mono" rows="6" aria-label="${t("诊断信息")}">${esc([r.info,...JSERR].filter(Boolean).join('\n'))}</textarea>
+  <p class="mut small">${t("只有软件版本、系统和出错的代码位置，没有照片、文件名、文件夹路径和你的名字。")}</p>
+  <p><button class="primary" onclick="fbCopy()">${t("复制全部")}</button> <button onclick="fbSave()">${t("存成文件")}</button>
+   ${r.email?`<button onclick="fbSend('email')">${t("写邮件")}</button>`:''} ${r.github?`<button onclick="fbSend('github')">${t("到 GitHub 提交（公开）")}</button>`:''} <button onclick="closeM()">${t("关闭")}</button></p>
+  <p id="fbM" role="status" class="small"></p>`,'#fbT',back)}
+const fbKind=()=>$('#mb input[name=fbk]:checked');
+const fbKeep=()=>localStorage.setItem('fb_draft',JSON.stringify({kind:fbKind().value,text:$('#fbT').value}));
+const fbTitle=()=>`[Attune] ${fbKind().parentNode.textContent.trim()}`;
+const fbText=()=>[fbTitle(),$('#fbT').value.trim(),$('#fbO').checked?$('#fbI').value.trim():''].filter(Boolean).join('\n\n');
+const fbSaid=x=>{$('#fbM').textContent=x};
+async function fbCopy(){const x=fbText();try{await navigator.clipboard.writeText(x);fbSaid(t("已复制，粘贴到微信、邮件或任何地方发给我们就行。"))}
+ catch{$('#fbO').checked=true;$('#fbI').hidden=false;$('#fbI').value=x;$('#fbI').focus();$('#fbI').select();fbSaid(t("浏览器不让直接复制。内容已经选中，按 Ctrl+C 复制。"))}}
+function fbSave(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([fbText()],{type:'text/plain'}));a.download='attune-feedback.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);fbSaid(t("已存到浏览器的下载文件夹：attune-feedback.txt"))}
+function fbSend(way){const [title,...rest]=fbText().split('\n\n'),body=enc(rest.join('\n\n').slice(0,1500));
+ window.open(way==='email'?`mailto:${FB.email}?subject=${enc(title)}&body=${body}`:`https://github.com/${FB.github}/issues/new?title=${enc(title)}&body=${body}`,'_blank','noopener')}
 let HOME=null, HQ='';
 async function home(){PAGE='home';NJ=null;route('');
  HOME=await api('/api/projects'); if(!HOME.experience){askExp();}
@@ -191,7 +218,7 @@ function renderHome(){
  const d=HOME;
  put($('#app'),`<header><h1><img class="logo" src="/web/icon.svg" alt="">${t("同调")} <span class="mut" lang="en" ${LANG==="zh"?"":"hidden"} style="font-size:.7em;font-weight:400">Attune Photo</span></h1>
  <input class="search" id="hq" placeholder="${t("搜索项目、日期、相机参数…")}" aria-label="${t("搜索项目")}" value="${esc(HQ)}" oninput="HQ=this.value;rolls()">
- <span class="grow"></span>${themeBar()}<button onclick="profOpen()" title="${t("切换使用者、偏好档位、分享")}">${t("档案：{profile}",{profile:esc(d.profile)})}</button></header>
+ <span class="grow"></span>${themeBar()}<button onclick="profOpen()" title="${t("切换使用者、偏好档位、分享")}">${t("档案：{profile}",{profile:esc(d.profile)})}</button><button onclick="feedbackOpen()">${t("反馈")}</button></header>
  <div class="home"><div class="drop">
   <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
   <b style="font-size:16px">${t("放进新的一卷")}</b><span class="mut" style="font-size:12px">${t("导入一个文件夹的照片")}<br>${t("只分析你选的照片，原图不动")}</span>
@@ -230,7 +257,7 @@ async function impGo(){const current=modalCurrent(),r=await api('/api/import',{f
     ${s.skipped_total>s.skipped.length?`<p>${t("这里只列出前 {n} 个文件。",{n:s.skipped.length})}</p>`:''}</details>
     <p><button id="impDone" class="primary">${t("打开项目")}</button></p>`);
    $('#impDone').onclick=()=>{openP(s.project,current)};return}
-  if(jobStatus(s)==='error'){renderM(`<h2>${t("导入没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">${t("知道了")}</button></p>`);return}
+  if(jobStatus(s)==='error'){renderM(`<h2>${t("导入没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
   renderM(`<h2>${t("正在导入…")}</h2><p>${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}</p><p class="mut">${t("第一次分析每张照片要一点时间，之后会很快。")}</p>`);setTimeout(poll,800)};poll()}
 function migOpen(){showM(`<h2>${t("从老照片学习")} <span class="q" ${action(t("从老照片学习说明"))} onclick="event.stopPropagation();helpM('migrate')">?</span></h2>
  <p>${t("如果你以前就有「相机原片」和「修好的成片」，指给我这两个文件夹，就能直接学到你的选片和调色习惯，不用从零做题。")}</p>
@@ -246,7 +273,7 @@ async function migGo(){const current=modalCurrent(),r=await api('/api/migrate',{
   if(!current())return;
   if(jobStatus(s)==='done'){const x=s.result;renderM(`<h2>${t("学好了")}</h2><p>${t("原片 {cards} 张，成片 {finals} 张，其中 {matched} 张原片找到了对应的成片。",{cards:x.cards,finals:x.finals,matched:x.matched})}</p>
    <p>${esc(x.head)}</p>${x.color?`<p>${esc(x.color)}</p>`:''}<p class="mut">${t("以后导入新照片时会自动用上。你在界面里的每次增删也会继续让它更懂你。")}</p><p><button onclick="closeM();home()">${t("好")}</button></p>`);return}
-  if(jobStatus(s)==='error'){renderM(`<h2>${t("没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">${t("知道了")}</button></p>`);return}
+  if(jobStatus(s)==='error'){renderM(`<h2>${t("没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
   renderM(`<h2>${t("正在学习…")}</h2><p>${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}</p><p class="mut">${t("可以先去做别的，关掉这个窗口也会在后台继续（不要关闭程序）。")}</p><p><button onclick="closeM()">${t("放到后台")}</button></p>`);setTimeout(poll,1000)};poll()}
 async function reviewOpen(){const back=dialogOpener();const r=await api('/api/review?project='+encodeURIComponent(P.id));
  modal(`<h2>${t("拍摄复盘 · {name}",{name:esc(P.name)})}</h2>${r.sections.map(s=>`<p><b>${esc(s.title)}</b></p>${s.lines.map(l=>`<p class="mut" style="margin:.2em 0 .2em 1em">${esc(l)}</p>`).join('')}`).join('')}
@@ -704,7 +731,7 @@ async function lookSync(){const back=dialogOpener(),tg=P.selected.filter(i=>i!==
    if(p.error)return modal(`<p>${t("同步完成，刷新项目失败。{error}",{error:esc(p.error)})}</p>`);
    if(p.active_version!==version)return modal(`<p>${t("同步完成，当前调色版本已变更，请重新打开项目查看结果。")}</p>`);
    Object.assign(P,p);renderM(`<h2>${t("同步好了")}</h2>${said}<p>${t("{done} 张已同步（裁剪不同步，每张保留自己的）。每张都可以再单独微调。",{done:s.done})}</p><p><button onclick="closeM()">${t("好")}</button></p>`);return}
-  if(jobStatus(s)==='error'){renderM(`<h2>${t("没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">${t("知道了")}</button></p>`);return}
+  if(jobStatus(s)==='error'){renderM(`<h2>${t("没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
   renderM(`<h2>${t("同步中…")}</h2>${said}<p>${s.done} / ${s.total}</p>`);setTimeout(poll,600)};poll()}
 // ---- 看原片、左右对比 ----
 function hold(on){if(!E||E.tool==='crop')return;const st=$('#stage');if(!st)return;st.classList.toggle('hold',on);$('#bhold').classList.toggle('on',on)}
@@ -932,8 +959,8 @@ function xEg(){const it=P.items.find(t=>t.id===P.selected[0])||{},n=it.name||'DS
  return ({stem:safeName(n),date:safeName(d+'_'+n),seq:safeName(P.name)+'_001',custom:safeName(X.prefix||P.name)+'_001'})[X.naming]+ext}
 function xRun(){const j=X.job;
  if(j&&j.state){const s=j.state;
-  if(jobStatus(s)==='done'){const ls=s.long_side;return `<p><b>${t("导出完成")}</b>${t("：{done} 张{m}{k}",{done:s.done,m:ls?t("，长边 {n} 像素",{n:ls[0]===ls[1]?ls[0]:ls.join('–')}):'',k:s.copied?t("；复制了 {copied} 个原片文件",{copied:s.copied}):''})}</p><p class="mut small">${esc(s.folder)}</p><p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button><button onclick="X.job=null;xSide()">${t("再导出一次")}</button></p>`}
-  if(jobStatus(s)==='error')return `<p style="color:var(--rej)">${t("没有完成：{error}",{error:esc(s.error)})}</p><p><button onclick="X.job=null;xSide()">${t("知道了")}</button></p>`;
+  if(jobStatus(s)==='done'){const ls=s.long_side;return `<p><b>${t("导出完成")}</b>${t("：{done} 张{m}{k}",{done:s.done,m:ls?t("，长边 {n} 像素",{n:ls[0]===ls[1]?ls[0]:ls.join('–')}):'',k:s.copied?t("；复制了 {copied} 个原片文件",{copied:s.copied}):''})}</p><p class="mut small">${esc(s.folder)}</p>${s.mask_lost_total?`<p class="small warnt">${t("有 {n} 张照片的蒙版没识别到要选的东西，那部分没有调整：{list}",{n:s.mask_lost_total,list:esc(s.mask_lost.join(t("、")))+(s.mask_lost_total>s.mask_lost.length?'…':'')})}</p>`:''}<p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button><button onclick="X.job=null;xSide()">${t("再导出一次")}</button></p>`}
+  if(jobStatus(s)==='error')return `<p style="color:var(--rej)">${t("没有完成：{error}",{error:esc(s.error)})}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="X.job=null;xSide()">${t("知道了")}</button></p>`;
   return `<p>${t("正在导出… {done} / {m}",{done:s.done,m:s.total||P.selected.length})}</p><div class="bar"><i style="width:${s.total?100*s.done/s.total:0}%"></i></div>`}
  return `<button class="primary full" style="padding:9px" ${P.selected.length&&xHasOutput()?'':'disabled'} onclick="xGo()">${t("导出 {n} 张",{n:P.selected.length})}</button><p class="mut small" id="xmsg"></p>`}
 async function xGo(){if(!xHasOutput())return;const p=xPlan(),plans=XP,project=P;

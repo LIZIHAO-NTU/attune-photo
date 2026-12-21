@@ -934,6 +934,9 @@ def make_handler(app: App):
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     return self._send(200, app.mask_image(int(u.path.split("/")[2]), q["m"][0], q["k"][0], q.get("p", [None])[0],
                                                           max(200, min(1400, int(q.get("w", ["1000"])[0]))), c), "image/png", no_cache=True)
+                if u.path == "/api/feedback":
+                    from . import feedback
+                    return self._json(dict(info=feedback.info(app, i18n.language.get()), github=feedback.GITHUB, email=feedback.EMAIL))
                 if u.path == "/api/mask/kinds":
                     return self._json(app.finder.kinds())
                 if u.path == "/api/mask/sample":
@@ -974,6 +977,8 @@ def make_handler(app: App):
             except KeyError as e:
                 self._json({"error": t("缺少或无法识别的参数：{e}", e=e)}, 400)
             except Exception as e:
+                from . import feedback
+                feedback.note(e, u.path.split("/")[1])
                 self._json({"error": str(e)}, 500)
 
         def do_POST(self):
@@ -1200,6 +1205,8 @@ def make_handler(app: App):
             except KeyError as e:
                 self._json({"error": t("缺少或无法识别的参数：{e}", e=e)}, 400)
             except Exception as e:
+                from . import feedback
+                feedback.note(e, u.path.split("/")[1])
                 self._json({"error": str(e)}, 500)
     return H
 

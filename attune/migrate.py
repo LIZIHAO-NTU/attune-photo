@@ -83,6 +83,8 @@ class MigrateJob(Job):
                                  kept=res["kept"], matched=res["matched"])
             self.state.update(stage=source("完成"), result=res)
         except Exception as e:
+            from . import feedback
+            feedback.note(e, "migrate")
             self.state.update(stage=source("出错"), error=str(e))
 
     def _learn_head(self, cat, res, scope):

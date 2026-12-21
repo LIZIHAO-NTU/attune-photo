@@ -60,6 +60,7 @@ def test_unavailable_part_never_selects_everything():
     pic = M.Picture(_photo(), FIND)
     assert pic.alpha(_mask(dict(kind="person")), problems).max() == 0
     assert problems and problems[0]["error"]
+    assert pic.alpha(_mask(dict(kind="person"), invert=True)).max() == 0
     assert pic.alpha(_mask(DOT, dict(kind="person", mode="int"))).max() == 0
     assert np.abs(pic.alpha(_mask(DOT, dict(kind="person", mode="sub"))) - pic.alpha(_mask(DOT))).max() == 0
 

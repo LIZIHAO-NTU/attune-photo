@@ -22,6 +22,7 @@ from PIL import Image, UnidentifiedImageError
 
 from . import geometry as G
 from . import outfmt
+from . import feedback
 from . import versions as V
 from .i18n import source, t
 from .exportfiles import atomic_output
@@ -169,6 +170,7 @@ class ExportJob(Job):
         self.out_dir = self.folder / t("成片/") if both else self.folder
         self.orig_dir = self.folder / t("原片/") if both else self.folder
         self.state = dict(stage=source("排队中"), done=0, total=0, error=None, folder=str(self.folder))
+        self.lost = []               # 有蒙版没识别出来的照片
         super().__init__()
 
     def _name(self, k: int, r: dict, ov: dict, rec: dict) -> str:
@@ -209,7 +211,10 @@ class ExportJob(Job):
             x = apply_delta(x, np.asarray(ov["delta"], np.float32))
         if c and c.get("masks"):
             from . import masks as M
-            x = M.apply(x, c["masks"], full, geo, app.finder)
+            lost = []
+            x = M.apply(x, c["masks"], full, geo, app.finder, lost)
+            if lost:
+                self.lost.append(row["stem"])
         del full
         if c and c["style"] != "本色":
             try:
@@ -315,8 +320,9 @@ class ExportJob(Job):
             if sizes:
                 longs = sorted(max(s) for s in sizes)
                 self.state.update(long_side=[longs[0], longs[-1]])
-            self.state.update(copied=copied)
+            self.state.update(copied=copied, mask_lost=self.lost[:10], mask_lost_total=len(self.lost))
             app.profile.log("export", project=self.pid, n=len(sel), fmt=self.fmt, originals=self.originals)
             self.state.update(stage=source("完成"))
         except Exception as e:
+            feedback.note(e, "export")
             self.state.update(stage=source("出错"), error=str(e))
