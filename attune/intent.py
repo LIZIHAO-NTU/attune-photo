@@ -21,7 +21,8 @@ FREE = ("exposure", "temp", "tint", "contrast", "saturation")
 _LIMIT = {"exposure": 2.0, "temp": 1.0, "tint": 1.0, "contrast": 1.0, "saturation": 0.8}
 # 目标里「和 A 调完后一样」的比重（其余是「和 A 变化幅度一样」）
 # 在开发者 120 对真实修图上扫过：0.7 时只有 27% 比照搬参数更接近真实修图，0.2 / 0 时约 43%（见待办文档）
-W_ABS = {"L": 0.2, "a": 0.2, "b": 0.2, "contrast": 0.0, "chroma": 0.0}
+# 同场景 120 对再测：拉齐越多越差（0 → 53%，1.0 → 23%），所以实验选项只搬变化量。
+W_ABS = {"L": 0.0, "a": 0.0, "b": 0.0, "contrast": 0.0, "chroma": 0.0}
 _SCALE = {"L": 1.0, "a": 1.0, "b": 1.0, "contrast": 1.0, "chroma": 1.0}
 
 
@@ -87,12 +88,37 @@ def sync(a_before: np.ndarray, a_ops: dict, b_before: np.ndarray, unify: float =
     return fit_ops(sb, targets(mb, ma, ma_after, unify), start={**creative, **{k: a_ops[k] for k in FREE if k in a_ops}})
 
 
+def _clip(x: np.ndarray) -> tuple[float, float]:
+    y = x.mean(axis=2)
+    return float((y > 0.97).mean()), float((y < 0.03).mean())
+
+
+def guard(a_before: np.ndarray, a_ops: dict, b_before: np.ndarray, tol: float = 0.02) -> dict:
+    """以「照搬参数」为基础（开发者自己的修图习惯最接近照搬），只在照搬会让 B 的高光冲爆或暗部死黑
+    明显多于 A 调完时，才把 B 的曝光往回收。"""
+    sa, sb = small(a_before), small(b_before)
+    hi_a, lo_a = _clip(apply_ops(sa, a_ops))
+    ops = dict(a_ops)
+    for _ in range(12):
+        hi_b, lo_b = _clip(apply_ops(sb, ops))
+        e = ops.get("exposure", 0.0)
+        if hi_b > hi_a + tol and e > -_LIMIT["exposure"]:
+            ops["exposure"] = e - 0.15
+        elif lo_b > lo_a + tol and e < _LIMIT["exposure"]:
+            ops["exposure"] = e + 0.15
+        else:
+            break
+    return ops
+
+
 class SyncJob:
     """后台把一张照片的调整按意图同步到其他照片，结果写进当前调色版本。"""
 
-    def __init__(self, app, pid: str, src: int, targets: list[int]):
+    def __init__(self, app, pid: str, src: int, targets: list[int], adapt: bool = False):
+        """adapt=False（默认）：照搬参数。在开发者 240 对真实修图上，照搬最接近本人的修法；
+        按意图适配是实验选项（见待办文档里的评测）。"""
         import threading
-        self.app, self.pid, self.src = app, pid, int(src)
+        self.app, self.pid, self.src, self.adapt = app, pid, int(src), adapt
         self.targets = [int(t) for t in targets if int(t) != int(src)]
         self.state = dict(stage="理解你的调整", done=0, total=len(self.targets), error=None, said=[])
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -117,8 +143,8 @@ class SyncJob:
             self.state.update(said=explain(a0, tweak), stage="同步")
             out = {}
             for k, sid in enumerate(self.targets):
-                out[sid] = dict(style=style, strength=strength, tweak=sync(a0, tweak, self._base(sid, style, strength)),
-                                synced_from=self.src)
+                t = sync(a0, tweak, self._base(sid, style, strength)) if self.adapt else dict(tweak)
+                out[sid] = dict(style=style, strength=strength, tweak=t, synced_from=self.src, adapted=self.adapt)
                 self.state.update(done=k + 1)
             from .server import _LOCK
             with _LOCK:                                     # 写回时重新读一次，避免覆盖期间别的改动

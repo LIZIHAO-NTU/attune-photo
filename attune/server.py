@@ -387,7 +387,7 @@ const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const HELP={
  versions:`<h2>调色版本</h2><p>同一组照片可以调好几套颜色，例如一套「本色」给自己存档，一套「电影感」发朋友圈。每一套各自记住每张照片的调整，互不覆盖；导出时选导出哪一套。</p><p>点名字切换；双击可以改名或删除；点「＋」新建。</p>`,
- sync:`<h2>按意图同步</h2><p>普通的「同步」是把参数原样抄过去：这张欠曝你提了 1 档，那张本来就亮，也被提 1 档，结果过曝。</p><p>按意图同步会先理解你这次想要什么（更亮、更暖、反差更柔……），再按每张照片自己的情况算该调多少，尽量让整组看起来一致。HSL、颗粒、暗角这类创意调整会原样保留。</p><p>全部在你的电脑上计算，每张不到一秒，照片不会上传。</p>`,
+ sync:`<h2>同步到已选</h2><p>把这张的风格、强度和你的微调原样同步到其他已选照片，同时用一句话告诉你这次调整做了什么（更亮、更暖……）。结果写进当前的调色版本，每张都还能单独再调。</p><p><b>按每张适配（实验）</b>：不照抄数值，而是按每张照片自己的亮度和颜色重新计算调整量。我们用真实修图检验过：对大多数人的习惯，照搬反而更接近，所以默认关闭。</p><p>全部在你的电脑上计算，照片不会上传。</p>`,
  status:`<h2>推荐、差一点入选、技术问题是什么意思？</h2>
  <p><b style="color:var(--pick)">推荐</b>：同一组相似照片里，最符合你以往选片习惯的那一张。卡片下面会写出理由。</p>
  <p><b style="color:var(--near)">差一点入选</b>：排名紧挨着入选线的照片。系统最拿不准的就是它们，你加回来或者不加，都能帮它更懂你。</p>
@@ -560,16 +560,16 @@ function lookShow(){const it=P.items.find(i=>i.id===L.id);
  ${L.style!=='本色'?`<p>强度 <input type="range" min="0" max="150" value="${Math.round(L.s*100)}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="L.s=this.value/100;lookShow()"> <span>${Math.round(L.s*100)}%</span></p>`:''}
  <p class="mut">${esc((STY.find(s=>s.name===L.style)||{}).note||'')}</p>
  ${(L.hint&&L.hint.length)?`<p class="mut">类似的画面你常用：${L.hint.slice(0,2).map(h=>`<a href="#" onclick="L.style=${esc(JSON.stringify(h.style))};L.s=${h.strength.toFixed(2)};lookShow();return false">${esc(h.style)}（${Math.round(h.share*100)}%，强度 ${Math.round(h.strength*100)}%）</a>`).join('、')}</p>`:''}
- <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="不是照搬参数：理解你这次想要的效果，再按每张照片自己的情况调整">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张（按意图）</button> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
+ <p><button onclick="lookChoose()">就用这个</button> <button onclick="lookSync()" title="把这张的风格、强度和微调同步到其他已选照片">同步到已选的 ${P.selected.filter(i=>i!==L.id).length} 张</button> <label class="mut" title="实验功能：按每张照片自己的亮度和颜色重新计算调整量"><input type="checkbox" id="lad"> 按每张适配（实验）</label> <span class="q" onclick="modal(HELP.sync)">?</span> <button onclick="closeM()">关闭</button></p>`;$('#m').classList.add('on')}
 async function lookChoose(){await api('/api/look/choose',{project:P&&P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});closeM();openP(P.id)}
 async function lookSync(){const tg=P.selected.filter(i=>i!==L.id);if(!tg.length)return modal('<p>先在总览里选中要同步的照片。</p>');
  await api('/api/look/choose',{project:P.id,shot:L.id,style:L.style,strength:L.s,tweak:L.t});
- const r=await api('/api/sync',{project:P.id,src:L.id,targets:tg});
+ const r=await api('/api/sync',{project:P.id,src:L.id,targets:tg,adapt:!!($('#lad')&&$('#lad').checked)});
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
   const said=s.said&&s.said.length?`<p>我理解你想要：<b>${esc(s.said.join('、'))}</b></p>`:'';
-  if(s.stage==='完成'){$('#mb').innerHTML=`<h2>同步好了</h2>${said}<p>${s.done} 张已按这个意图调整：本来就够亮的不会再提亮，偏冷的会多暖一点。</p><p><button onclick="closeM();openP(P.id)">好</button></p>`;return}
+  if(s.stage==='完成'){$('#mb').innerHTML=`<h2>同步好了</h2>${said}<p>${s.done} 张已同步。每张都可以再单独打开微调。</p><p><button onclick="closeM();openP(P.id)">好</button></p>`;return}
   if(s.stage==='出错'){$('#mb').innerHTML=`<h2>没有完成</h2><p>${esc(s.error)}</p><p><button onclick="closeM()">知道了</button></p>`;return}
-  $('#mb').innerHTML=`<h2>按意图同步…</h2>${said}<p>${s.done} / ${s.total}</p>`;setTimeout(poll,600)};poll()}
+  $('#mb').innerHTML=`<h2>同步中…</h2>${said}<p>${s.done} / ${s.total}</p>`;setTimeout(poll,600)};poll()}
 async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const r=await api('/api/tweak',{text:v,ops:L.t,shot:L.id});
  L.t=r.ops;L.said=L.said.concat(r.understood);L.unk=r.unknown;lookShow()}
 let Q=null;
@@ -803,7 +803,8 @@ def make_handler(app: App):
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/sync":
                     from .intent import SyncJob
-                    job = SyncJob(app, b["project"], int(b["src"]), [int(x) for x in b.get("targets", [])]).start()
+                    job = SyncJob(app, b["project"], int(b["src"]), [int(x) for x in b.get("targets", [])],
+                                  bool(b.get("adapt"))).start()
                     jid = "y" + str(int(time.time() * 1000))
                     app.jobs[jid] = job
                     return self._json({"job": jid})
