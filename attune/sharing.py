@@ -81,6 +81,23 @@ def load_styles(profile: Profile) -> list[Style]:
 # ---------------------------------------------------------------- 档案文件
 
 _EXPORT_SKIP = {"events.jsonl"}
+# 分享整份档案时只打包这些（白名单）：偏好模型、本色档位、风格、构图偏好。
+# 操作记录、导出方案（含私人文件夹、作者）、其他任何文件都不进包。
+_SHARE_GLOBS = ("heads/current.json", "heads/head-*.npz", "slots/*/*.npz", "slots/*/*.json",
+                "styles/*.json", "styles/*.lut.npy", "compose.json")
+_SHARE_SETTINGS = ("active_style", "two_layer_presets")
+_PRIVATE_META = ("migrated_from",)
+
+
+def _clean_head(p: Path) -> bytes:
+    """模型元数据里去掉本地路径（例如迁移时的原片文件夹）。"""
+    from .prefs import Head
+    h = Head.load(p)
+    h.meta = {k: v for k, v in h.meta.items()
+              if k not in _PRIVATE_META and not (isinstance(v, str) and (":\\" in v or v.startswith(("/", "\\\\"))))}
+    out = io.BytesIO()
+    h.save(out)
+    return out.getvalue()
 
 
 def export_profile(profile: Profile) -> bytes:
@@ -89,14 +106,14 @@ def export_profile(profile: Profile) -> bytes:
         s = dict(profile.settings)
         manifest = dict(format=1, name=s.get("name", profile.name), slots=profile.slots())
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
-        for p in profile.dir.rglob("*"):
-            if p.is_file() and p.name not in _EXPORT_SKIP and not p.name.endswith(".tmp"):
-                rel = p.relative_to(profile.dir).as_posix()
-                if rel == "settings.json":
-                    s.pop("experience", None)      # 个人使用习惯，不随档案分享
-                    z.writestr(rel, json.dumps(s, ensure_ascii=False))
-                else:
-                    z.write(p, rel)
+        z.writestr("settings.json", json.dumps({k: s[k] for k in _SHARE_SETTINGS if k in s}, ensure_ascii=False))
+        files = sorted({p for g in _SHARE_GLOBS for p in profile.dir.glob(g) if p.is_file()})
+        for p in files:
+            rel = p.relative_to(profile.dir).as_posix()
+            if rel.startswith("heads/head-"):
+                z.writestr(rel, _clean_head(p))
+            else:
+                z.write(p, rel)
     return buf.getvalue()
 
 

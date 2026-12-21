@@ -63,6 +63,33 @@ def test_slots_and_profile_share(tmp):
     assert sorted(list_profiles(root)) == sorted([me.name, ref.name, ref2.name])
 
 
+def test_profile_share_leaves_private_things_out(tmp):
+    """分享整份档案只打包白名单：没有导出方案、操作记录、私人路径、多余的照片。"""
+    import json
+    me = Profile(tmp / "profiles", "小明")
+    me.log("add", shot=1)
+    (me.dir / "export_plans.json").write_text('{"last": {"base": "D:\\\\客户\\\\张三", "artist": "小明"}}', "utf-8")
+    (me.dir / "随手放的.jpg").write_bytes(b"\xff\xd8photo")
+    (me.dir / "compose.json").write_text('{"ok": 1}', "utf-8")
+    h = Head(use=("E",), w=np.zeros(2, np.float32), b=0.0,
+             meta={"migrated_from": "I:\\相机内存卡备份", "n": 3, "note": "/Users/xm/Pictures"})
+    h.mean, h.std = {"E": np.zeros(2, np.float32)}, {"E": np.ones(2, np.float32)}
+    me.save_head(h, 0.5)
+    s = me.settings
+    s["experience"] = "expert"
+    me.save_settings(s)
+    z = zipfile.ZipFile(io.BytesIO(export_profile(me)))
+    names = z.namelist()
+    assert "export_plans.json" not in names and "events.jsonl" not in names
+    assert not any(n.endswith(".jpg") for n in names) and "compose.json" in names
+    assert set(json.loads(z.read("settings.json"))) <= {"active_style", "two_layer_presets"}
+    head = next(n for n in names if n.startswith("heads/head-"))
+    blob = z.read(head)
+    assert "相机内存卡备份".encode("utf-8") not in blob and b"/Users/xm" not in blob
+    ref = import_profile(export_profile(me), tmp / "profiles")
+    assert ref.current_head() is not None and ref.current_head().meta.get("n") == 3   # 模型本身还在，能用
+
+
 def test_import_rejects_path_escape(tmp):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
