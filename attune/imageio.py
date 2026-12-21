@@ -47,6 +47,16 @@ def _exif_summary(im: Image.Image) -> dict:
     return out
 
 
+def exif_summary(path: str | Path) -> dict:
+    """按路径读 EXIF 摘要（只读文件头）。读不出时返回全是 None 的摘要。"""
+    try:
+        with Image.open(path) as im:
+            return _exif_summary(im)
+    except Exception:
+        return dict(shot_time=None, subsec=None, model=None, serial=None, lens=None,
+                    focal=None, fnum=None, exposure=None, iso=None, width=None, height=None)
+
+
 def _raw_thumb(path: Path, paired: bool = False):
     import rawpy
     with rawpy.imread(str(path)) as r:

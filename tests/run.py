@@ -11,7 +11,13 @@ sys.path.insert(0, str(here))
 
 fail = 0
 for mod_path in sorted(here.glob("test_*.py")):
-    mod = importlib.import_module(mod_path.stem)
+    try:
+        mod = importlib.import_module(mod_path.stem)
+    except Exception:                      # 测试文件本身加载失败也要算失败，不能悄悄漏掉
+        fail += 1
+        print("FAIL", f"{mod_path.stem}（加载失败）")
+        traceback.print_exc()
+        continue
     for name in sorted(n for n in dir(mod) if n.startswith("test_")):
         f = getattr(mod, name)
         try:
