@@ -211,8 +211,17 @@ def test_export_sanitizes_names_and_keeps_sidecar_with_copy(tmp):
     import threading
 
     assert _safe(' .行程:早晨<>?*\\/\x00 . ') == "行程_早晨_______"
-    assert _safe("con.txt") == "_con.txt"
-    assert _safe("LPT²") == "_LPT²"
+    for name, expected in (
+        ("con.txt", "con_.txt"),
+        ("CON .jpg", "CON_.jpg"),
+        ("CONIN$", "CONIN$_"),
+        ("conout$.jpg", "conout$_.jpg"),
+        ("COM¹.jpg", "COM¹_.jpg"),
+        ("LPT²", "LPT²_"),
+        ("LPT³.jpg", "LPT³_.jpg"),
+        ("合照 .jpg", "合照 .jpg"),
+    ):
+        assert _safe(name) == expected
     assert _safe(" ... ") == "照片"
     orig, dest = tmp / "原片", tmp / "导出"
     orig.mkdir()

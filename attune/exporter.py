@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import io
-import re
 import shutil
 import threading
 import time
@@ -27,7 +26,9 @@ from .xmp import sidecar_path, write_rating
 NAMINGS = ("stem", "seq", "date", "custom")
 ORIGINALS = ("none", "raw", "all")
 SHARPEN = {"none": 0.0, "screen": 0.25, "print": 0.55}
-_DEVICE = re.compile(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$", re.IGNORECASE)
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"
+}
 
 
 def _exif_without_gps(src: str):
@@ -51,11 +52,14 @@ def _exif_without_gps(src: str):
 
 
 def _safe(name: str) -> str:
-    """导出文件和子文件夹统一按 Windows 的规则取名，兼容 macOS 和 Linux。"""
-    name = "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or "照片"
-    if _DEVICE.fullmatch(name.split(".", 1)[0].rstrip(" ")):
-        return "_" + name
-    return name
+    """用作文件名 / 文件夹名：替换 Windows 不允许的字符，避开保留名。"""
+    cleaned = "".join("_" if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in name).strip(" .") or "照片"
+    stem, dot, rest = cleaned.partition(".")
+    # Windows 判断设备名时也会忽略扩展名前的空格。
+    stem = stem.rstrip(" ")
+    if stem.upper() in _WINDOWS_RESERVED:
+        return f"{stem}_{dot}{rest}"
+    return cleaned
 
 
 def _free(folder: Path, stem: str, ext: str) -> Path:

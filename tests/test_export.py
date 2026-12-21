@@ -1,7 +1,21 @@
 import numpy as np
 from PIL import Image
 
-from attune.exporter import _exif_without_gps
+from attune.exporter import _exif_without_gps, _safe
+
+
+def test_safe_name_reserved():
+    assert _safe("CON") == "CON_"
+    assert _safe("con.jpg") == "con_.jpg"
+    assert _safe("Nul") == "Nul_"
+    assert _safe("pRn") == "pRn_"
+    assert _safe("aUx.tar.jpg") == "aUx_.tar.jpg"
+    assert _safe("COM1") == "COM1_"
+    assert _safe("lPt9.png") == "lPt9_.png"
+    assert _safe("COM10.jpg") == "COM10.jpg"
+    assert _safe("旅行照片") == "旅行照片"
+    assert _safe("旅行:照片?.jpg") == "旅行_照片_.jpg"
+    assert _safe("") == "照片"
 
 
 def test_export_refuses_original_folder(tmp):
