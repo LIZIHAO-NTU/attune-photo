@@ -609,6 +609,10 @@ def make_handler(app: App):
                     ref = int(q["ref"][0]) if "ref" in q else None
                     return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg")
                 self._json({"error": "not found"}, 404)
+            except FileNotFoundError:
+                self._json({"error": "找不到请求的资源"}, 404)
+            except KeyError as e:
+                self._json({"error": f"缺少或无法识别的参数：{e}"}, 400)
             except Exception as e:
                 self._json({"error": str(e)}, 500)
 
@@ -619,8 +623,15 @@ def make_handler(app: App):
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 return self._json({"error": "json only"}, 415)
             u = urlparse(self.path)
-            n = int(self.headers.get("Content-Length", 0))
-            b = json.loads(self.rfile.read(n) or b"{}")
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n < 0:
+                    return self._json({"error": "请求长度不正确"}, 400)
+                b = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self._json({"error": "请求内容不是有效的 JSON"}, 400)
+            if not isinstance(b, dict):
+                return self._json({"error": "请提交 JSON 对象"}, 400)
             try:
                 if u.path == "/api/toggle":
                     return self._json(dict(selected=app.toggle(b["project"], int(b["id"]), bool(b["on"]))))
@@ -795,6 +806,10 @@ def make_handler(app: App):
                     from .learn import update_from_events
                     return self._json(dict(message=update_from_events(app)))
                 self._json({"error": "not found"}, 404)
+            except FileNotFoundError:
+                self._json({"error": "找不到请求的资源"}, 404)
+            except KeyError as e:
+                self._json({"error": f"缺少或无法识别的参数：{e}"}, 400)
             except Exception as e:
                 self._json({"error": str(e)}, 500)
     return H
