@@ -364,7 +364,7 @@ function render(){
  <span class="tab ${filter==='sel'?'on':''}" data-filter="${filter==='sel'}" ${action(t("已选 {size} 张",{size:sel.size}))} ${pressed(filter==='sel')} onclick="setF('sel')">${t("已选 {size}",{size:sel.size})}</span>
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
- <button onclick="panoOpen()" title="${t("把同一个位置转动相机拍的几张拼成一张全景")}">${t("合成全景")}</button><button onclick="panoOpen('hdr')" title="${t("把同一个画面拍的暗、正常、亮几张合成一张，高光和暗部都留住")}">${t("合成 HDR")}</button><button onclick="panoOpen('stack')" title="${t("把对焦在近处、远处的几张合成一张，从前到后都清楚")}">${t("景深合成")}</button><button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
+ <button onclick="mergeMenu()" title="${t("几张合成一张：全景、HDR、景深合成")}">${t("合成…")}</button><button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">${t("第 {n} 组 · {m} 张 · {k}",{n:g[0].group+1,m:g.length,k:esc(shotTime(g[0].time))})}
@@ -1173,7 +1173,10 @@ async function startPage(){const m=location.hash.slice(1).split('/');
 
 // ---- 合成全景 ----
 // 自动推荐：至少三张、同一方向、一直往一边转的才推荐；其余的自己勾
-// 全景和 HDR 共用一个窗口，只是文字和接口不同
+// 「合成…」：先选做哪一种
+function mergeMenu(){const back=dialogOpener(),it=(k,name,tip)=>`<p><button class="full" style="width:100%;text-align:left;padding:.6em .9em" onclick="closeM();panoOpen('${k}')"><b>${name}</b><br><span class="small mut">${tip}</span></button></p>`;
+ showM(`<h2>${t("几张合成一张")}</h2>${it('pano',t("全景"),t("把同一个位置转动相机拍的几张拼成一张全景"))}${it('hdr',t("HDR"),t("把同一个画面拍的暗、正常、亮几张合成一张，高光和暗部都留住"))}${it('stack',t("景深合成"),t("把对焦在近处、远处的几张合成一张，从前到后都清楚"))}<p><button onclick="closeM()">${t("取消")}</button></p>`,null,back)}
+// 全景、HDR、景深合成共用一个窗口，只是文字和接口不同
 const MERGE=k=>k==='stack'?{api:'/api/stack',title:t("景深合成"),help:t("景深合成说明"),finding:t("正在找像是一组景深合成的照片…"),found:t("这些像是一组景深合成："),
   none:t("这个项目里没有自动认出来的景深合成（连拍、参数一样、清楚的地方在不同位置）。可以在下面自己勾。"),fail:t("没有合成"),done:t("景深合成好了"),busy:t("正在合成景深…")}
  :k==='hdr'?{api:'/api/hdr',title:t("合成 HDR"),help:t("合成 HDR 说明"),finding:t("正在找像是一组包围曝光的照片…"),found:t("这些像是一组包围曝光："),
