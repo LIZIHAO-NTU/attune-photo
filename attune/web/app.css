@@ -178,7 +178,7 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 .recs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}.rec{display:flex;flex-direction:column;gap:4px;padding:6px;text-align:left;white-space:normal}.rec img{width:100%;aspect-ratio:3/2;object-fit:cover;background:#111}.rec.on{border-color:var(--accent);background:var(--tab-on)}
 .row{max-width:none!important;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row .sp{flex:1}
 #mb:has(.recs){width:min(960px,94vw);max-width:none}@media(max-width:700px){.recs{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#mov,#mcan,#msvg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}#mov{display:none;background:#f03c32;opacity:.5;mask-size:100% 100%;-webkit-mask-size:100% 100%}#mcan{opacity:.45}
+#clip,#mov,#mcan,#msvg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}#mov{display:none;background:#f03c32;opacity:.5;mask-size:100% 100%;-webkit-mask-size:100% 100%}#mcan{opacity:.45}
 #msvg{overflow:visible;fill:none;stroke:#fff;stroke-width:var(--sw,1.6);filter:drop-shadow(0 0 1px #000)}#msvg circle{fill:var(--accent);pointer-events:auto;cursor:move}#msvg circle:focus-visible{outline:none;fill:#fff}
 #mcur{display:none;position:absolute;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #0009;pointer-events:none}.stage.painting{cursor:none}.stage.picking{cursor:crosshair}.stage.hold #mov,.stage.hold #msvg{display:none!important}
 .mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:4px 0 10px}.mgrid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.mgrid button{font-size:12px;padding:6px 2px}
@@ -192,3 +192,5 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 
 .card .stars{position:absolute;left:8px;bottom:58px;color:#f4c35a;font-size:13px;letter-spacing:1px;text-shadow:0 1px 2px #000a;pointer-events:none}
+
+#clip{display:none;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}.stage.hold #clip{display:none!important}
