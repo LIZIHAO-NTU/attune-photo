@@ -116,7 +116,9 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
             if s < 1:
                 x = cv2.resize(x, (round(x.shape[1] * s), round(x.shape[0] * s)), interpolation=cv2.INTER_AREA)
             from . import orient
-            return orient.apply_array(srgb_to_linear(x), p), False
+            # 我们自己合成的全景 / HDR 存的是没套曲线的「场景亮度」，要像 RAW 一样完整显影；
+            # 别处导出的 16 位 TIFF 已经调过色，只叠加调整
+            return orient.apply_array(srgb_to_linear(x), p), is_merged(p)
     im = load_preview(p, size)                 # 已经按用户补转的方向转好
     return srgb_to_linear(np.asarray(im, np.float32) / 255), False
 
@@ -307,3 +309,9 @@ def median_bias(bs: list[Bias]) -> Bias:
         return Bias()
     d = {k: float(np.median([getattr(b, k) for b in bs])) for k in asdict(Bias())}
     return Bias(**d)
+
+
+def is_merged(p) -> bool:
+    """软件自己合成、存在数据目录 merged 里的照片（全景、HDR）。"""
+    p = Path(p)
+    return p.parent.name == "merged" and p.stem.startswith(("pano_", "hdr_")) and p.suffix.lower() in (".tif", ".tiff")
