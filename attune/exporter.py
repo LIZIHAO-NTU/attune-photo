@@ -4,7 +4,7 @@
   「本色」（有按画面学到的偏好就叠加），如果你给这张调过，就按你的风格、强度、滑块和裁剪。
 - 可选：同时复制原片（RAW、相机 JPG，连同已有的 .xmp），方便之后用别的软件重新修。
   复制完核对大小，原片本身从不移动、从不修改。
-- 可选：写 .xmp 星级文件（Lightroom / Bridge 可以直接读）；作者、版权（写进 EXIF 和 XMP）。
+- 可选：写 .xmp 星级文件，复制原片时也写入裁剪和拉直；作者、版权（写进 EXIF 和 XMP）。
 - 不带任何位置信息（只保留拍摄时间、相机、镜头和曝光参数）。
 """
 from __future__ import annotations
@@ -18,7 +18,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import geometry as G
 from . import outfmt
+from . import versions as V
 from .style_pref import choices
 from .styles import apply
 from .xmp import sidecar_path, write_rating
@@ -137,29 +139,24 @@ class ExportJob:
             return f"{str(r['shot_time'])[:10].replace('-', '').replace(':', '')}_{r['stem']}"
         return r["stem"]
 
-    def _render(self, sid: int, rec: dict, ov: dict, style_of: dict):
-        from . import geometry as G
-        from . import versions as V
+    def _preview_aspect(self, sid: int) -> float:
+        with Image.open(io.BytesIO(self.app.thumb(sid, 440))) as t:
+            return t.width / t.height
+
+    def _render(self, sid: int, ov: dict, c: dict | None, geo: dict | None):
         app = self.app
-        geo = None if ov else G.clean((V.edit_of(rec, sid, self.version) if rec.get("versions") else {})
-                                      .get("crop"))
         # 裁剪后还要有目标尺寸：按裁剪框放大解码尺寸
         need = 100000 if not self.size else self.size
         if geo and self.size:
-            with Image.open(io.BytesIO(app.thumb(sid, 440))) as t:     # 只要横竖比例
-                ar = t.width / t.height
+            ar = self._preview_aspect(sid)
             wn, hn = (1.0, 1 / ar) if ar >= 1 else (ar, 1.0)          # 以长边 = 1 计
             need = min(100000, int(self.size / max(geo["w"] * wn, geo["h"] * hn, 0.05)) + 1)
-        x = G.apply(app.base_render(sid, need, cache=False), geo)   # 先裁剪 / 拉直，和预览一致
+        x = app.base_render(sid, need, cache=False)
+        aspect = x.shape[1] / x.shape[0]
+        x = G.apply(x, geo)   # 先裁剪 / 拉直，和预览一致
         if ov.get("delta") is not None:
             from .nine import apply_delta
             x = apply_delta(x, np.asarray(ov["delta"], np.float32))
-        if "style" in ov:
-            c = ov
-        elif rec.get("versions"):
-            c = V.edit_of(rec, sid, self.version)       # 按选中的调色版本导出
-        else:
-            c = style_of.get(sid)                       # 老项目：按调色记录
         if c and c["style"] != "本色":
             try:
                 x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))
@@ -183,7 +180,7 @@ class ExportJob:
         if self.sharpen:
             from .styles import _detail_scale, _sharpen
             x = np.clip(_sharpen(x, self.sharpen, radius=1.0 / max(_detail_scale(x), 1e-3)), 0, 1)              # 输出锐化：缩小之后做
-        return x
+        return x, aspect
 
     def _run(self):
         try:
@@ -210,10 +207,21 @@ class ExportJob:
             for k, sid in enumerate(sel):
                 r = rows[sid]
                 ov = self.overrides.get(sid, {})
+                # 成片和原片旁车共用所选版本的裁剪。九图有自己的调整，不套用版本裁剪。
+                geo = None
+                if "style" in ov:
+                    edit = ov
+                elif rec.get("versions") and (self.fmt != "none" or self.xmp):
+                    edit = V.edit_of(rec, sid, self.version)
+                    if not ov:
+                        geo = G.clean(edit.get("crop"))
+                else:
+                    edit = style_of.get(sid)  # 老项目按调色记录导出
+                aspect = None
                 rating = 4 if picks.get(sid, {}).get("status") == "pick" else 3
                 rated = set()
                 if self.fmt != "none":
-                    x = self._render(sid, rec, ov, style_of)
+                    x, aspect = self._render(sid, ov, edit, geo)
                     sizes.append((x.shape[1], x.shape[0]))
                     out = _free(self.out_dir, self._name(k, r, ov, rec), ext)
                     outfmt.save(x, out, self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
@@ -232,8 +240,16 @@ class ExportJob:
                             copy_verified(side, self.orig_dir, side_dst.name)
                         rated.add(side_dst)
                 if self.xmp:
+                    crop = geo if self.originals != "none" else None
+                    if crop and crop["angle"]:
+                        # 只复制原片时不渲染。导入尺寸和预览都已按拍摄方向摆正。
+                        if aspect is None:
+                            row = dict(r)
+                            w, h = row.get("width"), row.get("height")
+                            aspect = w / h if w and h else self._preview_aspect(sid)
+                        crop = dict(crop, aspect=aspect)
                     for side_dst in rated:
-                        write_rating(side_dst, rating, "Green", out_dir=side_dst.parent)
+                        write_rating(side_dst, rating, "Green", out_dir=side_dst.parent, crop=crop)
                 self.state.update(done=k + 1)
             if sizes:
                 longs = sorted(max(s) for s in sizes)
