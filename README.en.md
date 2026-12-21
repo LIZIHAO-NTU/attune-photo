@@ -35,7 +35,8 @@ Attune Photo is an open-source tool for culling and color grading that runs enti
 | Sync to Selects (同步到已选) | 🧪 Available to try | Apply one photo’s style, strength, and tweaks to your other picks, with a one-sentence summary of the change. Adapt to Each Photo (按每张适配) is experimental and off by default. Testing with real edits found that copying the settings as-is better matched most people’s habits. |
 | Learning as you work | 🧪 Available to try | Changes to your picks are recorded in your profile. Update your preferences with one click. A new version stays inactive if it performs worse than the old one. |
 | Composition | 🧪 Prototype | Take a short composition quiz (1, 3, or 10 minutes). Attune Photo can also infer your cropping and straightening habits by comparing originals with finished photos. |
-| Desktop installer | ⏳ | Planned (Tauri + Python). |
+| Windows installer | 🧪 Available to try | Built with PyInstaller and Inno Setup, no Python needed. It isn't code-signed, so Windows may show a warning. The optional analysis model (about 817 MB) isn't included. macOS isn't packaged yet. |
+| Interface languages | ✅ | Chinese and English. Choose on first launch and switch any time. |
 
 ## Design principles
 

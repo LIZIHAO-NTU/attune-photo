@@ -67,7 +67,7 @@ async function check() {
   P={id:'1',name:'曝光',items:[{id:1,name:'暖',status:'pick',group:0}],settings:{experience:'expert'},
     active_version:'v1',versions:[{id:'v1',name:'本色'}],selected:[1],edited:[],edits:{}};
   render();
-  assert.match($('#app').innerHTML,/True Tone/);
+  assert.match($('#app').innerHTML,/Faithful/);
   assert.match($('#app').innerHTML,/>曝光</);
   await lookOpen(1);
   const editor=E;
