@@ -63,7 +63,9 @@ function partPick(p,fresh){E.mp=p.id;E.madd='';E.mdraw=fresh&&(p.kind==='linear'
 function maskAdd(kind){const m=curM();if(!m)return maskNew(kind);if(m.parts.length>=20)return modal(`<p>${t("一个蒙版最多 20 个部分。")}</p>`);
  const p=newPart(kind,E.madd||'add');m.parts.push(p);partPick(p,true);maskDone()}
 function maskPick(id){E.mk=E.mk===id?'':id;const m=curM();E.mp=m&&m.parts.length?m.parts[m.parts.length-1].id:'';E.madd='';E.mdraw='';edPanel();maskAfter()}
-function maskCopy(){const m=curM(),c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=maskName(m)+t("（副本）");c.parts.forEach(p=>p.id=uid());
+// inv：复制并反选（选了天空，复制一份反过来就是地面；新的那份滑块清零，方便单独调）
+function maskCopy(inv){const m=curM(),c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=maskName(m)+(inv?t("（反选）"):t("（副本）"));c.parts.forEach(p=>p.id=uid());
+ if(inv){c.invert=!m.invert;c.ops={}}
  E.m.splice(E.m.indexOf(m)+1,0,c);E.mk=c.id;E.mp=c.parts.length?c.parts[0].id:'';maskDone()}
 function maskDel(id){E.m=E.m.filter(m=>m.id!==id);if(E.mk===id){E.mk='';E.mp=''}maskDone()}
 function maskMove(d){const i=E.m.findIndex(m=>m.id===E.mk),j=i+d;if(j<0||j>=E.m.length)return;[E.m[i],E.m[j]]=[E.m[j],E.m[i]];maskDone()}
@@ -89,7 +91,7 @@ function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
   <div class="seg">${Object.keys(M).map(k=>`<button class="${E.madd===k?'on':''}" ${pressed(E.madd===k)} onclick="E.madd=E.madd==='${k}'?'':'${k}';edPanel()">${MSIGN[k]} ${M[k]}…</button>`).join('')}</div>${E.madd?grid('maskAdd'):''}
   ${p?partPanel(p):''}
   ${mRow('amount',t("蒙版强度"),m.amount,'curM()')}
-  <div class="seg"><button class="${m.invert?'on':''}" ${pressed(m.invert)} onclick="maskSet(curM(),'invert',${!m.invert})">${t("整个反选")}</button><button onclick="maskCopy()">${t("复制")}</button><button onclick="maskMove(-1)" ${E.m.indexOf(m)?'':'disabled'}>${t("上移")}</button><button onclick="maskMove(1)" ${E.m.indexOf(m)<E.m.length-1?'':'disabled'}>${t("下移")}</button></div></section>`;
+  <div class="seg"><button class="${m.invert?'on':''}" ${pressed(m.invert)} onclick="maskSet(curM(),'invert',${!m.invert})">${t("整个反选")}</button><button onclick="maskCopy()">${t("复制")}</button><button onclick="maskCopy(true)" title="${t("复制一份并反选，例如选了天空，反过来就是地面")}">${t("复制并反选")}</button><button onclick="maskMove(-1)" ${E.m.indexOf(m)?'':'disabled'}>${t("上移")}</button><button onclick="maskMove(1)" ${E.m.indexOf(m)<E.m.length-1?'':'disabled'}>${t("下移")}</button></div></section>`;
  return h+toneSections()+`<section><button class="full" onclick="curM().ops={};maskDone()">${t("复位这个蒙版的滑块")}</button></section>`}
 const mRow=(k,label,v,obj,mn=0)=>`<div class="sl"><label>${label}</label><output id="mv_${k}">${Math.round(v*100)}</output><input type="range" min="${mn*100}" max="100" value="${Math.round(v*100)}" aria-label="${label}" oninput="maskSet(${obj},'${k}',this.value/100,1)" onchange="maskDone()"></div>`;
 const bRow=(k,label,mn,mx)=>`<div class="sl"><label>${label}</label><output id="mb_${k}">${Math.round(BR[k]*(k==='r'?500:100))}</output><input type="range" min="${mn}" max="${mx}" value="${Math.round(BR[k]*(k==='r'?500:100))}" aria-label="${label}" oninput="BR.${k}=this.value/${k==='r'?500:100};$('#mb_${k}').textContent=this.value"></div>`;

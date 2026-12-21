@@ -1028,5 +1028,8 @@
   "已向左转 90°": "Rotated left 90°",
   "← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片": "← → previous / next · Space select / deselect · 1–5 rate, 0 clears · hold \\ for the original · Y side by side · J clipping · R crop · M masks · Q spot removal · Z fit / 100% · Ctrl+[ / Ctrl+] rotate left / right 90° · Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+Shift+C copy settings · Ctrl+Shift+V paste settings · Esc back to culling",
   "去紫边": "Defringe purple",
-  "去绿边": "Defringe green"
+  "去绿边": "Defringe green",
+  "（反选）": " (inverted)",
+  "复制并反选": "Duplicate and invert",
+  "复制一份并反选，例如选了天空，反过来就是地面": "Duplicate and invert: select the sky, and the copy covers the ground"
 }
