@@ -948,5 +948,15 @@
   "连同去污点（{n} 处）": "Include spot removal ({n})",
   "适合传感器灰尘、小杂物、细电线。软件会在附近找一块干净、相似的地方搬过来，再把亮度和颜色对齐，只用照片里本来就有的内容。": "Good for sensor dust, small distractions and thin wires. The app finds a clean, similar area nearby, copies it over and matches brightness and color. It only uses what's already in your photo.",
   "大面积的人和物体盖不干净：那需要凭空编出背后的画面，我们不做。": "Large people and objects won't come out cleanly. That would mean inventing what's behind them, which we don't do.",
-  "Q 打开或关闭 · [ ] 大小 · V 看清污点 · 按住空格拖动照片 · Delete 删除选中的一处": "Q open or close · [ ] size · V show dust · hold Space to pan · Delete remove the selected spot"
+  "Q 打开或关闭 · [ ] 大小 · V 看清污点 · 按住空格拖动照片 · Delete 删除选中的一处": "Q open or close · [ ] size · V show dust · hold Space to pan · Delete remove the selected spot",
+  "透视": "Perspective",
+  "竖直": "Vertical",
+  "水平": "Horizontal",
+  "扶正竖线": "Straighten verticals",
+  "透视归零": "Reset perspective",
+  "楼房往后倒时用。只补正拍摄角度，不改内容。": "For buildings that lean back. It only corrects the shooting angle.",
+  "正在找竖直的线…": "Looking for vertical lines…",
+  "已经扶正。觉得上面太重，可以把「竖直」往 0 拖回一点。": "Straightened. If it looks top-heavy, drag Vertical back toward 0 a little.",
+  "这张照片上不可用（{n}）。": "Unavailable for this photo ({n}).",
+  "仰拍或俯拍得太厉害，完全扶正会严重变形，请用滑块手动修一部分": "The camera was tilted too far. A full correction would distort the photo badly, so use the sliders to fix part of it"
 }

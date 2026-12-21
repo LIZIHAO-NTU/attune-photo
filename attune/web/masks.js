@@ -23,9 +23,10 @@ const OPS=()=>E.tool==='mask'&&curM()?curM().ops:E.t;
 function maskName(m){if(m.name)return m.name;const p=m.parts[0],n=p?maskKinds()[p.kind]:t("空蒙版");
  const same=E.m.filter(x=>!x.name&&(x.parts[0]||{}).kind===(p||{}).kind);return same.length>1?`${n} ${same.indexOf(m)+1}`:n}
 // ---- 坐标 ----
-function geo(){const c=E.crop||{x:0,y:0,w:1,h:1,angle:0},a=c.angle*Math.PI/180;return {c,ca:Math.cos(a),sa:Math.sin(a),W:Z.W/c.w,H:Z.H/c.h}}
-function v2f(u,v){const {c,ca,sa,W,H}=geo(),dx=(c.x+u*c.w-.5)*W,dy=(c.y+v*c.h-.5)*H;return [(ca*dx-sa*dy)/W+.5,(sa*dx+ca*dy)/H+.5]}
-function f2v(x,y){const {c,ca,sa,W,H}=geo(),ox=(x-.5)*W,oy=(y-.5)*H;return [((ca*ox+sa*oy)/W+.5-c.x)/c.w,((-sa*ox+ca*oy)/H+.5-c.y)/c.h]}
+// W、H：原图在屏幕上的大小；cw、ch：画布的大小（有透视校正时画布装得下整张照片，所以原图显得小一些）
+function geo(){const c=E.crop||{x:0,y:0,w:1,h:1,angle:0},cw=Z.W/c.w,ch=Z.H/c.h,g=persp(c,cw,ch);return {c,g,cw,ch,W:cw/g.z,H:ch/g.z}}
+function v2f(u,v){const {c,g,cw,ch}=geo(),[x,y]=g.src((c.x+u*c.w-.5)*cw,(c.y+v*c.h-.5)*ch);return [x/cw+.5,y/ch+.5]}
+function f2v(x,y){const {c,g,cw,ch}=geo(),[u,v]=g.out((x-.5)*cw,(y-.5)*ch);return [(u/cw+.5-c.x)/c.w,(v/ch+.5-c.y)/c.h]}
 const longSide=()=>{const {W,H}=geo();return Math.max(W,H)};
 // ---- 和后端同步 ----
 const draftOf=e=>JSON.stringify([e.m,e.d]);
@@ -113,7 +114,7 @@ function maskHandles(){const s=$('#msvg');if(!s||!E)return;if(E.tool==='heal'){c
  if(!p||!Z.W||(p.kind!=='linear'&&p.kind!=='radial')||E.mdraw){s.innerHTML='';return}
  s.setAttribute('viewBox',`0 0 ${Z.W} ${Z.H}`);const i=1/Z.s,line=(a,b,d='')=>`<path d="M${a}L${b}" ${d}/>`,dot=(q,h,l)=>`<circle cx="${q[0]}" cy="${q[1]}" r="${7*i}" data-h="${h}" tabindex="0" role="button" aria-label="${l}"/>`;
  let g='';
- if(p.kind==='linear'){const {W,H}=geo(),dx=(p.x1-p.x0)*W,dy=(p.y1-p.y0)*H,n=Math.hypot(dx,dy)||1,L=2*(W+H),ox=-dy/n*L/W,oy=dx/n*L/H;
+ if(p.kind==='linear'){const {W,H}=geo(),dx=(p.x1-p.x0)*W,dy=(p.y1-p.y0)*H,n=Math.hypot(dx,dy)||1,L=(geo().g.on?.6:2)*(W+H),ox=-dy/n*L/W,oy=dx/n*L/H;
   for(const k of [0,.5,1]){const x=p.x0+(p.x1-p.x0)*k,y=p.y0+(p.y1-p.y0)*k;g+=line(pt(x-ox,y-oy),pt(x+ox,y+oy),k===1?`stroke-dasharray="${6*i}"`:k?`opacity=".6"`:'')}
   g+=line(pt(p.x0,p.y0),pt(p.x1,p.y1))+dot(pt(p.x0,p.y0),'a',t("渐变起点"))+dot(pt((p.x0+p.x1)/2,(p.y0+p.y1)/2),'c',t("移动"))+dot(pt(p.x1,p.y1),'b',t("渐变终点"))}
  else{const ell=k=>'M'+Array.from({length:49},(_,j)=>pt(...radialAt(p,Math.cos(j*Math.PI/24)*k,Math.sin(j*Math.PI/24)*k))).join('L');

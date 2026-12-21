@@ -2,6 +2,8 @@
 
 一张照片的几何调整存成 dict(x, y, w, h, angle)：
 - angle：拉直角度（度），正数 = 画面逆时针转（和 PIL 的 rotate 一致），绕中心转，画布大小不变；
+- pv, ph：竖直 / 水平透视（-100–100，可省略），相当于拍的时候把相机扶正。负的 pv 修仰拍（楼往后倒）。
+  先做透视再转角度；画布会缩小到正好装下整张照片，所以内容不会被切掉，由裁剪框决定留哪里；
 - x, y, w, h：裁剪框，相对「转过之后」的画面（0–1）。界面保证框里没有转出来的黑角。
 没有裁剪 = None 或 {}。原图永远不动，只在预览和导出时生效。
 """
@@ -16,6 +18,7 @@ from .i18n import t
 
 
 MAX_ANGLE = 15.0
+PERSP = 0.006                    # 滑块 100 对应的强度，相对照片长边。界面 app.js 里的 persp() 用同一套公式
 
 
 def clean(c) -> dict | None:
@@ -24,28 +27,49 @@ def clean(c) -> dict | None:
         return None
     try:
         x, y, w, h = (float(c.get(k, d)) for k, d in (("x", 0), ("y", 0), ("w", 1), ("h", 1)))
-        a = float(c.get("angle", 0) or 0)
+        a, pv, ph = (float(c.get(k, 0) or 0) for k in ("angle", "pv", "ph"))
     except (TypeError, ValueError):
         return None
-    if not all(v == v for v in (x, y, w, h, a)):
+    if not all(v == v for v in (x, y, w, h, a, pv, ph)):
         return None
     w, h = min(max(w, 0.02), 1.0), min(max(h, 0.02), 1.0)
     x, y = min(max(x, 0.0), 1 - w), min(max(y, 0.0), 1 - h)
     a = max(-MAX_ANGLE, min(MAX_ANGLE, a))
-    if abs(a) < 0.01 and w > 0.999 and h > 0.999:
+    extra = {k: round(max(-100.0, min(100.0, v)), 2) for k, v in (("pv", pv), ("ph", ph)) if abs(v) >= 0.05}
+    if abs(a) < 0.01 and w > 0.999 and h > 0.999 and not extra:
         return None
-    return dict(x=round(x, 5), y=round(y, 5), w=round(w, 5), h=round(h, 5), angle=round(a, 3))
+    return dict(x=round(x, 5), y=round(y, 5), w=round(w, 5), h=round(h, 5), angle=round(a, 3), **extra)
+
+
+def _persp(c: dict, W: int, H: int):
+    """画布上的点（以中心为原点，单位像素）→ 原图上的点的 3x3 矩阵，和画布缩小的倍数。"""
+    a = math.radians(c.get("angle", 0))
+    ca, sa = math.cos(a), math.sin(a)
+    L = max(W, H)
+    kv, kh = PERSP * c.get("pv", 0), PERSP * c.get("ph", 0)
+    sx, sy, z = 1 / math.hypot(1, kh), 1 / math.hypot(1, kv), 1.0
+    if kv or kh:
+        # 原图四个角落在画布的哪里，决定缩小多少才装得下
+        for i in (-0.5, 0.5):
+            for j in (-0.5, 0.5):
+                qx, qy = i * W / L / sx, j * H / L / sy
+                d = 1 - (kh * qx + kv * qy)
+                z = max(z, abs(qx / d) / (0.5 * W / L), abs(qy / d) / (0.5 * H / L))
+    P = np.array([[sx * z, 0, 0], [0, sy * z, 0], [kh * z / L, kv * z / L, 1]])
+    return np.array([[ca, -sa, 0], [sa, ca, 0], [0, 0, 1]]) @ P, z
 
 
 def valid(c: dict, W: int, H: int, tol: float = 0.5) -> bool:
     """裁剪框的四个角转回原图后都在画面里（没有黑角）。"""
-    a = math.radians(c.get("angle", 0))
-    ca, sa = math.cos(a), math.sin(a)
+    M, _ = _persp(c, W, H)
     for px, py in ((c["x"], c["y"]), (c["x"] + c["w"], c["y"]), (c["x"], c["y"] + c["h"]),
                    (c["x"] + c["w"], c["y"] + c["h"])):
         dx, dy = (px - 0.5) * W, (py - 0.5) * H
         # 画面逆时针转了 a，框里的点在原图里的位置 = 把它顺时针转回去（图像坐标 y 向下）
-        ox, oy = ca * dx - sa * dy, sa * dx + ca * dy
+        ox, oy, d = M @ (dx, dy, 1)
+        if d <= 0:
+            return False
+        ox, oy = ox / d, oy / d
         if abs(ox) > W / 2 + tol or abs(oy) > H / 2 + tol:
             return False
     return True
@@ -77,6 +101,16 @@ def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
     if not c:
         return x
     H, W = x.shape[:2]
+    if c.get("pv") or c.get("ph"):
+        import cv2
+        M, z = _persp(c, W, H)
+        z = min(z, 1 / max(c["w"], c["h"]))      # 画布缩小过，输出时放回来，保住像素
+        w, h = max(1, round(c["w"] * W * z)), max(1, round(c["h"] * H * z))
+        out = np.array([[c["w"] * W / w, 0, (c["x"] - 0.5) * W + 0.5 * c["w"] * W / w],
+                        [0, c["h"] * H / h, (c["y"] - 0.5) * H + 0.5 * c["h"] * H / h], [0, 0, 1]])
+        A = np.array([[1, 0, W / 2 - 0.5], [0, 1, H / 2 - 0.5], [0, 0, 1]]) @ M @ out
+        x = cv2.warpPerspective(x, A, (w, h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+        return x if x.dtype == np.uint8 else np.clip(x, 0, 1)
     if abs(c["angle"]) >= 0.01:
         import cv2
         M = cv2.getRotationMatrix2D((W / 2 - 0.5, H / 2 - 0.5), c["angle"], 1.0)
@@ -314,6 +348,7 @@ def vp_stats(im: Image.Image) -> dict:
     out.update(roll=round(roll, 3), inl=int(m.sum()), inl_len=round(float(w[m].sum() * S / H), 3),
                frac=round(float(w[m].sum() / w.sum()), 3), spread=round(float(mx.max() - mx.min()), 3),
                std=round(float(np.std(rolls)), 3),
+               k=0.0 if abs(v[2]) < 1e-9 else round(float(math.copysign(1 / max(math.hypot(v[0], v[1]) / abs(v[2]), 1e-6), v[1] / v[2])), 5),
                conv=round(float(0 if abs(v[2]) < 1e-9 else 1 / (abs(v[1] / v[2]) + 1e-9)), 3))   # 汇聚程度（仰拍越多越大）
     return out
 
@@ -333,6 +368,22 @@ def decide_vp(st: dict, r: dict = VP_RULES) -> tuple[float | None, str]:
     if abs(a) > r["max_angle"]:
         return None, t("算出来要转 {n}°，超过 {m}°，多半是故意斜拍的", n=f"{abs(a):.1f}", m=f"{r['max_angle']:g}")
     return (round(a, 2) if abs(a) >= 0.15 else 0.0), t("竖直的线（楼边、柱子）汇聚的方向")
+
+
+def upright(im: Image.Image, r: dict = VP_RULES) -> dict:
+    """「扶正竖线」：让楼边、柱子重新变成互相平行的竖线。返回要转的角度和竖直透视；把握不够时 angle=None。"""
+    st = vp_stats(im)
+    ok = (st.get("roll") is not None and st["inl"] >= r["min_inliers"] and st["inl_len"] >= r["min_len"]
+          and st["spread"] >= r["min_spread"] and st["frac"] >= r["min_frac"] and st["std"] <= 2 * r["max_std"])
+    if not ok:
+        return dict(angle=None, why=decide_vp(st, dict(r, max_std=2 * r["max_std"], max_angle=90, steep_conv=9))[1])
+    k = abs(st["k"])
+    pv = math.copysign(math.sqrt((math.sqrt(1 + 4 * k * k) - 1) / 2) / PERSP, st["k"])     # 满足 kv·√(1+kv²) = k
+    # 真实照片上抽查（2026-12-22，243 张）：大角度「俯拍」多半是把路面、弧形的楼当成了竖线，所以卡得更紧
+    if not -60 <= pv <= 25 or abs(st["roll"]) > 4:
+        return dict(angle=None, why=t("仰拍或俯拍得太厉害，完全扶正会严重变形，请用滑块手动修一部分"))
+    return dict(angle=round(st["roll"], 2) if abs(st["roll"]) >= 0.15 else 0.0, pv=round(pv, 1) if abs(pv) >= 1.5 else 0.0,
+                why=t("竖直的线（楼边、柱子）汇聚的方向"))
 
 
 ASPECTS = {"原比例": None, "自由": 0, "1:1": 1.0, "4:5": 0.8, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}

@@ -31,7 +31,7 @@ TEMPLATE = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Attune Photo">
 def crop_attrs(c: dict | None) -> dict[str, str]:
     """把裁剪换成 Camera Raw 属性。aspect 是摆正后、裁剪前的宽高比，省略时按正方形算。"""
     box = geometry.clean(c)
-    if not box:
+    if not box or "pv" in box or "ph" in box:   # 透视的算法各家不同，写进去 Lightroom 里会裁错，干脆不写
         return {}
     aspect = c.get("aspect", 1.0)
     angle = box["angle"] if abs(box["angle"]) >= 0.01 else 0.0  # 与 geometry.apply 一致

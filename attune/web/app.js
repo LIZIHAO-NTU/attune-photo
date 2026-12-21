@@ -759,34 +759,53 @@ const RAT=()=>[['orig',t("原比例")],['free',t("自由")],['1:1','1:1'],['4:5'
 const cp=o=>Object.assign({},o);
 function setTool(t){if(!E)return;if(E.tool==='crop'){cropDone();if(!LOCAL_TOOLS.includes(t))return}
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
- if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.tool='crop';E.ai=null;hold(false);edPanel();edLoad(true);firstTime('crop')}}
-function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999)E.crop=null;E.tool='tone';
+ if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999||hasPersp(E.crop);hold(false);edPanel();edLoad(true);firstTime('crop')}}
+function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999&&!hasPersp(c))E.crop=null;E.tool='tone';
  if(JSON.stringify(E.crop)!==JSON.stringify(E.c0)){commit();E.dirty=true;saveSoon()}if(!silent){edPanel();edLoad(true)}else cropDraw()}
 function cropCancel(){E.crop=E.c0;E.tool='tone';edPanel();edLoad(true)}
-function cropFull(){E.crop={x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.ai=null;edPanel()}
+function cropFull(){E.cauto=true;E.crop={x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.ai=null;edPanel()}
+// 透视：公式和 geometry.py 的 _persp 完全一样。src：画布 → 原图；out：原图 → 画布（都以中心为原点）
+function persp(c,W,H){const a=(c.angle||0)*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a),L=Math.max(W,H),kv=.006*(c.pv||0),kh=.006*(c.ph||0),sx=1/Math.hypot(1,kh),sy=1/Math.hypot(1,kv);let z=1;
+ if(kv||kh)for(const i of [-.5,.5])for(const j of [-.5,.5]){const qx=i*W/L/sx,qy=j*H/L/sy,d=1-(kh*qx+kv*qy);z=Math.max(z,Math.abs(qx/d)/(.5*W/L),Math.abs(qy/d)/(.5*H/L))}
+ return {z,on:!!(kv||kh),
+  src(x,y){x*=z;y*=z;const d=1+(kh*x+kv*y)/L;if(d<=0)return [1e9,1e9];x*=sx/d;y*=sy/d;return [ca*x-sa*y,sa*x+ca*y]},
+  out(x,y){const u=(ca*x+sa*y)/sx,v=(-sa*x+ca*y)/sy,d=(1-(kh*u+kv*v)/L)*z;return [u/d,v/d]},
+  css(){const p=ca/sx/z,q=sa/sx/z,r=-sa/sy/z,s=ca/sy/z,g=-kh*z/L,h=-kv*z/L;return `matrix3d(${[p,r,0,g*p+h*r,q,s,0,g*q+h*s,0,0,1,0,0,0,0,1].join()})`}}}
+const hasPersp=c=>!!(c&&(c.pv||c.ph));
+// 在没有黑角的前提下找最大的框，不一定在正中
+function cbest(c){let best=null;const go=(cx,cy)=>{let lo=0,hi=1;for(let i=0;i<14;i++){const m=(lo+hi)/2;if(cvalid(Object.assign({},c,{w:c.w*m,h:c.h*m,x:cx-c.w*m/2,y:cy-c.h*m/2})))lo=m;else hi=m}if(lo>.03&&(!best||lo>best.k*1.002))best={k:lo,cx,cy}};
+ go(.5,.5);for(let step=.08;step>.004;step/=3){const o=best||{cx:.5,cy:.5},r=step===.08?5:3;for(let i=-r;i<=r;i++)for(let j=-r;j<=r;j++)go(o.cx+i*step,o.cy+j*step)}
+ return best?Object.assign({},c,{w:c.w*best.k,h:c.h*best.k,x:best.cx-c.w*best.k/2,y:best.cy-c.h*best.k/2}):cfit(c)}
+function cfull(){const rn=ratioN();return rn?{w:rn>=1?1:rn,h:rn>=1?1/rn:1}:{w:1,h:1}}
+function setPersp(patch){const o=E.crop,c=Object.assign({},E.cbase||o,{angle:o.angle,pv:o.pv||0,ph:o.ph||0},patch);for(const k of ['pv','ph'])if(!c[k])delete c[k];
+ E.crop=E.cauto?cbest(Object.assign(c,{x:0,y:0},cfull())):cfit(c);cropDraw();const p=$('#pvv');if(p){p.textContent=Math.round(c.pv||0);$('#phv').textContent=Math.round(c.ph||0)}}
+async function cropUpright(){const m=$('#upmsg'),e=E,id=E.id;m.textContent=t("正在找竖直的线…");let r;try{r=await api('/api/crop/upright',{shot:id})}catch{r={error:t("没有连上软件，请重试。")}}
+ if(E!==e||E.id!==id||E.tool!=='crop')return;const ok=!r.error&&r.angle!=null,flat=ok&&!r.angle&&!r.pv;
+ if(ok&&!flat)setPersp({angle:r.angle,pv:r.pv});edPanel();
+ $('#upmsg').textContent=flat?t("看起来已经是正的。"):ok?t("已经扶正。觉得上面太重，可以把「竖直」往 0 拖回一点。"):r.error||t("这张照片上不可用（{n}）。",{n:r.why})}
 function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop;b.style.display=on?'block':'none';
- const rot=on&&E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
+ const rot=!on?'':hasPersp(E.crop)?persp(E.crop,Z.W,Z.H).css():E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
  if(!on)return;const c=E.crop;Object.assign(b.style,{left:c.x*100+'%',top:c.y*100+'%',width:c.w*100+'%',height:c.h*100+'%'});
  const a=$('#angv');if(a)a.textContent=(c.angle>0?'+':'')+(+c.angle).toFixed(1)+'°'}
-function cvalid(c){const a=c.angle*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a),W=Z.W,H=Z.H;
+function cvalid(c){const W=Z.W,H=Z.H,g=persp(c,W,H);
  if(c.x<-1e-6||c.y<-1e-6||c.x+c.w>1+1e-6||c.y+c.h>1+1e-6)return false;
- for(const [px,py] of [[c.x,c.y],[c.x+c.w,c.y],[c.x,c.y+c.h],[c.x+c.w,c.y+c.h]]){const dx=(px-.5)*W,dy=(py-.5)*H;
-  if(Math.abs(ca*dx-sa*dy)>W/2+.5||Math.abs(sa*dx+ca*dy)>H/2+.5)return false}return true}
+ for(const [px,py] of [[c.x,c.y],[c.x+c.w,c.y],[c.x,c.y+c.h],[c.x+c.w,c.y+c.h]]){const [x,y]=g.src((px-.5)*W,(py-.5)*H);
+  if(!(Math.abs(x)<=W/2+.5&&Math.abs(y)<=H/2+.5))return false}return true}
 function cfit(c){if(cvalid(c))return c;for(const center of [0,1]){const cx=center?.5:c.x+c.w/2,cy=center?.5:c.y+c.h/2;let lo=0,hi=1;
  for(let i=0;i<30;i++){const m=(lo+hi)/2;if(cvalid(Object.assign({},c,{w:c.w*m,h:c.h*m,x:cx-c.w*m/2,y:cy-c.h*m/2})))lo=m;else hi=m}
  if(lo>.05)return Object.assign({},c,{w:c.w*lo,h:c.h*lo,x:cx-c.w*lo/2,y:cy-c.h*lo/2})}return Object.assign({},c,{x:.25,y:.25,w:.5,h:.5})}
 function ratioPx(){const k=E.ratio;if(k==='free')return 0;if(k==='orig')return Z.W/Z.H;const [a,b]=k.split(':').map(Number);return a/b}
 function ratioN(){const r=ratioPx();return r?r*Z.H/Z.W:0}
-function setRatio(k){E.ratio=k;const rn=ratioN();if(rn){const c=E.crop,w=rn>=1?1:rn,h=rn>=1?1/rn:1,cx=c.x+c.w/2,cy=c.y+c.h/2;
+function setRatio(k){E.ratio=k;E.cauto=true;const rn=ratioN();if(hasPersp(E.crop)){setPersp({});E.cbase=cp(E.crop)}else if(rn){const c=E.crop,w=rn>=1?1:rn,h=rn>=1?1/rn:1,cx=c.x+c.w/2,cy=c.y+c.h/2;
   E.crop=cfit(Object.assign({},c,{w,h,x:Math.min(Math.max(cx-w/2,0),1-w),y:Math.min(Math.max(cy-h/2,0),1-h)}));E.cbase=cp(E.crop)}
  edPanel()}
-function setAngle(v){v=Math.max(-15,Math.min(15,+v||0));E.crop=cfit(Object.assign({},E.cbase||E.crop,{angle:v}));cropDraw()}
+function setAngle(v){v=Math.max(-15,Math.min(15,+v||0));if(hasPersp(E.crop))return setPersp({angle:v});E.crop=cfit(Object.assign({},E.cbase||E.crop,{angle:v}));cropDraw()}
 function npt(e){const r=$('#stage').getBoundingClientRect();return {x:(e.clientX-r.left-Z.x)/Z.s/Z.W,y:(e.clientY-r.top-Z.y)/Z.s/Z.H}}
 function cropDrag(e,h){if(e.button!==0)return;e.preventDefault();e.stopPropagation();const p0=npt(e),b0=cp(E.crop);
  const mv=ev=>{const p=npt(ev);cropMove(h,b0,p.x-p0.x,p.y-p0.y)};
  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);E.cbase=cp(E.crop)};
  addEventListener('pointermove',mv);addEventListener('pointerup',up)}
-function cropMove(h,b0,dx,dy){let b;
+function cropMove(h,b0,dx,dy){let b;E.cauto=false;
   if(h==='move'){b=Object.assign({},b0,{x:Math.min(Math.max(b0.x+dx,0),1-b0.w),y:Math.min(Math.max(b0.y+dy,0),1-b0.h)});
    if(!cvalid(b)){const bx=Object.assign({},b0,{x:b.x}),by=Object.assign({},b0,{y:b.y});b=cvalid(bx)?bx:cvalid(by)?by:null}}
   else{let x0=b0.x,y0=b0.y,x1=b0.x+b0.w,y1=b0.y+b0.h;const m=.03;
@@ -805,6 +824,8 @@ function cropPanel(){const c=E.crop||{angle:0};
  <section><h3>${t("角度")}<span class="grow"></span><output id="angv" class="small"></output></h3>
   <div class="sl"><input type="range" aria-keyshortcuts="Delete" min="-15" max="15" step="0.1" value="${c.angle}" aria-label="${t("拉直角度")}" style="--track:linear-gradient(90deg,var(--line),var(--line))" oninput="setAngle(this.value)" ondblclick="setAngle(0);this.value=0"></div>
   <p><button onclick="cropLevel()">${t("自动拉直")}</button> <button onclick="setAngle(0);edPanel()">${t("角度归零")}</button></p><p class="mut small" id="lvmsg"></p></section>
+ <section><h3>${t("透视")}</h3>${[['pv',t("竖直")],['ph',t("水平")]].map(([k,n])=>`<div class="sl"><label>${n}</label><output id="${k}v">${Math.round(c[k]||0)}</output><input type="range" min="-100" max="100" step="1" value="${c[k]||0}" aria-label="${t("透视")} ${n}" oninput="setPersp({${k}:+this.value})" ondblclick="this.value=0;setPersp({${k}:0})"></div>`).join('')}
+  <p><button onclick="cropUpright()">${t("扶正竖线")}</button> <button onclick="setPersp({pv:0,ph:0});edPanel()">${t("透视归零")}</button></p><p class="mut small" id="upmsg" role="status">${t("楼房往后倒时用。只补正拍摄角度，不改内容。")}</p></section>
  <section><p><button onclick="cropFull()">${t("复位裁剪")}</button></p><p style="display:flex;gap:8px"><button class="primary" style="flex:1" onclick="cropDone()">${t("完成（Enter）")}</button><button onclick="cropCancel()">${t("取消（Esc）")}</button></p>
   <p class="mut small">${t("拖动框和四角调整；在框外拖动可以移动照片，滚轮缩放。原图不会被改动。")}</p></section>`}
 function lvText(a,why){return a?t("按{n}，建议转 {m}{k}°（已经转好，不对就点「角度归零」）。",{n:why||t("竖直的线"),m:a>0?'+':'',k:a.toFixed(1)}):(a===0?t("看起来已经是正的。"):t("这张照片上自动拉直不可用（{n}），请拖动下面的角度滑块手动拉直。",{n:why||t("把握不够")}))}
@@ -824,7 +845,7 @@ async function refreshCropText(level){
  if(!current()||E.tool!=='crop'||ai!==E.ai||lang!==LANG||r.error)return;
  if(ai&&!ai.loading){ai.why=r.why;ai.describe=r.describe;edPanel()}
  if(level)$('#lvmsg').textContent=lvText(r.angle,r.why)}
-function aiPick(i){const c=cp(E.ai.crops[i]);delete c.label;E.crop=c;E.cbase=cp(c);E.ai.k=i;edPanel()}
+function aiPick(i){const c=cp(E.ai.crops[i]);delete c.label;E.crop=c;E.cauto=false;E.cbase=cp(c);E.ai.k=i;edPanel()}
 async function cropLevel(){$('#lvmsg').textContent=t("正在找水平线…");const id=E.id;const r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
  if(r.angle){E.cbase=E.cbase||cp(E.crop);setAngle(r.angle)}edPanel();$('#lvmsg').textContent=lvText(r.angle,r.why)}
 // ---- 键盘 ----

@@ -1161,6 +1161,9 @@ def make_handler(app: App):
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/mask/draft":
                     return self._json(app.mask_draft(b.get("masks"), b.get("heal"), int(b["shot"]) if b.get("shot") is not None else None))
+                if u.path == "/api/crop/upright":
+                    from .geometry import upright
+                    return self._json(upright(load_preview(app.path_of(int(b["shot"])), 1400)))
                 if u.path == "/api/heal/find":
                     from . import heal
                     return self._json({"heal": heal.find_dust(app.base_render(int(b["shot"]), 2400, cache=False))})
