@@ -123,7 +123,7 @@ const HELP={
  hdrpano:()=>`<h2>${t("HDR 全景")}</h2><p>${t("日出日落、室内带窗户的大场景：一张装不下宽度，也装不下明暗。每个位置用包围曝光拍一组（比如 -2、0、+2），拍完一个位置再转到下一个，相邻位置重叠三成左右。")}</p><p>${t("会先把每个位置合成一张 HDR，再拼成全景。每个位置的张数和档位要一样。比单独做 HDR、全景慢，照片多时每张会读小一点。")}</p>`,
  pano:()=>`<h2>${t("合成全景")}</h2><p>${t("站在同一个位置，转动相机拍几张，相邻两张重叠三成左右，就能拼成一张更宽（或更高）的照片。")}</p><p>${t("会自动对齐、拉直地平线、统一亮度、找不显眼的接缝，再裁掉四周的空白。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("拼不好的情况：画面里有走动的人或车（会有重影、半截）；手持拍很近的东西（转动时前后景错位）；变了焦或换了位置。")}</p>`,
  compare:()=>`<h2>${t("主体放大对比")}</h2><p>${t("把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。")}</p>`,
- keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中/取消 · P 选中 · X 或 U 取消 · 1–5 打星，0 清除 · 加按 Shift 做完跳到下一张 · C 放大对比当前组 · G 打开「调整」 · ? 帮助")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
+ keys:()=>`<h2>${t("快捷键")}</h2><p>${t("← → 移动 · 空格 选中 / 取消 · P 选中 · X 或 U 取消 · 1–5 打星，0 清除 · 加按 Shift 做完跳到下一张 · C 放大对比当前组 · G 打开「调整」 · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · ? 这个列表")}</p><p>${t("「调整」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
  migrate:()=>`<h2>${t("从老照片学习")}</h2><p>${t("你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。")}</p>
  <p>${t("学到的只是你自己的习惯，存在你的档案里；不会上传，也不会给别人用。之后你在界面里的每次增删还会继续更新它，新的不如旧的就不启用。")}</p>`,
  nine:()=>`<h2>${t("九图")}</h2><p>${t("从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。")}</p>
@@ -161,6 +161,23 @@ function helpM(key){
  const box=$('#mb');
  dialog={parent:dialog,content:[...box.childNodes],back:focusBack(box)};
  renderM(HELP[key]()+closeButton())}
+// 右键菜单：items 是 [文字, 要做的事, 能不能点]，'-' 是分隔线。Esc、Tab 或点别处关掉，上下键移动，关掉后焦点回到原处
+let POPBACK=null;
+function popMenu(e,items){e.preventDefault();e.stopPropagation();popClose();POPBACK=e.currentTarget||document.activeElement;
+ const m=document.createElement('div');m.id='pmenu';m.setAttribute('role','menu');
+ for(const it of items){if(it==='-'){m.appendChild(document.createElement('hr'));continue}
+  const [n,f,ok=true]=it,b=document.createElement('button');b.setAttribute('role','menuitem');b.textContent=n;b.disabled=!ok;b.onclick=()=>{popClose();f()};m.appendChild(b)}
+ document.body.appendChild(m);
+ const r=POPBACK&&POPBACK.getBoundingClientRect?POPBACK.getBoundingClientRect():{left:0,bottom:0};
+ const x=e.clientX||r.left,y=e.clientY||r.bottom;
+ m.style.left=Math.max(4,Math.min(x,innerWidth-m.offsetWidth-4))+'px';m.style.top=Math.max(4,Math.min(y,innerHeight-m.offsetHeight-4))+'px';
+ const live=()=>[...m.querySelectorAll('button:not(:disabled)')];
+ m.onkeydown=ev=>{ev.stopPropagation();const l=live(),i=l.indexOf(document.activeElement);
+  if(ev.key==='ArrowDown'||ev.key==='ArrowUp'){ev.preventDefault();l[(i+(ev.key==='ArrowDown'?1:-1)+l.length)%l.length].focus()}
+  else if(ev.key==='Escape'||ev.key==='Tab'){ev.preventDefault();popClose(true)}};
+ setTimeout(()=>document.addEventListener('pointerdown',popOut,true));(live()[0]||m).focus()}
+function popOut(e){const m=$('#pmenu');if(m&&!m.contains(e.target))popClose()}
+function popClose(back){const m=$('#pmenu');document.removeEventListener('pointerdown',popOut,true);if(!m)return;m.remove();if(back&&POPBACK&&POPBACK.isConnected)POPBACK.focus()}
 function closeM(){
  if(!dialog)return;
  const {back,parent,content}=dialog;
@@ -372,7 +389,7 @@ function render(){
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">${t("第 {n} 组 · {m} 张 · {k}",{n:g[0].group+1,m:g.length,k:esc(shotTime(g[0].time))})}
-  ${g.length>1?`<button onclick="cmp(${g[0].group})">${t("放大对比")}</button><span class="q" ${action(t("主体放大对比说明"))} onclick="event.stopPropagation();helpM('compare')">?</span>`:''}</div><div class="row">`;
+  ${g.length>1?`<button onclick="cmp(${g[0].group})" title="${t("放大看这一组的主体，挑最清楚的（C）")}">${t("放大对比")}</button><span class="q" ${action(t("主体放大对比说明"))} onclick="event.stopPropagation();helpM('compare')">?</span>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:t("推荐"),near:t("差一点入选"),reject:t("技术问题")}[it.status];
    h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" title="${esc(it.name)}">
    <img loading="lazy" src="/thumb/${it.id}?s=440" alt="${esc(it.name)}" ${action([t("选中照片：{name}",{name:it.name}),b].filter(Boolean).join(t("，")))} ${pressed(sel.has(it.id))} data-focus="card-${it.id}" onclick="tog(${it.id})">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?'✓':''}</span>${it.stars?`<span class="stars" aria-label="${t("{n} 星",{n:it.stars})}">${starText(it.stars)}</span>`:''}<span class="lk${P.edited.includes(it.id)?' on':''}" title="${t("{n}（G）",{n:P.edited.includes(it.id)?t("这组调色里已调过"):t("打开「调整」")})}" ${action(t("调整照片：{name}{m}",{name:it.name,m:P.edited.includes(it.id)? t("，已调整"):""}))} data-focus="adjust-${it.id}" onclick="event.stopPropagation();lookOpen(${it.id})"><span>${t("调整")}</span></span>
@@ -413,7 +430,7 @@ Object.assign(HELP,{
   <p>${t("<b>加入、减去、相交</b>：一个蒙版可以由几部分拼成。例如「天空」减去「画笔」涂过的塔尖；「天空」和「线性渐变」相交，就只压暗天空的上半部分。")}</p>
   <p>${t("<b>几个蒙版</b>从上到下依次生效，重叠的地方效果会叠加。同步到其他照片时，天空、主体这类选区会重新识别。")}</p>
   <p>${t("M 打开或关闭 · O 显示选区 · Shift+O 换选区颜色 · [ ] 画笔大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · Delete 删除这部分")}</p><p class="mut small">${t("蒙版只在同调里和导出的照片上生效，不会写进给 Lightroom 用的 XMP。")}</p>`,
- editkeys:()=>`<h2>${t("调整页快捷键")}</h2><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · 按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · F 对焦峰值 · R 裁剪 · M 蒙版 · Q 去污点 · Z 适应 / 100% · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Esc 回到选片")}</p><p>${t("滚轮缩放，按住拖动照片；双击滑块的名字复位。")}</p>`,
+ editkeys:()=>`<h2>${t("调整页快捷键")}</h2><h3>${t("通用")}</h3><p>${t("← → 上一张 / 下一张 · 空格 选中 / 取消 · 1–5 打星，0 清除 · Esc 回到选片 · ? 这个列表")}</p><h3>${t("看照片")}</h3><p>${t("按住 \\ 看原片 · Y 左右对比 · J 过曝提示 · F 对焦峰值 · Z 适应 / 100% · + / - 缩放 · 滚轮缩放，按住拖动照片")}</p><h3>${t("编辑")}</h3><p>${t("Ctrl+Z 撤销 · Ctrl+Shift+Z 或 Ctrl+Y 重做 · Ctrl+H 历史记录 · Ctrl+Shift+C 复制调整 · Ctrl+Shift+V 粘贴调整 · Ctrl+[ / Ctrl+] 向左 / 向右转 90° · 双击滑块名字或按 Delete 复位 · F2 给调色版本改名")}</p><h3>${t("工具")}</h3><p>${t("R 裁剪 · M 蒙版 · Q 去污点 · 再按一次或按 Esc 回到调色")}</p><h3>${t("蒙版")}</h3><p>${KEYFOOT.mask()}</p><h3>${t("去污点")}</h3><p>${KEYFOOT.heal()}</p><h3>${t("裁剪与拉直")}</h3><p>${KEYFOOT.crop()}</p>`,
  outsharp:()=>`<h2>${t("输出锐化")}</h2><p>${t("照片缩小以后会显得有点软，导出时补一点锐化可以抵消。")}</p><p>${t("<b>屏幕</b>：发网上、在手机电脑上看。<b>打印</b>：纸张会吃掉细节，所以锐化更多一些，屏幕上看会稍微偏硬，这是正常的。")}</p><p>${t("调整页里的「锐化」是修图本身的一部分，这里的是针对输出用途额外加的，两者可以同时用。")}</p>`,
  origcopy:()=>`<h2>${t("复制原片")}</h2><p>${t("把这些照片的原始文件（RAW，或相机直出的 JPG）复制一份到导出文件夹，方便之后用 Lightroom、Capture One、Photoshop 等软件重新修。")}</p><p>${t("原片旁边如果已经有 .xmp（别的软件的修图记录），会一起复制。复制完会核对文件大小；原来的文件不会被移动或修改。")}</p><p>${t("同时导出成片和原片时，会分成「成片」「原片」两个文件夹。")}</p>`,
  wb:()=>`<h2>${t("白平衡吸管")}</h2><p>${t("点「白平衡吸管」，再点照片里<b>本来应该是白色或灰色</b>的地方（白墙、灰色路面、云），色温和色调会自动调到让那里变成中性。")}</p><p>${t("点到有颜色的东西上会整张偏色；不满意可以撤销（Ctrl+Z）或者再点一处。")}</p>`,
@@ -641,7 +658,10 @@ function toggleSection(heading,key){
  heading.parentNode.classList.toggle('shut');
  heading.firstElementChild.setAttribute('aria-expanded',!SHUT[key]);
  if(!SHUT[key]&&key==='曲线')curveDraw()}
-function edPanel(){const p=$('#panel');if(!p)return;const ci=$('#eimg');if(ci&&ci.complete&&ci.naturalWidth)clipDraw(ci);edBar();put(p,E.tool==='crop'?cropPanel():E.tool==='mask'?maskPanel():E.tool==='heal'?healPanel():tonePanel(),()=>$('#r_'+E.tool));cropDraw();maskHandles();if(E.tool!=='crop')curveDraw()}
+// 每个工具面板底部写着这个工具能用的快捷键；点 ⌨ 看完整列表
+const KEYFOOT={tone:()=>t("Y 左右对比 · 按住 \\ 看原片 · J 过曝 · F 对焦峰值 · Z 100% · Ctrl+Z 撤销"),mask:()=>t("[ ] 笔刷大小 · X 涂抹 / 擦除 · 按住 Alt 临时擦除 · 按住空格拖动照片 · O 显示选区 · Shift+O 换显示方式 · Delete 删掉选中的部分 · 右键蒙版名字有更多操作 · Esc 或 M 退出"),heal:()=>t("[ ] 圆圈大小 · V 看清灰尘 · Delete 删掉选中的污点 · 按住空格拖动照片 · Esc 或 Q 退出"),crop:()=>t("Enter 或 R 完成 · Esc 取消 · 方向键移动裁剪框，加 Shift 更细")};
+function keyFoot(){const f=KEYFOOT[E.tool]||KEYFOOT.tone;return `<section class="keyfoot"><p class="small mut"><button class="q" title="${t("所有快捷键（?）")}" aria-label="${t("所有快捷键（?）")}" onclick="modal(HELP.editkeys())">⌨</button> ${esc(f())}</p></section>`}
+function edPanel(){const p=$('#panel');if(!p)return;const ci=$('#eimg');if(ci&&ci.complete&&ci.naturalWidth)clipDraw(ci);edBar();put(p,(E.tool==='crop'?cropPanel():E.tool==='mask'?maskPanel():E.tool==='heal'?healPanel():tonePanel())+keyFoot(),()=>$('#r_'+E.tool));cropDraw();maskHandles();if(E.tool!=='crop')curveDraw()}
 const rows=t=>SL().find(s=>s[0]===t)[1].map(r=>slRow(r)).join('');
 const helpLabels=()=>({look:t("本色和风格"),wb:t("白平衡吸管"),curve:t("曲线"),hsl:t("分色调整"),grade:t("三区着色"),sync:t("同步到已选"),outsharp:t("输出锐化"),origcopy:t("复制原片")});
 const QH=h=>` <span class="q" ${action(helpLabels()[h]+t("说明"))} onclick="event.stopPropagation();helpM('${h}')">?</span>`;
@@ -1211,7 +1231,7 @@ document.addEventListener('keydown',e=>{
    if(e.target.closest('.card'))focusEl(cs2[focusIdx]?.querySelector('img'));cs2[focusIdx]&&cs2[focusIdx].scrollIntoView({block:'nearest'})});return}
  else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
  else if(e.key==='g'||e.key==='G'){const c=cs[focusIdx];if(c)lookOpen(+c.dataset.id);return}
- else if(e.key==='?'){modal(HELP.status());return}else return;
+ else if(e.key==='?'){modal(HELP.keys());return}else return;
  if(e.target.closest('.card'))focusEl(cs[focusIdx]?.querySelector('img'));
  mark();cs[focusIdx]&&cs[focusIdx].scrollIntoView({block:'nearest'})});
 document.addEventListener('focusin',e=>{

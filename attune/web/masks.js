@@ -89,6 +89,12 @@ function maskRename(id){const b=document.querySelector(`[data-focus="mask-${id}"
  const i=document.createElement('input');i.value=maskName(m);i.className='mname';i.maxLength=40;i.setAttribute('aria-label',t("蒙版名字"));let done=false;
  const fin=ok=>{if(done)return;done=true;const v=i.value.trim();if(ok&&v!==maskName(m))maskSet(m,'name',v);else edPanel()};
  i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter')fin(true);if(e.key==='Escape')fin(false)};i.onblur=()=>fin(true);b.replaceWith(i);i.focus();i.select()}
+// 蒙版名字上点右键（或键盘的菜单键 / Shift+F10）：和 Lightroom 一样，常用操作都在这里
+function maskMenu(e,id){const m=E.m.find(x=>x.id===id);if(!m)return;const i=E.m.indexOf(m);
+ const sel=f=>()=>{E.mk=id;E.mp=m.parts.length?m.parts[m.parts.length-1].id:'';f()};
+ popMenu(e,[[t("改名"),()=>maskRename(id)],[t("复制"),sel(()=>maskCopy())],[t("复制并反选"),sel(()=>maskCopy(true))],
+  [m.invert?t("取消整个反选"):t("整个反选"),()=>maskSet(m,'invert',!m.invert)],[m.on?t("隐藏"):t("显示"),()=>maskSet(m,'on',!m.on)],'-',
+  [t("上移"),sel(()=>maskMove(-1)),i>0],[t("下移"),sel(()=>maskMove(1)),i<E.m.length-1],'-',[t("删除"),()=>maskDel(id)]])}
 function maskSet(o,k,v,live){o[k]=v;if(live){const el=$('#mv_'+k);if(el)el.textContent=Math.round(v*100);changed()}else maskDone()}
 function brushUndo(){const p=curP();if(isStroke(p)&&p.strokes.length){p.strokes.pop();maskDone()}}
 // ---- 面板 ----
@@ -100,7 +106,7 @@ function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
   <p class="small mut">${t("自己选")}</p><div class="mgrid">${HAND_KINDS.map(k=>`<button onclick="${fn}('${k}')">${K[k]}</button>`).join('')}</div>`;
  const eye=(on,call,name)=>`<button class="mi" ${pressed(on)} aria-label="${t("显示或隐藏：{name}",{name:esc(name)})}" title="${t("显示或隐藏")}" onclick="${call}">${on?'●':'○'}</button>`;
  let h=`<section><h3>${t("蒙版")} <span class="q" ${action(t("蒙版说明"))} onclick="event.stopPropagation();helpM('mask')">?</span><span class="grow"></span>${m?`<button class="${E.ov?'on':''}" ${pressed(E.ov)} title="${t("用红色显示选中的地方（O）")}" onclick="E.ov=!E.ov;edPanel();maskOverlay()">${t("显示选区")}</button><button class="mi movc" style="--c:${MOVSW[movColor()]||movColor()}" title="${t("换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）")}" aria-label="${t("换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）")}" onclick="movNext()"></button>`:''}</h3>
-  ${E.m.map(x=>{const n=maskName(x);return `<div class="mrow ${x.id===E.mk?'on':''}">${eye(x.on,`maskSet(E.m.find(m=>m.id==='${x.id}'),'on',${!x.on})`,n)}<button class="mname" aria-expanded="${x.id===E.mk}" data-focus="mask-${x.id}" title="${t("双击改名字")}" onclick="maskPick('${x.id}')" ondblclick="maskRename('${x.id}')">${esc(n)}</button><button class="mi" aria-label="${t("删除：{name}",{name:esc(n)})}" title="${t("删除")}" onclick="maskDel('${x.id}')">✕</button></div>`}).join('')}
+  ${E.m.map(x=>{const n=maskName(x);return `<div class="mrow ${x.id===E.mk?'on':''}">${eye(x.on,`maskSet(E.m.find(m=>m.id==='${x.id}'),'on',${!x.on})`,n)}<button class="mname" aria-expanded="${x.id===E.mk}" data-focus="mask-${x.id}" title="${t("双击改名字；右键有更多操作")}" onclick="maskPick('${x.id}')" ondblclick="maskRename('${x.id}')" oncontextmenu="maskMenu(event,'${x.id}')">${esc(n)}</button><button class="mi" aria-label="${t("改名：{name}",{name:esc(n)})}" title="${t("改名字（也可以双击名字）")}" onclick="maskRename('${x.id}')">✎</button><button class="mi" aria-label="${t("删除：{name}",{name:esc(n)})}" title="${t("删除")}" onclick="maskDel('${x.id}')">✕</button></div>`}).join('')}
   ${m?`<p><button onclick="E.mk='';E.mp='';edPanel();maskOverlay()">${t("＋ 新建蒙版")}</button></p>`:grid('maskNew')+`<p class="small mut">${t("常用搭配")}</p><div class="mgrid two">${RECIPES().map(([n,k],i)=>`<button ${ok(k)?'':'disabled'} onclick="const r=RECIPES()[${i}];E.ov=false;maskNew(r[1],r[2],r[3])">${n}</button>`).join('')}</div>`}</section>`;
  if(!m)return h;
  h+=`<section><h3>${t("选区")}</h3><p><input type="text" value="${esc(m.name)}" placeholder="${esc(maskName(m))}" aria-label="${t("蒙版名字")}" maxlength="40" onchange="maskSet(curM(),'name',this.value.trim())"></p>
