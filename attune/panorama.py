@@ -127,7 +127,7 @@ MAX_PIXELS = 60e6   # 合成后最多约六千万像素，再大普通电脑内�
 ONE = 16383          # 融合时 1.0 对应的整数
 
 
-def stitch(images: list[np.ndarray], crop: bool = True, progress=lambda: None) -> tuple[np.ndarray, int]:
+def stitch(images: list[np.ndarray], crop: bool = True, progress=lambda: None, fill: bool = False) -> tuple[np.ndarray, int]:
     """images：同样大小方向的 sRGB 浮点图（0..1）。返回 (拼好的 sRGB 浮点图, 用上了几张)。
 
     步骤和 OpenCV 的 stitching_detailed 一样，但最后的变形和融合用浮点 / 16 位做，
@@ -137,7 +137,7 @@ def stitch(images: list[np.ndarray], crop: bool = True, progress=lambda: None) -
     H, W = images[0].shape[:2]
     to8 = [cv2.cvtColor(np.rint(np.clip(x, 0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2BGR) for x in images]
     try:
-        return _stitch(images, to8, H, W, crop, progress)
+        return _stitch(images, to8, H, W, crop, progress, fill)
     except cv2.error as e:                   # OpenCV 内部出错：多半是对齐结果离谱，变形时越界
         raise StitchError(t(_MESSAGES[2])) from e
 
@@ -184,7 +184,7 @@ def _register(to8, H, W):
     return idx, cams, ws
 
 
-def _stitch(images, to8, H, W, crop, progress):
+def _stitch(images, to8, H, W, crop, progress, fill=False):
     idx, cams, ws = _register(to8, H, W)
     progress()
 
@@ -241,8 +241,11 @@ def _stitch(images, to8, H, W, crop, progress):
     pano, pmask = blender.blend(None, None)
     x = np.clip(np.asarray(pano, np.float32) / ONE, 0, 1)
     x = cv2.cvtColor(x, cv2.COLOR_BGR2RGB)
-    x[np.asarray(pmask) == 0] = 0
-    if crop:
+    have = np.asarray(pmask) > 0
+    x[~have] = 0
+    if crop and fill:
+        x = fill_blank(x, have)
+    elif crop:
         x = crop_blank(x)
     # 合理的全景至少比单张宽（或高）一些，面积也不会超过所有照片加起来太多；
     # 不是这样多半是对齐错了（例如其实是变焦、重新构图的几张），宁可说做不了，也不给一张扭曲的图
@@ -266,6 +269,68 @@ def crop_blank(x: np.ndarray) -> np.ndarray:
     x0, y0 = int(np.ceil(rx / s)), int(np.ceil(ry / s))
     x1, y1 = int((rx + rw) / s), int((ry + rh) / s)
     return np.ascontiguousarray(x[y0:y1, x0:x1])
+
+
+FILL_LEFT = 0.01          # 收边收到空白只剩这么多
+FILL_MOST = 0.2       # 空白超过外框的这么多就不补了：补出来的大片「编的」内容不可信，改成裁掉
+
+
+def _peel(have, y0, y1, x0, x1):
+    """从外框往里收边，直到框里的空白不超过 FILL_LEFT。在小图上算，返回原图坐标。"""
+    s = min(1.0, 800 / max(have.shape))
+    small = cv2.resize(have.astype(np.uint8), (max(1, round(have.shape[1] * s)), max(1, round(have.shape[0] * s))),
+                       interpolation=cv2.INTER_AREA) > 0
+    t, b, l, r = int(y0 * s), max(int(y0 * s) + 1, round(y1 * s)), int(x0 * s), max(int(x0 * s) + 1, round(x1 * s))
+    while b - t > 8 and r - l > 8:
+        box = ~small[t:b, l:r]
+        if box.mean() <= FILL_LEFT:
+            break
+        # 四条边各自的空白比例，收最多的那条
+        edge = [box[0].mean(), box[-1].mean(), box[:, 0].mean(), box[:, -1].mean()]
+        k = int(np.argmax(edge))
+        if k == 0:
+            t += 1
+        elif k == 1:
+            b -= 1
+        elif k == 2:
+            l += 1
+        else:
+            r -= 1
+    k = 1 / s
+    return (max(y0, int(np.ceil(t * k))), min(y1, int(b * k)), max(x0, int(np.ceil(l * k))), min(x1, int(r * k)))
+
+
+def fill_blank(x: np.ndarray, have: np.ndarray) -> np.ndarray:
+    """少裁一些，四周剩下的零碎空白用照片里别处的纹理补上（和 Lightroom 全景的「填充边缘」类似）。
+
+    沿边又细又长的空白条补出来不可信（来源都在一侧，容易搬来不相干的东西），所以先从外框
+    一点点往里收：每次收空白最多的那条边，直到空白只剩 FILL_LEFT，再补剩下的角。"""
+    from .fill import inpaint
+    ys, xs = np.nonzero(have)
+    if not len(ys):
+        return x
+    y0, y1, x0, x1 = _peel(have, ys.min(), ys.max() + 1, xs.min(), xs.max() + 1)
+    x, have = np.ascontiguousarray(x[y0:y1, x0:x1]), have[y0:y1, x0:x1]
+    # 边上一圈常有半透明的接缝，一起重新补
+    hole = cv2.dilate((~have).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    if not hole.any():
+        return x
+    if hole.mean() > FILL_MOST:
+        return crop_blank(x * have[..., None])
+    h, w = hole.shape
+    # 分块补：整张一起补要缩得很小才算得动，沿边的细条会缩没；分块后每块几乎不用缩。
+    # 挨得近的碎块先连成一片，每片连同四周一圈来源一起算
+    near = max(32, round(0.02 * max(h, w)))
+    grow = cv2.dilate(hole.astype(np.uint8), np.ones((near, near), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(grow, connectivity=8)
+    for i in range(1, n):
+        bx, by, bw, bh, _ = stats[i]
+        m = max(round(0.5 * min(bw, bh)), 64)
+        wx0, wy0, wx1, wy1 = max(0, bx - m), max(0, by - m), min(w, bx + bw + m), min(h, by + bh + m)
+        win = hole[wy0:wy1, wx0:wx1]
+        mine = win & (lab[wy0:wy1, wx0:wx1] == i)
+        x[wy0:wy1, wx0:wx1] = inpaint(x[wy0:wy1, wx0:wx1], mine, avoid=win & ~mine, seed=i)
+    return x
 
 
 # ---------------------------------------------------------------- 后台任务
@@ -352,8 +417,9 @@ class PanoJob(Job):
     def check(self):
         pass
 
-    def __init__(self, app, pid: str, ids):
+    def __init__(self, app, pid: str, ids, fill: bool = False):
         import time
+        self.fill = bool(fill)
         from .i18n import source
         from .projects import require_shots
         from .server import job_app
@@ -403,7 +469,8 @@ class PanoJob(Job):
             imgs = [linear_to_srgb(np.clip(x * k, 0, 1)) for x in lin]
             del lin
             self.state.update(stage=source("对齐和拼接"))
-            pano, used = stitch(imgs, progress=lambda: self.state.update(done=min(self.state["total"] - 1, self.state["done"] + 1)))
+            pano, used = stitch(imgs, progress=lambda: self.state.update(done=min(self.state["total"] - 1, self.state["done"] + 1)),
+                                fill=self.fill)
             del imgs
             self.state.update(stage=source("放进项目"))
             sid, path = store_merged(self.app, self.pid, pano, self.prefix, self.rows[0], n, self.tag)

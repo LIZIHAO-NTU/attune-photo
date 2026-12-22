@@ -1222,11 +1222,12 @@ async function panoOpen(kind='pano'){
   ${runs.length?`<p>${K.found}</p>${runs.map((r,n)=>`<p class="pano-run">${strip(r)} <button class="primary" onclick="panoGo(${esc(JSON.stringify(r))},'${kind}')">${t("合成这 {n} 张",{n:r.length})}</button></p>`).join('')}`:`<p class="mut">${K.none}</p>`}
   <p>${t("自己挑（当前照片前后几张，按拍摄时间排）：")}</p>
   <div class="pano-pick">${near.map(i=>`<label title="${esc(i.name)}"><input type="checkbox" value="${i.id}" ${pre.has(i.id)?'checked':''}><img src="/thumb/${i.id}?s=200" alt="${esc(i.name)}"></label>`).join('')}</div>
+  ${kind==='pano'||kind==='hdrpano'?`<p><label title="${t("拼完后四周常有弯弯的空白。不勾：裁成最大的完整矩形；勾上：少裁一些，剩下零碎的角用照片里别处的纹理补上（天空、草地、树林效果好，楼房、栏杆这种规整的东西会接不上）。")}"><input type="checkbox" id="panoFill" ${localStorage.getItem('panofill')==='1'?'checked':''} onchange="localStorage.setItem('panofill',this.checked?'1':'0')"> ${t("少裁一些，四周的空角用内容填充补上")}</label></p>`:''}
   <p id="panoMsg" class="mut" role="status"></p>
   <p><button onclick="panoGo([...document.querySelectorAll('.pano-pick input:checked')].map(x=>+x.value),'${kind}')">${t("合成勾选的照片")}</button> <button onclick="closeM()">${t("取消")}</button></p>`,'.pano-pick input')}
 async function panoGo(ids,kind='pano'){const K=MERGE(kind);
  if(ids.length<2){$('#panoMsg').textContent=t("至少勾两张");return}
- const cur=modalCurrent(),r=await api(K.api,{project:P.id,ids});if(!cur())return;
+ const cur=modalCurrent(),r=await api(K.api,{project:P.id,ids,fill:(kind==='pano'||kind==='hdrpano')&&localStorage.getItem('panofill')==='1'});if(!cur())return;
  if(r.error){$('#panoMsg').textContent=r.error;return}
  const poll=async()=>{if(!cur())return;const s=await api('/api/import/status?job='+r.job);if(!cur())return;
   if(jobStatus(s)==='error'){renderM(`<h2>${K.fail}</h2><p>${esc(s.error)}</p><p><button onclick="panoOpen('${kind}')">${t("换几张再试")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}

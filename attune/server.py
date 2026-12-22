@@ -253,9 +253,9 @@ class App:
         from .stack import AverageJob
         return self._start_job(AverageJob(self, pid, ids, median))
 
-    def start_hdrpano(self, pid: str, ids) -> str:
+    def start_hdrpano(self, pid: str, ids, fill: bool = False) -> str:
         from .panorama import HdrPanoJob
-        return self._start_job(HdrPanoJob(self, pid, ids))
+        return self._start_job(HdrPanoJob(self, pid, ids, fill))
 
     def start_stack(self, pid: str, ids) -> str:
         from .stack import StackJob
@@ -265,9 +265,9 @@ class App:
         from .hdr import HdrJob
         return self._start_job(HdrJob(self, pid, ids))
 
-    def start_pano(self, pid: str, ids) -> str:
+    def start_pano(self, pid: str, ids, fill: bool = False) -> str:
         from .panorama import PanoJob
-        return self._start_job(PanoJob(self, pid, ids))
+        return self._start_job(PanoJob(self, pid, ids, fill))
 
     def start_migrate(self, cards: str, finals: str, learn_color: bool) -> str:
         from .migrate import MigrateJob
@@ -1362,7 +1362,7 @@ def make_handler(app: App):
                     return self._json(app.rotate(int(b["id"]), int(b.get("q", 1))))
                 if u.path == "/api/pano":
                     try:
-                        return self._json({"job": app.start_pano(b["project"], b.get("ids") or [])})
+                        return self._json({"job": app.start_pano(b["project"], b.get("ids") or [], b.get("fill") is True)})
                     except (ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/hdr":
@@ -1377,7 +1377,7 @@ def make_handler(app: App):
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/hdrpano":
                     try:
-                        return self._json({"job": app.start_hdrpano(b["project"], b.get("ids") or [])})
+                        return self._json({"job": app.start_hdrpano(b["project"], b.get("ids") or [], b.get("fill") is True)})
                     except (ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/hdrpano/suggest":

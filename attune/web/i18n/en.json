@@ -1122,5 +1122,7 @@
   "换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（Shift+O）": "Change how the selection is shown: red, green, blue, white, black and white, selection only (Shift+O)",
   "在照片上按住要调的颜色，上下拖动（Esc 结束）": "Press on the colour you want to change in the photo and drag up or down (Esc to finish)",
   "这里几乎没有颜色，分色调不动它。换个有颜色的地方。": "There's almost no colour here, so the colour mixer can't change it. Try a more colourful spot.",
-  "在照片上拖": "Drag on photo"
+  "在照片上拖": "Drag on photo",
+  "拼完后四周常有弯弯的空白。不勾：裁成最大的完整矩形；勾上：少裁一些，剩下零碎的角用照片里别处的纹理补上（天空、草地、树林效果好，楼房、栏杆这种规整的东西会接不上）。": "Stitched panoramas usually have curved blank edges. Off: crop to the largest full rectangle. On: crop less and fill the leftover corners with texture from elsewhere in the photo (works well for sky, grass and trees; regular things like buildings and railings won't line up).",
+  "少裁一些，四周的空角用内容填充补上": "Crop less and fill the empty corners with content fill"
 }

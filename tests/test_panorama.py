@@ -95,3 +95,39 @@ def test_blown_out_sky_stays_white_across_seams():
     assert used == 3
     top = pano[20:150, 40:-40]
     assert top.min() > 0.9
+
+
+def _curved_blank(h=600, w=1600):
+    """像拼完的全景：上下边弯的、四个角缺一块，左边还有一条细的空白。"""
+    yy, xx = np.mgrid[0:h, 0:w]
+    bow = 40 * ((xx - w / 2) / (w / 2)) ** 2
+    have = (yy > bow) & (yy < h - 1 - bow * 0.8) & (xx > 6)
+    return have
+
+
+def test_fill_blank_crops_less_and_leaves_no_blank():
+    import cv2
+    rng = np.random.default_rng(5)
+    tex = cv2.GaussianBlur(rng.random((600, 1600, 3)).astype(np.float32), (0, 0), 2)
+    sky = np.linspace(0.85, 0.6, 600, dtype=np.float32)[:, None, None]
+    x = np.clip(sky * 0.8 + tex * 0.2, 0, 1)
+    have = _curved_blank()
+    x0 = x * have[..., None]
+    cropped = P.crop_blank(x0.copy())
+    filled = P.fill_blank(x0.copy(), have)
+    assert filled.shape[0] * filled.shape[1] > cropped.shape[0] * cropped.shape[1] * 1.05      # 少裁了
+    assert np.isfinite(filled).all() and filled.min() >= 0 and filled.max() <= 1
+    assert (filled.max(-1) > 0.3).all()                                                      # 没有留下黑的空白
+    # 补的地方和四周接得上：亮度不会跳
+    g = filled.mean(-1)
+    assert np.abs(np.diff(g, axis=0)).max() < 0.2 and np.abs(np.diff(g, axis=1)).max() < 0.2
+
+
+def test_fill_blank_gives_up_when_too_much_is_missing():
+    x = np.full((300, 800, 3), 0.5, np.float32)
+    have = np.zeros((300, 800), bool)
+    have[:, :300] = True
+    have[100:200] = True                     # 一个十字：外框里大半是空的
+    x *= have[..., None]
+    out = P.fill_blank(x.copy(), have)
+    assert (out.max(-1) > 0.4).all()         # 退回裁剪：结果里只有真的画面

@@ -15,6 +15,7 @@ import numpy as np
 R = 3                      # 小块半径：7×7
 RANDOM_MARGIN = 1.25
 WORK = 900                 # 找匹配时窗口最长边最多这么大；更大的只在最后按匹配结果放大取像素
+WORK_HOLE = 60_000         # 洞很大时（全景补边）再缩小一些：找匹配时洞里最多这么多像素
 
 
 def _offsets(r=None):
@@ -175,7 +176,7 @@ def inpaint(img: np.ndarray, hole: np.ndarray, avoid: np.ndarray | None = None, 
     img = np.ascontiguousarray(img, np.float32)
     rng = np.random.default_rng(seed)
     H, W = hole.shape
-    s = min(1.0, WORK / max(H, W))
+    s = min(1.0, WORK / max(H, W), (WORK_HOLE / max(int(hole.sum()), 1)) ** 0.5)
     if s < 1:          # 大图先在小图上找匹配，最后按偏移从原图搬像素（见下）
         size = (max(1, round(W * s)), max(1, round(H * s)))
         work = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -257,12 +258,23 @@ def _spread(diff, known, r):
     left = np.ones(known.shape, np.float32)
     v = diff
     for sigma in (r * 0.5, r, r * 2.5, r * 6, r * 16):
-        wb = cv2.GaussianBlur(known, (0, 0), sigma)
-        v = cv2.GaussianBlur(diff, (0, 0), sigma) / np.maximum(wb, 1e-5)[..., None]
+        wb = _blur(known, sigma)
+        v = _blur(diff, sigma) / np.maximum(wb, 1e-5)[..., None]
         t = np.clip(wb * 4, 0, 1) * left
         out += v * t[..., None]
         left = left - t
     return out + v * left[..., None]
+
+
+def _blur(a, sigma):
+    """高斯模糊；半径大的在缩小的图上做再放大回来（结果几乎一样，大图上快几十倍）。"""
+    if sigma <= 8:
+        return cv2.GaussianBlur(a, (0, 0), sigma)
+    f = sigma / 4
+    h, w = a.shape[:2]
+    small = cv2.resize(a, (max(1, round(w / f)), max(1, round(h / f))), interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), 4)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
 def _scatter(v, hy, hx, H, W, C):
