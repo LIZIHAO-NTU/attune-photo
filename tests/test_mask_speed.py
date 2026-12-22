@@ -101,3 +101,36 @@ def test_continuing_from_earlier_masks_matches_a_fresh_render():
             return look([m1, m2])                # 再加第二个：从第一个的结果接着算
 
     assert render(True) == render(False)
+
+
+def test_full_size_keeps_one_16_bit_copy():
+    import io
+    import json
+    import urllib.parse
+    from unittest.mock import patch
+    from PIL import Image
+    from test_api import _TestEmbedder, _server, _wait
+    with patch("attune.server.MASK_CACHE_PX", 0), _server() as (request, root):     # 小图也走原尺寸那条路
+        src = root / "卡"
+        src.mkdir()
+        exif = Image.Exif()
+        exif[0x8769] = {36867: "2026:01:02 10:00:00"}
+        # 用平滑的图：纯随机噪点会让 JPEG 把极小的差别放大成整块跳变，测不出精度本身
+        smooth = _img()
+        smooth[..., 2] = 0.5 * (smooth[..., 0] + smooth[..., 1])
+        Image.fromarray(np.rint(smooth * 255).astype(np.uint8)).save(src / "a.jpg", exif=exif, quality=95)
+        with patch("attune.importer._embedder", return_value=_TestEmbedder()):
+            pid = _wait(request, request("/api/import", {"folder": str(src)})["job"])["project"]
+        sid = request("/api/project?id=" + pid)["items"][0]["id"]
+        tok = request("/api/mask/draft", {"shot": sid, "masks": [dict(id="m1", ops={"exposure": 0.7}, parts=[
+            dict(kind="radial", cx=0.4, cy=0.4, rx=0.2, ry=0.15, soft=0.5)])]})["token"]
+
+        def look(ev):
+            t = urllib.parse.quote(json.dumps({"contrast": ev}))
+            data = request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=full&m={tok}&t={t}", mime="image/jpeg")
+            return np.asarray(Image.open(io.BytesIO(data)), np.int16)
+        first = look(0.3)
+        look(0.0)
+        again = look(0.3)
+        d = np.abs(again - first)
+        assert d.max() <= 2 and d.mean() < 0.02, (d.max(), d.mean())       # 16 位：只剩 JPEG 偶尔差一两级

@@ -161,6 +161,7 @@ class App:
         self._drafts = {}
         self._heal_cache = {}
         self._mask_cache = {}
+        self._mask_big = None
         self._finder = None
 
     # ---------- 档案 / 风格 ----------
@@ -785,7 +786,16 @@ class App:
         只认同一个 full 对象（上游降噪、去污点、换照片都会给新的对象），不会拿错。"""
         from . import masks as M
         if x.shape[0] * x.shape[1] > MASK_CACHE_PX:
-            return M.apply(x, masks, full, crop, self.finder)
+            # 放大到 100% 看细节：原尺寸一份就上百 MB，只留最后一张，存成 16 位整数（差别不到 1/255 的百分之一）
+            key = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder), json.dumps(masks, sort_keys=True))
+            with _CACHE_LOCK:
+                hit = self._mask_big
+            if hit is not None and hit[0] == key and hit[1] is full:
+                return hit[2].astype(np.float32) * np.float32(1 / 65535)
+            y = M.apply(x, masks, full, crop, self.finder)
+            with _CACHE_LOCK:
+                self._mask_big = (key, full, np.rint(np.clip(y, 0, 1) * 65535).astype(np.uint16))
+            return y
         # 蒙版是一个接一个叠上去的：改第 k 个时，前面 k-1 个叠好的结果也不变，从能接上的地方继续
         base = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder))
         keys = [base + (json.dumps(masks[:i], sort_keys=True),) for i in range(len(masks) + 1)]
