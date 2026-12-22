@@ -66,6 +66,17 @@ def test_find_dust_only_in_smooth_places():
     assert heal.find_dust(_sky()) == []
 
 
+def test_find_dust_skips_birds():
+    """天上的鸟是实的、很暗；灰尘只是淡淡的影子。"""
+    x = _dust(_sky(), 400, 200, 6, 0.12)
+    yy, xx = np.mgrid[0:900, 0:1400]
+    bird = (np.abs(yy - 300 - 0.4 * np.abs(xx - 900)) < 2) & (np.abs(xx - 900) < 9)      # 一个「V」字，翅膀张开
+    x[bird] = 0.08
+    got = [(s["p"][0] * 1400, s["p"][1] * 900) for s in heal.find_dust(x)]
+    assert any(np.hypot(a - 400, b - 200) < 4 for a, b in got)
+    assert not any(np.hypot(a - 900, b - 302) < 15 for a, b in got)
+
+
 def test_clean_rejects_garbage():
     assert heal.clean(None) == [] and heal.clean([1, {"p": [1]}, {"p": "x"}]) == []
     s = heal.clean([dict(p=[9, float("nan"), 3], r=9, dx=5, dy="a")])[0]

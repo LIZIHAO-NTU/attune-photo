@@ -221,6 +221,21 @@ def _fill_spot(out: np.ndarray, s: dict, dirty: np.ndarray):
     out[Y0:Y1, X0:X1] = np.clip(win + a[..., None] * (res - win), 0, 1)
 
 
+DUST_DEPTH = 0.45     # 比四周暗这么多以上的不是灰尘：传感器上的灰只投下一块淡淡的影子
+
+
+def _faint(g, z, y, r) -> bool:
+    """够淡才是灰尘。天上的鸟、电线杆顶、沙滩上的石子都是实打实的东西，比四周暗一半以上（40 张真实照片里量过：
+    灰尘 0.12–0.40，鸟 0.53–1.0）。"""
+    H, W = g.shape
+    r = max(2, int(round(r)))
+    zi, yi = int(z), int(y)
+    win = g[max(0, yi - 3 * r):yi + 3 * r + 1, max(0, zi - 3 * r):zi + 3 * r + 1]
+    core = g[max(0, yi - r):yi + r + 1, max(0, zi - r):zi + r + 1]
+    bg = float(np.median(win))
+    return (bg - float(core.min())) / max(bg, 1e-3) < DUST_DEPTH
+
+
 def find_dust(x: np.ndarray, limit: int = 60) -> list[dict]:
     """在平滑的地方（天空、水面、墙）找比四周暗的小圆点。只是建议，由用户检查。"""
     H, W = x.shape[:2]
@@ -251,6 +266,6 @@ def find_dust(x: np.ndarray, limit: int = 60) -> list[dict]:
             found.append((float(dark[y, z]), float(z), float(y), size * unit * 1.5))
     out = []
     for d, z, y, r in sorted(found, reverse=True):
-        if all((z - q[0]) ** 2 + (y - q[1]) ** 2 > (r + q[2]) ** 2 for q in out):
+        if all((z - q[0]) ** 2 + (y - q[1]) ** 2 > (r + q[2]) ** 2 for q in out) and _faint(g, z, y, r):
             out.append((z, y, r))
     return clean([dict(id=f"d{i}", p=[(z + 0.5) / W, (y + 0.5) / H], r=r / L) for i, (z, y, r) in enumerate(out[:limit])])
