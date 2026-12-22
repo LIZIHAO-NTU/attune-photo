@@ -157,6 +157,9 @@ def free_memory() -> float:
     return 4.0
 
 
+OUTPUT_SHARPEN_MASK = 0.3
+
+
 def write_error(e: Exception) -> str:
     """写文件出错时说人话：为什么、怎么办。认不出的原样给出。"""
     import errno
@@ -283,7 +286,8 @@ class ExportJob(Job):
     def _output_sharpen(self, x):
         if self.sharpen:
             from .styles import _detail_scale, _sharpen
-            x = np.clip(_sharpen(x, self.sharpen, radius=1.0 / max(_detail_scale(x), 1e-3)), 0, 1)              # 输出锐化：缩小之后做
+            # 输出锐化：缩小之后做；带一点锐化蒙版，天空这类平坦的地方（和上面的噪点）不锐化
+            x = np.clip(_sharpen(x, self.sharpen, radius=1.0 / max(_detail_scale(x), 1e-3), mask=OUTPUT_SHARPEN_MASK), 0, 1)
         return x
 
     def _copy_originals(self, r, rating, crop):
