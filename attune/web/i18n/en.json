@@ -1134,5 +1134,9 @@
   "硬盘换了盘符？自动找回": "Drive letter changed? Find them",
   "找回了 {n} 张": "Found {n}",
   "，还有 {n} 张没找到": ", {n} still missing",
-  "别的盘符下也没有找到。插上硬盘后再试，或者照片被挪到了别的文件夹。": "Not found under other drive letters either. Plug in the drive and try again, or the photos may have moved to another folder."
+  "别的盘符下也没有找到。插上硬盘后再试，或者照片被挪到了别的文件夹。": "Not found under other drive letters either. Plug in the drive and try again, or the photos may have moved to another folder.",
+  "没有权限写进这个文件夹（系统文件夹、写保护的存储卡都会这样）。换一个文件夹，比如「下载」或「图片」。": "No permission to write to this folder (system folders and write-protected cards do this). Choose another folder, such as Downloads or Pictures.",
+  "文件夹名字里有 Windows 不允许的字符（比如 < > : | ? * 或引号）。改一下名字再试。": "The folder name has characters Windows doesn't allow (such as < > : | ? * or quotes). Rename it and try again.",
+  "磁盘空间不够了。清出一些空间，或者导出到别的磁盘。已经写好的照片都保留着。": "The disk is full. Free up some space or export to another disk. Photos already written are kept.",
+  "找不到要导出到的磁盘或文件夹：移动硬盘、U 盘可能被拔掉了。插上后再导出。": "Can't find the disk or folder to export to: an external drive or USB stick may have been unplugged. Plug it in and export again."
 }

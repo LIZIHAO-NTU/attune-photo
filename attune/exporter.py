@@ -157,6 +157,21 @@ def free_memory() -> float:
     return 4.0
 
 
+def write_error(e: Exception) -> str:
+    """写文件出错时说人话：为什么、怎么办。认不出的原样给出。"""
+    import errno
+    win = getattr(e, "winerror", None)
+    if isinstance(e, PermissionError) or win == 5:
+        return t("没有权限写进这个文件夹（系统文件夹、写保护的存储卡都会这样）。换一个文件夹，比如「下载」或「图片」。")
+    if win == 123 or (isinstance(e, OSError) and e.errno == errno.EINVAL):
+        return t("文件夹名字里有 Windows 不允许的字符（比如 < > : | ? * 或引号）。改一下名字再试。")
+    if win in (39, 112) or (isinstance(e, OSError) and e.errno == errno.ENOSPC):
+        return t("磁盘空间不够了。清出一些空间，或者导出到别的磁盘。已经写好的照片都保留着。")
+    if win in (3, 21, 53, 1167) or isinstance(e, FileNotFoundError):
+        return t("找不到要导出到的磁盘或文件夹：移动硬盘、U 盘可能被拔掉了。插上后再导出。")
+    return str(e)
+
+
 class ExportJob(Job):
     def __init__(self, app, pid: str, folder: str, size: int = 3000, xmp: bool = True,
                  ids: list[int] | None = None, overrides: dict | None = None, version: str | None = None,
@@ -399,4 +414,4 @@ class ExportJob(Job):
             self.state.update(stage=source("完成"))
         except Exception as e:
             feedback.note(e, "export")
-            self.state.update(stage=source("出错"), error=str(e))
+            self.state.update(stage=source("出错"), error=write_error(e))
