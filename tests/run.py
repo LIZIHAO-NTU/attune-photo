@@ -1,5 +1,6 @@
 """不依赖 pytest 的简易测试入口：python tests/run.py"""
 import importlib
+import os
 import pathlib
 import sys
 import tempfile
@@ -32,4 +33,7 @@ for mod_path in sorted(files):
             fail += 1
             print("FAIL", f"{mod_path.stem}.{name}")
             traceback.print_exc()
+            if os.environ.get("GITHUB_ACTIONS"):      # 失败原因直接显示在构建页上，不用翻日志
+                text = traceback.format_exc()[-1500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+                print(f"::error title={mod_path.stem}.{name}::{text}")
 sys.exit(1 if fail else 0)

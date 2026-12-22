@@ -19,6 +19,7 @@ def _load(name):
 
 launcher = _load("launcher")
 bundle = _load("bundle")
+launcher.system_language = lambda: "zh"        # 下面核对的是中文提示，不跟着这台电脑的系统语言变
 
 
 def test_windows_model_path_and_data(tmp):
