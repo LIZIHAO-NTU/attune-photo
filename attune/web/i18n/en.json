@@ -1032,7 +1032,6 @@
   "复制并反选": "Duplicate and invert",
   "复制一份并反选，例如选了天空，反过来就是地面": "Duplicate and invert: select the sky, and the copy covers the ground",
   "你调这类蒙版通常是：{ops}（{n} 张）。": "You usually set this kind of mask to: {ops} ({n} photo[s:n]).",
-  "换一种选区颜色（Shift+O）": "Change overlay colour (Shift+O)",
   "打开时": "Opened",
   "风格：{name}": "Style: {name}",
   "风格浓度 {n}": "Style strength {n}",
@@ -1119,5 +1118,6 @@
   "从旁边找一块干净的搬过来：灰尘、小杂物": "Copy a clean patch from nearby: dust and small specks",
   "按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西": "Rebuild from the surrounding texture: bigger things like passers-by, bins, poles",
   "草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线会接不上。大一点的地方要算几秒。": "Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up. Larger areas take a few seconds.",
-  "「内容填充」用来去掉大一点的东西（草地上的路人、海边的垃圾桶）：用很多小块按四周的纹理重新拼出来，和 Photoshop 早年的「内容识别填充」是同一种方法，不是 AI 生成。草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线接不上。": "Content fill is for bigger things (a person on a lawn, a bin on the beach): it rebuilds the area from many small patches that match the surrounding texture, the same method as Photoshop's original Content-Aware Fill, not AI generation. Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up."
+  "「内容填充」用来去掉大一点的东西（草地上的路人、海边的垃圾桶）：用很多小块按四周的纹理重新拼出来，和 Photoshop 早年的「内容识别填充」是同一种方法，不是 AI 生成。草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线接不上。": "Content fill is for bigger things (a person on a lawn, a bin on the beach): it rebuilds the area from many small patches that match the surrounding texture, the same method as Photoshop's original Content-Aware Fill, not AI generation. Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up.",
+  "换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（Shift+O）": "Change how the selection is shown: red, green, blue, white, black and white, selection only (Shift+O)"
 }
