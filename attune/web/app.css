@@ -215,3 +215,4 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 #mb>.mx:hover{filter:brightness(1.25)}
 
 .histo .ex{flex-wrap:wrap}.histo .ex .lens{flex-basis:100%;font-size:11px;cursor:help}.histo .ex .lens.none{color:var(--near)}
+.histo .ex .lens .lensdl{margin-left:6px;font-size:11px;padding:1px 6px;cursor:pointer}

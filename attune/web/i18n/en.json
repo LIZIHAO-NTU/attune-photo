@@ -1170,5 +1170,13 @@
   "这张 RAW 里读不到镜头的校正参数（不是尼康 Z 相机拍的，或者是手动 / 转接镜头），畸变和暗角保持原样": "This RAW has no lens correction parameters (not shot on a Nikon Z camera, or a manual / adapted lens), so distortion and vignetting are left as they are",
   "相机已校正镜头": "Corrected in camera",
   "JPG 在相机里已经做过镜头校正，这里不再重复做": "The camera already corrected the lens in this JPG, so it isn't done again",
-  "去光污染（星空，实验）": "Remove light pollution (night sky, experimental)"
+  "去光污染（星空，实验）": "Remove light pollution (night sky, experimental)",
+  "✓ 镜头校正（Lensfun）": "✓ Lens corrected (Lensfun)",
+  "畸变、暗角、色差已按 Lensfun 开源镜头库里这支镜头的数据校正（数据许可 CC BY-SA 3.0）": "Distortion, vignetting and chromatic aberration are corrected with this lens's data from the open-source Lensfun database (data licensed CC BY-SA 3.0)",
+  "这张 RAW 里没有镜头自带的校正参数。可以下载 Lensfun 开源镜头库（约 0.5 MB，只下载一次），支持佳能、索尼、富士、适马、腾龙等一千多支镜头": "This RAW has no built-in lens correction parameters. You can download the open-source Lensfun lens database (about 0.5 MB, once) covering over a thousand lenses from Canon, Sony, Fujifilm, Sigma, Tamron and more",
+  "从 Lensfun 官方地址下载镜头库，约 0.5 MB；只在你点这里时联网": "Downloads the lens database from Lensfun's official address, about 0.5 MB; the app only goes online when you click here",
+  "下载镜头库": "Download lens database",
+  "正在下载…": "Downloading…",
+  "镜头库没有下载成功，请检查网络后再试。": "The lens database couldn't be downloaded. Check your connection and try again.",
+  "镜头库已下载，共 {n} 支镜头。认得出的镜头会自动校正。": "Lens database downloaded: {n} lenses. Lenses it recognises are corrected automatically."
 }

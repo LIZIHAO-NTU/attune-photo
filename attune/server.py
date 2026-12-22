@@ -161,6 +161,8 @@ class App:
         self._drafts = {}
         self._heal_cache = {}
         self._mask_cache = {}
+        from . import lensdb
+        lensdb.use(cfg.data / "lensfun")
         self._mask_big = None
         self._finder = None
 
@@ -592,7 +594,8 @@ class App:
         profile = self.profile
         slot = self._job_slot or profile.settings.get("active_style") or "默认"
         from . import orient
-        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]))
+        from . import lensdb
+        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp())
         # RAW 导出 TIFF 16 位不能复用已经量化到 8 位的预览。
         if not raw16:
             with _CACHE_LOCK:
@@ -1033,14 +1036,30 @@ class App:
             return "missing"
         if r["raw"] and os.path.exists(r["raw"]):
             from .lens import read
+            from . import lensdb
             try:
-                state = "ok" if read(r["raw"]) is not None else "none"
+                if read(r["raw"]) is not None:
+                    state = "ok"
+                elif not lensdb.available():
+                    state = "nodb"            # 还没下载镜头库：调整页给一个下载按钮
+                else:
+                    state = "db" if lensdb.profile(r["raw"]) is not None else "none"
             except Exception:
                 state = "none"
         else:
             state = "camera"
         cache[sid] = state
         return state
+
+    def download_lensdb(self) -> int:
+        """用户点了才下载 Lensfun 镜头库；换上以后，已经显影过的底图都要重做。"""
+        from . import lensdb
+        n = lensdb.download()
+        with _CACHE_LOCK:
+            for c in (self._base_cache, self._noise_cache, self._heal_cache, self._mask_cache):
+                c.clear()
+        self.__dict__.pop("_lens_states", None)
+        return n
 
     def missing(self, sid: int) -> bool:
         """这张的原片（JPG 和 RAW）都读不到了。"""
@@ -1645,6 +1664,11 @@ def make_handler(app: App):
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
+                if u.path == "/api/lensdb/download":
+                    try:
+                        return self._json(dict(ok=True, lenses=app.download_lensdb()))
+                    except Exception as e:
+                        return self._json(dict(ok=False, error=t("镜头库没有下载成功，请检查网络后再试。") + f"（{type(e).__name__}）"))
                 if u.path == "/api/settings":
                     changes = {k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets", "experimental")}
                     if "experimental" in changes:

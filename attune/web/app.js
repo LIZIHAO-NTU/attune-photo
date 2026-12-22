@@ -613,8 +613,18 @@ function lensTag(id){const v=LENS[id];
  if(v===undefined){LENS[id]=null;api('/api/lens?id='+id).then(r=>{LENS[id]=(r&&r.state)||'';if(PAGE==='edit'&&E&&E.id===id)edBar()});return ''}
  const m={ok:[t("✓ 镜头校正"),t("畸变、暗角、色差已按这支镜头自己的参数校正")],
   none:[t("未做镜头校正"),t("这张 RAW 里读不到镜头的校正参数（不是尼康 Z 相机拍的，或者是手动 / 转接镜头），畸变和暗角保持原样")],
-  camera:[t("相机已校正镜头"),t("JPG 在相机里已经做过镜头校正，这里不再重复做")]}[v];
- return m?`<span class="lens ${v}" title="${m[1]}">${m[0]}</span>`:''}
+  camera:[t("相机已校正镜头"),t("JPG 在相机里已经做过镜头校正，这里不再重复做")],
+  db:[t("✓ 镜头校正（Lensfun）"),t("畸变、暗角、色差已按 Lensfun 开源镜头库里这支镜头的数据校正（数据许可 CC BY-SA 3.0）")],
+  nodb:[t("未做镜头校正"),t("这张 RAW 里没有镜头自带的校正参数。可以下载 Lensfun 开源镜头库（约 0.5 MB，只下载一次），支持佳能、索尼、富士、适马、腾龙等一千多支镜头")]}[v];
+ if(!m)return '';
+ const dl=v==='nodb'?` <button class="lensdl" onclick="lensDownload(this)" title="${t("从 Lensfun 官方地址下载镜头库，约 0.5 MB；只在你点这里时联网")}">${t("下载镜头库")}</button>`:'';
+ return `<span class="lens ${v}" title="${m[1]}">${m[0]}${dl}</span>`}
+async function lensDownload(b){b.disabled=true;b.textContent=t("正在下载…");
+ const r=await api('/api/lensdb/download',{});
+ if(!r||!r.ok){b.disabled=false;b.textContent=t("下载镜头库");toast((r&&r.error)||t("镜头库没有下载成功，请检查网络后再试。"));return}
+ for(const k in LENS)delete LENS[k];
+ toast(t("镜头库已下载，共 {n} 支镜头。认得出的镜头会自动校正。",{n:r.lenses}));
+ if(PAGE==='edit'&&E){edBar();edLoad(true)}}
 function edBar(){const it=P.items.find(i=>i.id===E.id),its=lookList(),k=its.findIndex(i=>i.id===E.id);
  $('#ename').textContent=`${it.name} · ${k+1} / ${its.length}`+(it.stars?' · '+starText(it.stars):'');const on=P.selected.includes(E.id);
  $('#eimg').alt=it.name+t("（调整后）");$('#oimg').alt=it.name+t("（原片）");

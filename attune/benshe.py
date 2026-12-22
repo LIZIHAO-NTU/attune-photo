@@ -89,7 +89,12 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
         w, h = round(w * fw), round(h * fh)
         if lens is not None:
             x = correct(x, lens, (w, h))
-        elif (h, w) != x.shape[:2]:
+        else:
+            from . import lensdb          # 别的品牌、转接镜头：下载过 Lensfun 镜头库、又认得出这支镜头才校正
+            prof = lensdb.profile(p)
+            if prof is not None:
+                x = lensdb.correct(x, prof)
+        if lens is None and (h, w) != x.shape[:2]:
             y0, x0 = (x.shape[0] - h) // 2, (x.shape[1] - w) // 2
             x = np.ascontiguousarray(x[y0:y0 + h, x0:x0 + w])
         h, w = x.shape[:2]
