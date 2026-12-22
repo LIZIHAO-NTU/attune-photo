@@ -71,3 +71,33 @@ def test_server_reuses_masked_image_while_global_sliders_move():
         look(a, 0.0)
         assert look(a, 0.3) == first               # 拖回来：用留着的蒙版结果，和现算的一样
         assert look(draft(-0.8), 0.3) != first     # 蒙版改了：重新算
+
+
+def test_continuing_from_earlier_masks_matches_a_fresh_render():
+    import json
+    import urllib.parse
+    from unittest.mock import patch
+    from PIL import Image
+    from test_api import _TestEmbedder, _server, _wait
+    m1 = dict(id="m1", ops={"exposure": 0.6, "denoise": 0.5}, parts=[dict(kind="radial", cx=0.4, cy=0.4, rx=0.25, ry=0.2, soft=0.5)])
+    m2 = dict(id="m2", ops={"saturation": -0.5}, parts=[dict(kind="linear", x0=0.5, y0=1, x1=0.5, y1=0.5)])
+
+    def render(warm):
+        with _server() as (request, root):
+            src = root / "卡"
+            src.mkdir()
+            exif = Image.Exif()
+            exif[0x8769] = {36867: "2026:01:02 10:00:00"}
+            Image.fromarray(np.rint(_img() * 255).astype(np.uint8)).save(src / "a.jpg", exif=exif, quality=95)
+            with patch("attune.importer._embedder", return_value=_TestEmbedder()):
+                pid = _wait(request, request("/api/import", {"folder": str(src)})["job"])["project"]
+            sid = request("/api/project?id=" + pid)["items"][0]["id"]
+
+            def look(ms):
+                tok = request("/api/mask/draft", {"shot": sid, "masks": ms})["token"]
+                return request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=600&m={tok}", mime="image/jpeg")
+            if warm:
+                look([m1])                       # 先只有第一个蒙版：留下它叠好的结果
+            return look([m1, m2])                # 再加第二个：从第一个的结果接着算
+
+    assert render(True) == render(False)

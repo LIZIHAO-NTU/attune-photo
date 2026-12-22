@@ -786,16 +786,22 @@ class App:
         from . import masks as M
         if x.shape[0] * x.shape[1] > MASK_CACHE_PX:
             return M.apply(x, masks, full, crop, self.finder)
-        key = (sid, size, json.dumps(crop, sort_keys=True), json.dumps(masks, sort_keys=True), id(self.finder))
+        # 蒙版是一个接一个叠上去的：改第 k 个时，前面 k-1 个叠好的结果也不变，从能接上的地方继续
+        base = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder))
+        keys = [base + (json.dumps(masks[:i], sort_keys=True),) for i in range(len(masks) + 1)]
+        start, y = 0, x
         with _CACHE_LOCK:
-            hit = self._mask_cache.get(key)
-        if hit is not None and hit[0] is full:
-            return hit[1]
-        y = M.apply(x, masks, full, crop, self.finder)
-        with _CACHE_LOCK:
-            self._mask_cache.pop(key, None)
-            self._mask_cache[key] = (full, y)
-            _trim(self._mask_cache, 4, lambda v: v[1].nbytes)
+            for i in range(len(masks), 0, -1):
+                hit = self._mask_cache.get(keys[i])
+                if hit is not None and hit[0] is full:
+                    start, y = i, hit[1]
+                    break
+        for i in range(start, len(masks)):
+            y = M.apply(y, masks[i:i + 1], full, crop, self.finder)
+            with _CACHE_LOCK:
+                self._mask_cache.pop(keys[i + 1], None)
+                self._mask_cache[keys[i + 1]] = (full, y)
+                _trim(self._mask_cache, 12, lambda v: v[1].nbytes)
         return y
 
     def mask_draft(self, masks, spots=None, shot: int | None = None) -> dict:
