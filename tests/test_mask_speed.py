@@ -134,3 +134,24 @@ def test_full_size_keeps_one_16_bit_copy():
         again = look(0.3)
         d = np.abs(again - first)
         assert d.max() <= 2 and d.mean() < 0.02, (d.max(), d.mean())       # 16 位：只剩 JPEG 偶尔差一两级
+
+
+def test_styles_and_sliders_never_change_their_input():
+    # 蒙版结果、降噪结果都留着反复用：后面的风格和滑块只要原地改一下输入，留着的图就坏了，越拖越怪
+    from attune.server import _TWEAK_KEYS
+    from attune.styles import BUILTIN, apply
+    x = _img()
+    x0 = x.copy()
+    for s in BUILTIN:
+        for k in (0.5, 1.0, 1.5):
+            apply(x, s, k)
+            assert np.array_equal(x, x0), (s.name, k)
+    for k in _TWEAK_KEYS:
+        for v in (-0.8, 0.8):
+            apply_ops(x, {k: v})
+            assert np.array_equal(x, x0), (k, v)
+    for k, v in SAMPLE.items():
+        apply_ops(x, {k: v})
+        assert np.array_equal(x, x0), k
+    apply_ops(x, {"vignette": 0.5, "grain": 0.5, "keep_hue": [30, 40]})
+    assert np.array_equal(x, x0)
