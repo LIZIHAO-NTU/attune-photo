@@ -40,3 +40,29 @@ def test_red_wall_and_water_are_not_sky():
     wall[200:] = (0.3, 0.3, 0.3)
     assert _none(wall)
     assert _none(_ripples(320, 480, 3))
+
+
+def _clouds(h, w, seed=1):
+    """晚霞：大半是有纹理的云，云缝里是平滑的天。"""
+    import cv2
+    rng = np.random.default_rng(seed)
+    x = _sky(h, w) * np.array([1.15, 1.0, 0.95], np.float32)
+    n = cv2.GaussianBlur(rng.normal(0, 1, (h, w)).astype(np.float32), (0, 0), 1.5)
+    cloud = cv2.GaussianBlur((rng.random((h // 20, w // 20)) > 0.35).astype(np.float32), (0, 0), 0.6)
+    cloud = cv2.resize(cloud, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+    return np.clip(x + cloud * (0.06 + 0.12 * n[..., None]), 0, 1)
+
+
+def test_textured_sunset_clouds_are_still_sky():
+    ground = np.zeros((140, 480, 3), np.float32) + np.array([0.18, 0.16, 0.14], np.float32)
+    x = np.concatenate([_clouds(220, 480), ground])
+    a = S.sky(x)
+    assert a[:200].mean() > 0.85 and a[240:].mean() < 0.1
+
+
+def test_bright_sea_joined_to_the_sky_is_cut_at_the_horizon():
+    sea = _ripples(180, 480, 5) * 1.35                   # 远处反光的海：偏亮、偏蓝、到处是波纹，比天空还大
+    pier = np.zeros((60, 480, 3), np.float32) + 0.45     # 最下面是码头，天空没连到底
+    x = np.clip(np.concatenate([_sky(80, 480) * 1.3, sea, pier]), 0, 1)
+    a = S.sky(x)
+    assert a[:60].mean() > 0.9 and a[100:250].mean() < 0.15

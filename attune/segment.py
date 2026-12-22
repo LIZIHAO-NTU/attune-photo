@@ -61,8 +61,19 @@ def sky(img) -> np.ndarray:
             seed[:] = False
         else:
             seed[int(hz * H):] = False
+    elif seed.mean() > 0.02:
+        # 没连到底，但地平线以下那段到处是细波纹：远处反光的海面接在天上了，从地平线截断
+        from PIL import Image as _I
+        from .compose import horizon
+        hz = horizon(_I.fromarray(np.rint(np.clip(x, 0, 1) * 255).astype(np.uint8)))
+        if hz is not None and 0.08 < hz < 0.92:
+            below = seed.copy()
+            below[:int(hz * H)] = False
+            if below.mean() > 0.01 and np.percentile(rough[below], 25) > 0.03:
+                seed[int(hz * H):] = False
     if (seed.mean() < 0.02 or np.median(Y[seed]) < np.percentile(Y, 45)      # 天空通常是画面里偏亮的部分
-            or np.median(rough[seed]) > 0.035):                              # 整片有细波纹：是水面不是天
+            or np.percentile(rough[seed], 25) > 0.035):                      # 整片都有细波纹：是水面不是天
+        # （用最平滑的四分之一：晚霞、积云本身有纹理，但云缝、云边总有平滑的地方；水面到处都是波纹）
         raise Unavailable(t("没有在这张照片里找到天空"))
     k = np.ones((5, 5), np.uint8)
     label = np.full((H, W), cv2.GC_PR_BGD, np.uint8)
