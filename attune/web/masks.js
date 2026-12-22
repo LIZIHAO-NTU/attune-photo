@@ -43,7 +43,8 @@ async function maskCheck(){const e=E,key=shapeOf();if(!e.m.length||!e.mt||e.mck=
  let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt,t:noiseOps(e)})}catch{return}
  if(E!==e||!r.parts)return;e.mc={};for(const p of r.parts)e.mc[p.part]=p;if(e.tool==='mask'&&!MDRAG)edPanel()}
 // 选区叠加色：拍红墙、红花时红色看不清，可以换成绿、蓝、白（Shift+O），记在本机
-const MOVC=['#f03c32','#2ed06e','#3c8cff','#ffffff','bw','only'];   // 后两种：黑白（选中是白、其余黑），只看选中（其余盖黑）
+// 选区显示方式；后两种：黑白（选中是白、其余黑），只看选中（其余盖黑）
+const MOVC=['#f03c32','#2ed06e','#3c8cff','#ffffff','bw','only'];
 const MOVSW={bw:'linear-gradient(90deg,#000 50%,#fff 50%)',only:'linear-gradient(90deg,#000 50%,transparent 50%)'};
 function movColor(){return MOVC[(+localStorage.getItem('movc')||0)%MOVC.length]}
 function movNext(){localStorage.setItem('movc',((+localStorage.getItem('movc')||0)+1)%MOVC.length);const o=$('#mov');if(o)movStyle(o);if(E&&E.tool==='mask')edPanel()}
