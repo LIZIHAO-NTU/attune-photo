@@ -93,3 +93,29 @@ def test_night_sky_above_city_lights():
 def test_all_black_frame_is_not_sky():
     x = np.zeros((320, 480, 3), np.float32) + 0.01
     assert _none(x)
+
+
+def test_small_sky_gaps_in_a_tree_are_filled():
+    # 大图上树冠里 6 像素的天空缝：在 1000 像素上只剩 1 像素，会被当成树叶；现在在 2400 像素上补
+    from attune.segment import fill_sky
+    H, W = 2700, 4000
+    img = np.zeros((H, W, 3), np.float32)
+    img[:] = (0.5, 0.7, 0.95)
+    tree = np.zeros((H, W), bool)
+    tree[900:, 2000:] = True
+    img[tree] = (0.1, 0.25, 0.1)
+    gaps = np.zeros((H, W), bool)
+    for y in range(1000, 1800, 40):
+        for x in range(2040, 2300, 40):                              # 树边以内 300 像素
+            gaps[y:y + 6, x:x + 6] = True
+    img[gaps] = (0.5, 0.7, 0.95)
+    coarse = (~tree).astype(np.float32)
+    a = fill_sky(img, coarse)
+    assert a[gaps].mean() > 0.6, a[gaps].mean()                         # 缝里的天空补进来
+    assert a[tree & ~cv2_dilate(gaps)].mean() < 0.1                      # 树叶本身不选
+    assert a[:800].mean() > 0.98
+
+
+def cv2_dilate(m):
+    import cv2
+    return cv2.dilate(m.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0

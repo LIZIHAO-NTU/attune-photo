@@ -125,14 +125,19 @@ def _night_fill(img, x, seed, green):
     return _back(cv2.GaussianBlur(a.astype(np.float32), (0, 0), 0.8), img)
 
 
+FILL_WORK = 2400
+
+
 def fill_sky(img, a) -> np.ndarray:
     """把天空补到真正的边上：和附近天空颜色一样的地方（树枝缝、被切掉的一角）补进来，
     颜色明显不同的树叶、屋檐退出去。这样压暗天空时，树的边缘不会留一圈亮边。"""
-    x = _small(img, 1000)
+    x = _small(img, FILL_WORK)               # 树叶缝里的小块天空：图太小就糊成树叶了
     H, W = x.shape[:2]
+    z = max(1.0, max(H, W) / 1000)           # 下面的核大小是按 1000 像素定的
+    kk = lambda n: np.ones((round(n * z) | 1, round(n * z) | 1), np.uint8)
     a = cv2.resize(a.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
     lab = cv2.cvtColor(np.ascontiguousarray(x, np.float32), cv2.COLOR_RGB2LAB)
-    core = cv2.erode((a > 0.5).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32)
+    core = cv2.erode((a > 0.5).astype(np.uint8), kk(9)).astype(np.float32)
     if core.mean() < 0.005:
         core = (a > 0.5).astype(np.float32)
     rows = np.where(core.any(1))[0]
@@ -150,7 +155,7 @@ def fill_sky(img, a) -> np.ndarray:
         core = np.maximum(core, ((d < 6) & (w > 0.02)).astype(np.float32))
         core[floor:] = 0
     like = 1 - np.clip((d - 7) / 13, 0, 1)
-    inside = cv2.erode((a > 0.5).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    inside = cv2.erode((a > 0.5).astype(np.uint8), kk(15)) > 0
     out = np.where(inside, 1.0, like).astype(np.float32)       # 天空深处（云、太阳）保持全选
     out[floor:] *= a[floor:]
     return _back(out, img)
