@@ -211,7 +211,8 @@ class App:
         from .sharing import load_styles
         profile = self.profile
         s = profile.settings
-        return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), settings=s,
+        from . import CHANNEL
+        return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), settings=s, channel=CHANNEL,
                     slots=profile.slots(), active_slot=s.get("active_style"),
                     styles=[dict(name=x.name, note=x.note, source=x.source, lut=x.lut is not None)
                             for x in load_styles(profile) if not x.hidden])
@@ -1623,7 +1624,10 @@ def make_handler(app: App):
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
                 if u.path == "/api/settings":
-                    changes = {k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets")}
+                    changes = {k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets", "experimental")}
+                    if "experimental" in changes:
+                        from . import CHANNEL
+                        changes["experimental"] = bool(changes["experimental"]) and CHANNEL != "release"
                     return self._json(app.profile.update_settings(**changes))
                 if u.path == "/api/learn":
                     from .learn import learning_result

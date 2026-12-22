@@ -16,8 +16,8 @@ from pathlib import Path
 
 from . import __version__
 
-GITHUB = ""        # 公开以后填 "用户名/仓库名"
-EMAIL = ""         # 收反馈的邮箱，填了才会出现「写邮件」
+GITHUB = "LIZIHAO-NTU/attune-photo"   # 仓库公开之前，只有开发者自己能打开这个链接
+EMAIL = "zihao027@e.ntu.edu.sg"      # 开发者指定的收反馈邮箱（2026-12-22）
 
 RECENT: deque = deque(maxlen=12)
 _HERE = Path(__file__).resolve().parent

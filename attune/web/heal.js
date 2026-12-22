@@ -17,7 +17,7 @@ async function healFind(){const e=E;e.finding=true;edPanel();let r;try{r=await a
 function healPanel(){const s=curS(),v=s?s.r:HR.r;
  return `<section><h3>${t("去污点")} <span class="q" ${action(t("去污点说明"))} onclick="event.stopPropagation();helpM('heal')">?</span></h3>
   <p class="small mut">${t("点一下污点就盖掉；电线、划痕可以拖一笔。虚线圈是从哪里搬来的，不满意就拖走它。")}</p>
-  <div class="seg" role="group" aria-label="${t("修法")}">${[['heal',t("搬一块"),t("从旁边找一块干净的搬过来：灰尘、小杂物")],['fill',t("内容填充"),t("按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西")]].map(([k,n,tip])=>{const on=(s?(s.m==='fill'?'fill':'heal'):HR.m)===k;return `<button class="${on?'on':''}" ${pressed(on)} title="${tip}" onclick="healMode('${k}')">${n}</button>`}).join('')}</div>
+  <div class="seg" role="group" aria-label="${t("修法")}">${[['heal',t("搬一块"),t("从旁边找一块干净的搬过来：灰尘、小杂物")],['fill',t("内容填充"),t("按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西（实验功能）")]].filter(([k])=>k!=='fill'||EXP()||(s&&s.m==='fill')).map(([k,n,tip])=>{const on=(s?(s.m==='fill'?'fill':'heal'):HR.m)===k;return `<button class="${on?'on':''}" ${pressed(on)} title="${tip}" onclick="healMode('${k}')">${n}</button>`}).join('')}</div>
   ${(s?s.m==='fill':HR.m==='fill')?`<p class="small mut">${t("草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线会接不上。大一点的地方要算几秒。")}</p>`:''}
   <div class="sl"><label>${t("大小（[ 和 ]）")}</label><output id="hs_r">${Math.round(v*1000)}</output><input type="range" min="1" max="100" value="${Math.round(v*1000)}" aria-label="${t("大小（[ 和 ]）")}" oninput="healSize(this.value/1000,1)" onchange="healDone()"></div>
   <div class="seg"><button class="${E.dust?'on':''}" ${pressed(E.dust)} title="${t("把细小的明暗变化放大，灰尘一眼就能看到（V）")}" onclick="healView()">${t("看清污点")}</button><button ${E.finding?'disabled':''} onclick="healFind()">${E.finding?t("正在找…"):t("自动找灰尘")}</button></div>

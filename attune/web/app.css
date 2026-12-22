@@ -210,3 +210,6 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 #pmenu button:hover:not(:disabled),#pmenu button:focus-visible{background:var(--hover,rgba(127,127,127,.18))}
 #pmenu button:disabled{opacity:.4}
 #pmenu hr{border:0;border-top:1px solid var(--line,#555);margin:4px 2px}
+
+#mb>.mx{position:sticky;top:0;float:right;z-index:2;margin:-10px -14px 4px 12px;width:30px;height:30px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--btn);color:var(--fg);cursor:pointer;font-size:14px;line-height:1}
+#mb>.mx:hover{filter:brightness(1.25)}

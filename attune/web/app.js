@@ -139,7 +139,6 @@ const HELP={
 };
 let MODAL=0;
 let dialog=null;
-const closeButton=()=>`<p style="text-align:right"><button onclick="closeM()">${t("知道了")}</button></p>`;
 const pageFocus=()=>$('#pnav [aria-checked="true"]')||$('#app header button');
 const dialogOpener=()=>focusBack($('#app'),pageFocus);
 function dialogTabs(){return [...$('#mb').querySelectorAll(focusable)].filter(el=>el.tabIndex>=0&&!el.matches(':disabled')&&el.getClientRects().length)}
@@ -153,14 +152,15 @@ function renderM(html,initial,back){
   dialog={back:back||dialogOpener()};
   $('#m').classList.add('on');$('#app').inert=true}
  const keep=focusBack(box);
- box.innerHTML=html;dialogTitle();
- ((initial&&box.querySelector(initial))||keep?.()||dialogTabs()[0]||box).focus()}
-function modal(html,back){showM(html+closeButton(),null,back)}
+  // 每个弹窗右上角一个 ✕（滚动时也停在顶上）；打开时焦点给第一个真正的控件，不给 ✕
+ box.innerHTML=`<button class="mx" title="${t("关闭（Esc）")}" aria-label="${t("关闭")}" onclick="closeM()">✕</button>`+html;dialogTitle();
+ ((initial&&box.querySelector(initial))||keep?.()||dialogTabs().find(el=>!el.matches('.mx'))||dialogTabs()[0]||box).focus()}
+function modal(html,back){showM(html,null,back)}
 function helpM(key){
  if(!dialog)return modal(HELP[key]());
  const box=$('#mb');
  dialog={parent:dialog,content:[...box.childNodes],back:focusBack(box)};
- renderM(HELP[key]()+closeButton())}
+ renderM(HELP[key]())}
 // 右键菜单：items 是 [文字, 要做的事, 能不能点]，'-' 是分隔线。Esc、Tab 或点别处关掉，上下键移动，关掉后焦点回到原处
 let POPBACK=null;
 function popMenu(e,items){e.preventDefault();e.stopPropagation();popClose();POPBACK=e.currentTarget||document.activeElement;
@@ -343,18 +343,23 @@ async function profOpen(msg){const back=dialogOpener(),current=dialog;if(!window
   ${s.read_only?'':`<button onclick="profAct('new_slot',{})">${t("重新开始（旧档位保留）")}</button>`}</p>
  <p><label><input type="checkbox" ${s.learning?'checked':''} ${s.read_only?'disabled':''} onchange="profAct('learning',{on:this.checked})"> ${t("自动学习我的选择")}</label>
   <span class="mut">${t("关掉后不再记录任何操作，已学到的偏好保持不变。")}</span></p>
+ ${d.channel!=='release'?`<p><label><input type="checkbox" ${s.experimental?'checked':''} ${s.read_only?'disabled':''} onchange="setExperimental(this.checked)"> ${t("显示实验功能")}</label><br>
+  <span class="mut small">${t("这些功能还在打磨，效果不一定好，但欢迎试一试，有任何问题或想法都可以点「反馈」告诉我们。目前包括：全景、HDR、HDR 全景、景深合成、去掉走动的人、慢门效果，去污点里的「内容填充」。")}</span></p>`:''}
  <p><b>${t("风格")}</b>${t("（内置 {k} 个 + 你导入的 {n} 个）：{m}",{k:builtinStyles.size-1,n:d.styles.length,m:d.styles.map(x=>`<span class="tab" title="${esc(styleNote(x.note))}">${esc(x.name)}</span>`).join(' ')||`<span class="mut">${t("还没有")}</span>`})}</p>
  <p>${t("分享某个风格：")}<select id="pfS" aria-label="${t("要分享的风格")}" style="border-radius:6px;padding:4px">${(window.STY||[]).concat([]).map(x=>x.name).filter(n=>n!=='本色').map(n=>`<option value="${esc(n)}">${esc(styleName(n))}</option>`).join('')}</select>
   <button onclick="profCode()">${t("生成分享码")}</button> <span id="pfC" class="mut"></span></p>
  <p>${t("导入：{n}",{n:inp('pfI',s.read_only?t("只读档案里只能导入别人的 .paprofile 档案文件"):t("粘贴分享码（PA1-…），或文件路径：.cube / .xmp 预设 / 参考照片 / .paprofile 档案"))})} <button onclick="profImport()">${t("导入")}</button></p>
  <p><button onclick="location.href='/api/profile/export'">${t("导出整份档案（文件）")}</button> <span class="mut">${t("包含学到的偏好和你的风格，不含任何照片和操作记录。")}</span></p>
  <p style="text-align:right"><button onclick="closeM();home()">${t("完成")}</button></p>`,null,back)}
-async function profAct(act,body){const current=dialog,r=await api('/api/profile/'+act,body);if(!r.error){window.STY=null;xReset()}if(dialog===current)profOpen(r.error)}
+async function profAct(act,body){if(act==='switch'||act==='create')delete (P||{}).settings;const current=dialog,r=await api('/api/profile/'+act,body);if(!r.error){window.STY=null;xReset()}if(dialog===current)profOpen(r.error)}
 async function profCode(){if(!window.STY)window.STY=await api('/api/styles');const r=await api('/api/style/code',{name:$('#pfS').value});$('#pfC').textContent=r.code||r.error}
 async function profImport(){const current=dialog,v=$('#pfI').value.trim();if(!v)return;
  const r=v.startsWith('PA1-')?await api('/api/style/import_code',{code:v}):await api('/api/style/import_file',{path:v});
  window.STY=null;xReset();if(dialog!==current)return;if(r.error)return profOpen(r.error);
  profOpen(r.profile?t("已导入参考档案「{name}」，在「使用者」里切换过去就能用。",{name:r.name}):t("已导入为新风格「{name}」。",{name:r.name}))}
+// 实验功能：还在打磨、效果不稳定的功能，默认不显示（正式版里根本没有这个开关）
+const EXP=()=>!!(P&&P.settings&&P.settings.experimental);
+async function setExperimental(on){const r=await api('/api/settings',{experimental:on});if(P&&P.settings)P.settings.experimental=!!(r&&r.experimental)}
 function askExp(){showM(`<h2>${t("你以前修过图吗？")}</h2><p class="mut">${t("我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。")}</p>
  <p><button onclick="setExp('beginner')">${t("完全新手")}</button> <button onclick="setExp('app')">${t("用过手机修图 App")}</button> <button onclick="setExp('expert')">${t("有经验（Lightroom 等）")}</button></p>`)}
 async function setExp(v){const current=dialog;await api('/api/settings',{experience:v});if(dialog===current)closeM()}
@@ -384,7 +389,7 @@ function render(){
  <span class="tab ${filter==='sel'?'on':''}" data-filter="${filter==='sel'}" ${action(t("已选 {size} 张",{size:sel.size}))} ${pressed(filter==='sel')} onclick="setF('sel')">${t("已选 {size}",{size:sel.size})}</span>
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
- <button onclick="mergeMenu()" title="${t("几张合成一张：全景、HDR、景深合成")}">${t("合成…")}</button><button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
+ ${EXP()?`<button onclick="mergeMenu()" title="${t("几张合成一张：全景、HDR、景深合成（实验功能）")}">${t("合成…")}</button>`:''}<button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
  if(P.missing)h+=`<p class="warnbar" role="status">${t("这个项目有 {n} 张找不到原片：移动硬盘可能没插上，或者文件被移走了。缩略图能看、能选片，调整和导出要等原片回来。",{n:P.missing})} <button onclick="relink()">${t("硬盘换了盘符？自动找回")}</button></p>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
