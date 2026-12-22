@@ -47,9 +47,13 @@ def _strokes(v, budget):
             continue
         pts = [round(_num(t, -0.5, 1.5, 0.0), 4) for t in pts[:len(pts) // 2 * 2][:2 * budget[0]]]
         budget[0] -= len(pts) // 2
-        out.append(dict(e=int(bool(s.get("e"))), r=round(_num(s.get("r"), 0.001, 0.5, 0.04), 4),
-                        h=round(_num(s.get("h"), 0, 1, 0.5), 3), f=round(_num(s.get("f"), 0.01, 1, 1.0), 3),
-                        a=int(bool(s.get("a"))), p=pts))
+        one = dict(e=int(bool(s.get("e"))), r=round(_num(s.get("r"), 0.001, 0.5, 0.04), 4),
+                   h=round(_num(s.get("h"), 0, 1, 0.5), 3), f=round(_num(s.get("f"), 0.01, 1, 1.0), 3),
+                   a=int(bool(s.get("a"))), p=pts)
+        w = s.get("w")                    # 数位笔的压力，每个点一个，0..1：越轻笔越细
+        if isinstance(w, list) and len(w) >= len(pts) // 2:
+            one["w"] = [round(_num(v, 0, 1, 1.0), 2) for v in w[:len(pts) // 2]]
+        out.append(one)
     return out
 
 
@@ -105,6 +109,9 @@ def _lab(x):
     return cv2.cvtColor(np.ascontiguousarray(x, np.float32), cv2.COLOR_RGB2LAB)
 
 
+PRESSURE_MIN = 0.15      # 数位笔最轻的时候，笔头是设定大小的多少
+
+
 def paint(strokes, H: int, W: int, lab=None) -> np.ndarray:
     """把笔触画成选区。每一笔按到路径的距离算软硬，来回重叠的同一笔不会变浓。"""
     L = max(H, W)
@@ -121,9 +128,23 @@ def paint(strokes, H: int, W: int, lab=None) -> np.ndarray:
         pad = int(r) + 2
         path = np.full((y1 - y0 + 2 * pad, x1 - x0 + 2 * pad), 255, np.uint8)
         q = np.round((pts - (x0 - pad, y0 - pad)) * 8).astype(np.int32).reshape(-1, 1, 2)
-        cv2.polylines(path, [q] if len(q) > 1 else [np.repeat(q, 2, 0)], False, 0, 1, cv2.LINE_8, 3)
-        d = cv2.distanceTransform(path, cv2.DIST_L2, 5)[pad:-pad, pad:-pad]
-        t = _smooth((r - d) / max(1.0, r * (1 - s["h"])))
+        if "w" in s:
+            # 压感：每个像素按离它最近的那个路径点的压力定半径
+            pw = np.zeros(path.shape, np.uint8)
+            w = np.maximum(PRESSURE_MIN, np.asarray(s["w"], np.float32))
+            seg = np.repeat(q, 2, 0) if len(q) == 1 else q
+            for i in range(max(1, len(seg) - 1)):
+                cv2.line(pw, tuple(seg[i, 0]), tuple(seg[i + 1, 0]), int(max(1, round(w[min(i, len(w) - 1)] * 255))), 1, cv2.LINE_8, 3)
+            path[pw > 0] = 0
+            d, lab = cv2.distanceTransformWithLabels(path, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+            near = pw[path == 0].astype(np.float32) / 255          # 零像素按行优先编号，从 1 开始
+            rr = r * near[lab - 1][pad:-pad, pad:-pad]
+            d = d[pad:-pad, pad:-pad]
+            t = _smooth((rr - d) / np.maximum(1.0, rr * (1 - s["h"])))
+        else:
+            cv2.polylines(path, [q] if len(q) > 1 else [np.repeat(q, 2, 0)], False, 0, 1, cv2.LINE_8, 3)
+            d = cv2.distanceTransform(path, cv2.DIST_L2, 5)[pad:-pad, pad:-pad]
+            t = _smooth((r - d) / max(1.0, r * (1 - s["h"])))
         if s["a"] and lab is not None:
             t = t * _like(lab, pts, slice(y0, y1), slice(x0, x1))
         t = t * s["f"]

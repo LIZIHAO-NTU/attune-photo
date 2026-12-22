@@ -164,13 +164,15 @@ function maskDown(e){const p=curP();if(!p||MSPACE||!Z.W)return false;
    E.mdraw='';maskHandles();E.mdraw=p.id;changed()},()=>{E.mdraw='';if(!moved)Object.assign(p,o);maskDone()});return true}
  if(isStroke(p)){e.preventDefault();const q=npt(e);if(q.x<-.2||q.y<-.2||q.x>1.2||q.y>1.2)return true;
   const st={e:+(!!BR.e!==e.altKey),r:BR.r,h:p.kind==='object'?1:BR.h,f:p.kind==='object'?1:BR.f,a:p.kind==='object'?0:BR.a,p:[x0,y0]};let last=[x0,y0];
-  const {W,H}=geo(),L=Math.max(W,H);strokeDraw(st,q,q);let lq=q;
-  drag(ev=>{for(const c of ev.getCoalescedEvents?.().length?ev.getCoalescedEvents():[ev]){const n=npt(c),[x,y]=v2f(n.x,n.y);if(Math.hypot((x-last[0])*W,(y-last[1])*H)<Math.max(1,st.r*L*.08))continue;
-    strokeDraw(st,lq,n);lq=n;last=[x,y];if(st.p.length<6000)st.p.push(+x.toFixed(4),+y.toFixed(4))}maskCursor(ev)},()=>{p.strokes.push(st);E.ov=E.ov||!Object.keys(curM().ops).length;maskDone()});return true}
+  // 数位笔：记下每个点的压力，越轻笔越细（鼠标、触摸板不记）
+  const pen=e.pointerType==='pen'&&e.pressure>0&&p.kind!=='object',pr=c=>+Math.max(0,Math.min(1,c.pressure||0)).toFixed(2);if(pen)st.w=[pr(e)];
+  const {W,H}=geo(),L=Math.max(W,H);strokeDraw(st,q,q,pen?pr(e):1);let lq=q;
+  drag(ev=>{for(const c of ev.getCoalescedEvents?.().length?ev.getCoalescedEvents():[ev]){const n=npt(c),[x,y]=v2f(n.x,n.y);if(Math.hypot((x-last[0])*W,(y-last[1])*H)<Math.max(1,st.r*L*.08*(pen?Math.max(.15,pr(c)):1)))continue;
+    strokeDraw(st,lq,n,pen?pr(c):1);lq=n;last=[x,y];if(st.p.length<6000){st.p.push(+x.toFixed(4),+y.toFixed(4));if(pen)st.w.push(pr(c))}}maskCursor(ev)},()=>{p.strokes.push(st);E.ov=E.ov||!Object.keys(curM().ops).length;maskDone()});return true}
  if(p.kind==='color'||p.kind==='luma'){e.preventDefault();maskSample(p,x0,y0);return true}
  return false}
-function strokeDraw(s,a,b){const c=$('#mcan');if(!c)return;if(c.width!==Math.round(Z.W)||c.height!==Math.round(Z.H)){c.width=Math.round(Z.W);c.height=Math.round(Z.H)}
- const x=c.getContext('2d');x.globalAlpha=1;x.strokeStyle=s.e?'#9db4c8':'#f03c32';x.lineCap='round';x.lineWidth=2*s.r*longSide();x.beginPath();x.moveTo(a.x*Z.W,a.y*Z.H);x.lineTo(b.x*Z.W+.01,b.y*Z.H);x.stroke()}
+function strokeDraw(s,a,b,w=1){const c=$('#mcan');if(!c)return;if(c.width!==Math.round(Z.W)||c.height!==Math.round(Z.H)){c.width=Math.round(Z.W);c.height=Math.round(Z.H)}
+ const x=c.getContext('2d');x.globalAlpha=1;x.strokeStyle=s.e?'#9db4c8':'#f03c32';x.lineCap='round';x.lineWidth=2*s.r*longSide()*Math.max(.15,w);x.beginPath();x.moveTo(a.x*Z.W,a.y*Z.H);x.lineTo(b.x*Z.W+.01,b.y*Z.H);x.stroke()}
 function maskCursor(e){const c=$('#mcur');if(!c||!E||!LOCAL_TOOLS.includes(E.tool))return;const heal=E.tool==='heal',over=heal&&e.target.dataset&&(e.target.dataset.spot||e.target.dataset.src)&&!MDRAG,show=(heal?!over:isStroke(curP()))&&!MSPACE&&Z.W;c.style.display=show?'block':'none';if(!show)return;
  const r=$('#stage').getBoundingClientRect(),d=2*(heal?HR.r:BR.r)*longSide()*Z.s;Object.assign(c.style,{width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'})}
 async function maskSample(p,x,y){if(x<0||y<0||x>1||y>1)return;const e=E,r=await api(`/api/mask/sample?id=${E.id}&x=${x}&y=${y}`);if(E!==e||!r.color)return;
