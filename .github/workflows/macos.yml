@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14            # Apple 芯片
+    runs-on: macos-latest        # Apple 芯片
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
