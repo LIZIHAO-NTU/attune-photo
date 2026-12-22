@@ -489,6 +489,7 @@ function loadHi(cb){if(Z.hi||Z.hiBusy||!E)return;Z.hiBusy=true;const id=E.id,key
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
  if(E.tool==='mask'&&maskDown(e)||E.tool==='heal'&&healDown(e))return;
  if(E.pick&&E.tool!=='crop'){e.preventDefault();return wbAt(e)}
+ if(TAT&&E.tool==='tone'&&tatDown(e))return;
  const st=$('#stage');st.classList.add('drag');const x0=e.clientX-Z.x,y0=e.clientY-Z.y;
  const mv=ev=>{Z.x=ev.clientX-x0;Z.y=ev.clientY-y0;Z.fit=false;applyZ()};
  const up=()=>{st.classList.remove('drag');removeEventListener('pointermove',mv);removeEventListener('pointerup',up);maybeHi()};
@@ -630,7 +631,7 @@ function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
  +sec('曲线',t("曲线"),`<div class="seg" style="margin-bottom:6px">${[['curve',t("亮度")],['curve_r',t("红")],['curve_g',t("绿")],['curve_b',t("蓝")]].map(([k,label])=>`<button class="${CCH===k?'on':''}" ${pressed(CCH===k)} aria-label="${t("{label}曲线",{label})}" onclick="CCH='${k}';edPanel()">${label}${OPS()[k]?' ·':''}</button>`).join('')}</div>
   <canvas id="crv" width="300" height="300" style="width:100%;aspect-ratio:1;background:#111;border-radius:4px;touch-action:none;cursor:crosshair" role="group" tabindex="0" aria-label="${t("曲线，方向键移动控制点，向上翻页和向下翻页切换点，回车加点，删除键删点")}"></canvas>
   <p class="small mut" style="display:flex;justify-content:space-between"><span>${t("点一下加点，拖动调整，双击删点")}</span><a href="#" onclick="delete OPS()[CCH];commit();edPanel();changed();return false">${t("复位")}</a></p>`,QH('curve'))
- +sec('分色',t("分色调整（HSL）"),`<div class="seg" style="margin-bottom:6px">${HSLM().map(([t],i)=>`<button class="${HSLMODE===i?'on':''}" ${pressed(HSLMODE===i)} onclick="HSLMODE=${i};edPanel()">${t}</button>`).join('')}</div>
+ +sec('分色',t("分色调整（HSL）"),`<div class="seg" style="margin-bottom:6px">${HSLM().map(([t],i)=>`<button class="${HSLMODE===i?'on':''}" ${pressed(HSLMODE===i)} onclick="HSLMODE=${i};edPanel()">${t}</button>`).join('')}<button class="${TAT?'on':''}" ${pressed(TAT)} title="${t("在照片上按住要调的颜色，上下拖动（Esc 结束）")}" onclick="tatToggle()">${t("在照片上拖")}</button></div>
   ${BANDS().map(([b,n,c])=>slRow([`hsl.${b}.${HSLMODE}`,n,-100,100,1,HSLM()[HSLMODE][2],HSLMODE===0?`linear-gradient(90deg,${c}88,${c},${c}88)`:HSLMODE===1?`linear-gradient(90deg,#888,${c})`:`linear-gradient(90deg,#222,${c},#eee)`])).join('')}`,QH('hsl'))
  +sec('三区着色',t("三区着色"),ZONES().map(([z,n,h])=>`<p class="small" style="margin:6px 0 0"><b>${n}</b></p>`+slRow([`grade.${z}.0`,t("色相"),0,360,1,1,HUEG],h)+slRow([`grade.${z}.1`,t("浓度"),0,100,1,.01])).join('')
   +slRow(['grade.balance',t("平衡（偏阴影 ↔ 偏高光）"),-100,100,1,.01]),QH('grade'))
@@ -678,6 +679,22 @@ function announceWb(){const [x,y]=E.wbPoint;const mark=$('#wbmark');
  mark.style.left=Z.x+x*Z.W*Z.s+'px';mark.style.top=Z.y+y*Z.H*Z.s+'px';
  $('#edstatus').textContent=t("取样位置，横向 {n}%，纵向 {m}%",{n:Math.round(x*100),m:Math.round(y*100)})}
 function wbAt(e){return wbSample(npt(e))}
+// ---- 分色：在照片上按住要调的颜色上下拖（和 Lightroom 的「目标调整」一样） ----
+// 按下的地方是什么颜色，就按分色的权重（每段色相 ±45° 线性过渡）同时动相关的几段；往上拖加，往下拖减
+let TAT=false;
+const HCEN={Red:0,Orange:30,Yellow:60,Green:120,Aqua:180,Blue:225,Purple:270,Magenta:315};
+function tatToggle(on){TAT=on??!TAT;$('#stage')?.classList.toggle('picking',TAT);edPanel();if(TAT)toast(t("在照片上按住要调的颜色，上下拖动（Esc 结束）"))}
+function tatHue(p){const im=$('#eimg');if(!im||!im.naturalWidth)return null;const c=tatHue.c||(tatHue.c=document.createElement('canvas'));c.width=c.height=5;
+ const g=c.getContext('2d',{willReadFrequently:true}),x=Math.round(p.x*im.naturalWidth),y=Math.round(p.y*im.naturalHeight);g.drawImage(im,x-2,y-2,5,5,0,0,5,5);
+ const d=g.getImageData(0,0,5,5).data;let r=0,gr=0,b=0;for(let i=0;i<d.length;i+=4){r+=d[i];gr+=d[i+1];b+=d[i+2]}r/=6375;gr/=6375;b/=6375;
+ const mx=Math.max(r,gr,b),mn=Math.min(r,gr,b);if(mx-mn<.04)return {grey:true};
+ const h=mx===r?((gr-b)/(mx-mn)+6)%6:mx===gr?(b-r)/(mx-mn)+2:(r-gr)/(mx-mn)+4;return {h:h*60}}
+function tatWeights(h){const w={};let s=0;for(const [b,c] of Object.entries(HCEN)){const v=Math.max(0,1-Math.abs((h-c+540)%360-180)/45);if(v>0){w[b]=v;s+=v}}for(const b in w)w[b]/=s;return w}
+function tatDown(e){const p=npt(e);if(p.x<0||p.y<0||p.x>1||p.y>1)return false;e.preventDefault();const c=tatHue(p);if(!c)return true;
+ if(c.grey){toast(t("这里几乎没有颜色，分色调不动它。换个有颜色的地方。"));return true}
+ const w=tatWeights(c.h),sc=HSLM()[HSLMODE][2],start={},y0=e.clientY;for(const b in w)start[b]=getP(`hsl.${b}.${HSLMODE}`)||0;
+ toast(HSLM()[HSLMODE][0]+'：'+Object.entries(w).sort((a,b)=>b[1]-a[1]).map(([b,v])=>`${BANDS().find(x=>x[0]===b)[1]} ${Math.round(v*100)}%`).join(' · '));
+ drag(ev=>{const du=(y0-ev.clientY)*100/150;for(const b in w)setPv(`hsl.${b}.${HSLMODE}`,Math.max(-100,Math.min(100,start[b]/sc+du*w[b]))*sc);changed()},()=>{commit();edPanel()});return true}
 async function wbSample(p){E.pick=false;setWbCursor();if(p.x<0||p.y<0||p.x>1||p.y>1){edPanel();return}
  const current=editCurrent(),r=await api(`/api/wb?id=${E.id}&style=${enc(E.style)}&s=${E.s}`+geoQ()+`&x=${p.x}&y=${p.y}`);
  if(!current())return;
@@ -777,6 +794,7 @@ function histLabel(a,b){if(!a)return t("打开时");const A=JSON.parse(a),B=JSON
  if(A.style!==B.style)return t("风格：{name}",{name:styleName(B.style)});if(A.s!==B.s)return t("风格浓度 {n}",{n:Math.round(B.s*100)});
  const ks=[...new Set([...Object.keys(A.t||{}),...Object.keys(B.t||{})])].filter(k=>JSON.stringify((A.t||{})[k])!==JSON.stringify((B.t||{})[k]));
  if(ks.length===1&&N[ks[0]]){const [n,sc]=N[ks[0]],v=(B.t||{})[ks[0]]||0;return `${n} ${ks[0]==='exposure'?v.toFixed(2):Math.round(v/sc)}`}
+ if(ks.length===1&&ks[0]==='hsl')return t("分色调整（HSL）");if(ks.length===1&&ks[0]==='grade')return t("三区着色");if(ks.length===1&&ks[0].startsWith('curve'))return t("曲线");
  if(ks.length)return t("调整 {n} 项",{n:ks.length});
  if(JSON.stringify(A.crop)!==JSON.stringify(B.crop))return t("裁剪");if(JSON.stringify(A.m)!==JSON.stringify(B.m))return t("蒙版");if(JSON.stringify(A.d)!==JSON.stringify(B.d))return t("去污点");return t("一处调整")}
 function histOpen(){if(!E)return;const L=E.hist.map((s,i)=>histLabel(E.hist[i-1],s)),R=[...E.redo].reverse().map((s,i,a)=>histLabel(i?a[i-1]:E.hist[E.hist.length-1],s)),cur=E.hist.length-1;
@@ -848,7 +866,7 @@ function splitDrag(e){e.preventDefault();e.stopPropagation();const r=$('#stage')
 // ---- 裁剪与拉直 ----
 const RAT=()=>[['orig',t("原比例")],['free',t("自由")],['1:1','1:1'],['4:5','4:5'],['3:4','3:4'],['4:3','4:3'],['3:2','3:2'],['2:3','2:3'],['16:9','16:9'],['9:16','9:16']];
 const cp=o=>Object.assign({},o);
-function setTool(t){if(!E)return;if(E.tool==='crop'){cropDone();if(!LOCAL_TOOLS.includes(t))return}
+function setTool(t){if(!E)return;if(TAT)tatToggle(false);if(E.tool==='crop'){cropDone();if(!LOCAL_TOOLS.includes(t))return}
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
  if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999||hasPersp(E.crop);hold(false);edPanel();edLoad(true);firstTime('crop')}}
 function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999&&!hasPersp(c))E.crop=null;E.tool='tone';
@@ -964,6 +982,7 @@ function editorControlKey(e){
  e.preventDefault();return true}
 function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=='range'&&t.type!=='checkbox'&&t.type!=='radio')||tag==='TEXTAREA'||tag==='SELECT';if(typing)return;
  const k=e.key;
+ if(TAT&&k==='Escape'){tatToggle(false);return}
  if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='Z')){e.preventDefault();e.shiftKey?redo():undo();return}
  if((e.ctrlKey||e.metaKey)&&(k==='h'||k==='H')){e.preventDefault();histOpen();return}
  if((e.ctrlKey||e.metaKey)&&(k==='y'||k==='Y')){e.preventDefault();redo();return}
