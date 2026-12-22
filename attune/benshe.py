@@ -109,7 +109,8 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
         return orient.apply_array(x, p), True
     if p.suffix.lower() in (".tif", ".tiff"):
         # 16 位 TIFF（例如合成的全景）按 16 位读，Pillow 会把它压成 8 位，调色时容易断层
-        a = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
+        # 不用 cv2.imread：Windows 上它打不开带中文的路径（中文用户名、中文文件名），会悄悄退回 8 位
+        a = cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_UNCHANGED)
         if a is not None and a.dtype == np.uint16 and a.ndim == 3 and a.shape[2] >= 3:
             x = cv2.cvtColor(a[..., :3], cv2.COLOR_BGR2RGB).astype(np.float32) / 65535
             s = size / max(x.shape[:2])

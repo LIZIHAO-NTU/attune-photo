@@ -382,7 +382,16 @@ def store_merged(app, pid: str, img: np.ndarray, prefix: str, first: dict, n: in
         path = folder / f"{prefix}_{first['stem']}_{n}_{k}.tif"
         k += 1
     out = cv2.cvtColor(np.rint(np.clip(img, 0, 1) * 65535).astype(np.uint16), cv2.COLOR_RGB2BGR)
-    if not cv2.imwrite(str(path), out, [cv2.IMWRITE_TIFF_COMPRESSION, 5]):
+    # 不用 cv2.imwrite：Windows 上它写不了带中文的路径（中文用户名、第一张照片是中文文件名）
+    ok, buf = cv2.imencode(".tif", out, [cv2.IMWRITE_TIFF_COMPRESSION, 5])
+    if not ok:
+        raise OSError(t("合成的照片写不进数据目录"))
+    tmp = path.with_name(path.name + ".part")
+    try:
+        buf.tofile(tmp)
+        tmp.replace(path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
         raise OSError(t("合成的照片写不进数据目录"))
     cfg = app.cfg
     auto = bool(cfg.model and Path(cfg.model).is_file())

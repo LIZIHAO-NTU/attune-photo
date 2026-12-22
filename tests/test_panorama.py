@@ -131,3 +131,26 @@ def test_fill_blank_gives_up_when_too_much_is_missing():
     x *= have[..., None]
     out = P.fill_blank(x.copy(), have)
     assert (out.max(-1) > 0.4).all()         # 退回裁剪：结果里只有真的画面
+
+
+def test_merged_photo_with_chinese_names_is_saved_and_read_as_16bit():
+    # Windows 上 OpenCV 读写不了带中文的路径：中文用户名、中文文件名时合成会失败，或者悄悄退回 8 位
+    from attune.benshe import decode_linear
+    with _server() as (request, root):
+        src = root / "海边全景"
+        src.mkdir()
+        for i, f in enumerate(_frames(_scene())):
+            exif = Image.Exif()
+            exif[0x8769] = {36867: f"2026:01:02 10:00:0{i * 2}"}
+            Image.fromarray((f * 255).astype(np.uint8)).save(src / f"日落{i}.jpg", exif=exif, quality=95)
+        with patch("attune.importer._embedder", return_value=_TestEmbedder()):
+            pid = _wait(request, request("/api/import", {"folder": str(src)})["job"])["project"]
+            runs = request("/api/pano/suggest", {"project": pid})["runs"]
+            s = _wait(request, request("/api/pano", {"project": pid, "ids": runs[0]})["job"])
+        assert s.get("shot"), s
+        tif = root / "merged" / s["file"]
+        assert "日落" in tif.name and tif.is_file()
+        assert not list(tif.parent.glob("*.part"))
+        x, merged = decode_linear(tif, 4000)
+        assert merged and x.shape[1] == s["width"]
+        assert len(np.unique(x[..., 1])) > 256                                   # 真的按 16 位读进来

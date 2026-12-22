@@ -107,6 +107,18 @@ def scan_exif(path: Path, paired: bool = False) -> dict:
         return ex
 
 
+def _wide_gray(im: Image.Image) -> Image.Image:
+    """16 位 / 32 位单通道（黑白 TIFF、16 位灰度 PNG）：Pillow 直接转 RGB 会把 255 以上全截成白，要先按位深缩到 8 位。"""
+    if im.mode not in ("I;16", "I;16L", "I;16B", "I;16N", "I", "F"):
+        return im
+    import numpy as np                      # 很少用到：只在这里才导入
+    a = np.asarray(im, np.float32)
+    top = 65535.0 if im.mode.startswith("I;16") or (im.mode == "I" and a.max(initial=0) > 255) else 255.0
+    if im.mode == "F" and a.max(initial=0) <= 1.0:
+        top = 1.0
+    return Image.fromarray(np.clip(a * (255.0 / top) + 0.5, 0, 255).astype(np.uint8), "L")
+
+
 def load_preview(path: str | Path, size: int = 1024) -> Image.Image:
     """返回长边约为 size 的 sRGB 预览（已按 EXIF 方向转正）。"""
     p = Path(path)
@@ -120,7 +132,7 @@ def load_preview(path: str | Path, size: int = 1024) -> Image.Image:
     im.draft("RGB", (size, size))
     im = ImageOps.exif_transpose(im)
     icc = im.info.get("icc_profile")
-    im = im.convert("RGB")
+    im = _wide_gray(im).convert("RGB")
     if icc:
         try:
             im = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)), _SRGB, outputMode="RGB")

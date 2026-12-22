@@ -471,3 +471,40 @@ def test_scan_reports_progress_for_new_photos_only(tmp):
         seen.clear()
         scan(cat, src, "import", log=lambda *_: None, progress=lambda d, t: seen.append((d, t)))
         assert not seen
+
+
+def test_unusual_formats_import_with_the_right_brightness(tmp):
+    # CMYK（印刷用）、黑白 JPG、带透明的 PNG、调色板 PNG、8 位 / 16 位 TIFF：都要能导入，亮度和普通 RGB 一致
+    import cv2
+    src = tmp / "照片"
+    src.mkdir()
+    g = np.linspace(0, 255, 320, dtype=np.float32)[None, :].repeat(240, 0)
+    rgb = np.stack([g, g[::-1, ::-1], np.full_like(g, 90)], -1).astype(np.uint8)
+    Image.fromarray(rgb).save(src / "普通.png")
+    Image.fromarray(rgb).convert("CMYK").save(src / "印刷.jpg", quality=95)
+    Image.fromarray(rgb).convert("L").save(src / "黑白.jpg", quality=95)
+    a = Image.fromarray(rgb).convert("RGBA")
+    a.putalpha(128)
+    a.save(src / "透明.png")
+    Image.fromarray(rgb).convert("P").save(src / "调色板.png")
+    Image.fromarray(rgb).save(src / "八位.tif")
+    Image.fromarray((g * 257).astype(np.uint16)).save(src / "黑白十六位.tif")          # Lightroom 导出的黑白 16 位 TIFF
+    g16 = (g * 257).astype(np.uint16)
+    ok, buf = cv2.imencode(".tif", np.stack([g16 // 2, g16, g16], -1))              # 16 位 RGB（OpenCV 是 BGR；中文路径要自己写文件）
+    (src / "rgb16.tif").write_bytes(buf.tobytes())
+    app = App(Config(tmp), "测试")
+    with closing(app.cat) as cat:
+        skipped = []
+        assert scan(cat, src, "import", log=lambda *_: None, on_skip=lambda p, w: skipped.append(p)) == 8
+        assert not skipped
+        mean = {}
+        for row in cat.shots():
+            assert (row["width"], row["height"]) == (320, 240), row["stem"]
+            assert app.thumb(row["id"], 200)
+            x = app.base_render(row["id"], 100000, cache=False)
+            assert x.shape == (240, 320, 3), row["stem"]
+            mean[row["stem"]] = float(x.mean())
+        for stem in ("印刷", "透明", "调色板", "八位"):
+            assert abs(mean[stem] - mean["普通"]) < 0.02, (stem, mean)
+        assert 0.45 < mean["黑白十六位"] < 0.55, mean                              # 以前截成一片白（0.998）
+        assert 0.4 < mean["rgb16"] < 0.5, mean
