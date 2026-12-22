@@ -12,6 +12,9 @@ Attune Photo's own code is licensed under GPL-3.0. The components below keep the
 | rawpy | 读取 RAW 的接口 / RAW bindings | MIT |
 | SigLIP so400m patch14-384（Google） | 图像特征模型，由我们转换成 ONNX、半精度 / image features, converted by us to half-precision ONNX | Apache-2.0 |
 | LibRaw（随 rawpy 附带 / bundled with rawpy） | 解码 RAW / RAW decoding | LGPL-2.1 或 CDDL-1.0 / LGPL-2.1 or CDDL-1.0 |
+| pillow-heif | 读取 HEIC / HEIF（苹果手机照片） / HEIC / HEIF decoding | BSD-3-Clause |
+| libheif、libde265（随 pillow-heif 附带 / bundled with pillow-heif） | HEIC 解码 / HEIC decoding | LGPL-3.0 |
+| x265（随 pillow-heif 附带，只用于写 HEIC，同调不写 / bundled, used only for writing HEIC, which Attune does not do） | HEVC 编码 / HEVC encoding | GPL-2.0 或更新 / GPL-2.0-or-later |
 
 完整的许可证正文在各组件的安装目录里；安装包必须把它们一起附上。
 Full license texts ship with each package and must be included in any installer.

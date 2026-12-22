@@ -1441,7 +1441,7 @@ def make_handler(app: App):
                             if p.suffix.lower() == ".xmp":
                                 from .styles import load_lightroom_preset
                                 return self._json({"name": save_style(profile, load_lightroom_preset(p))})
-                            if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff"):
+                            if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".heif", ".hif", ".tif", ".tiff"):
                                 from .reference import style_from_reference
                                 im = load_preview(str(p), 800)
                                 return self._json({"name": save_style(profile, style_from_reference(im, p.stem + t(" 仿色")))})

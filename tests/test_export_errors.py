@@ -23,12 +23,50 @@ def test_write_errors_are_explained():
 def test_heic_without_decoder_says_how_to_get_around_it(tmp=None):
     import tempfile
     from pathlib import Path
-    from attune import scan
+    from attune import imageio, scan
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "IMG_0001.HEIC"
         p.write_bytes(b"\x00\x00\x00\x18ftypheic" + b"0" * 100)
-        row, why = scan._read_photo(p)
+        old = imageio.HEIC_OK
+        imageio.HEIC_OK = False                     # 模拟没装解码器
+        try:
+            row, why = scan._read_photo(p)
+        finally:
+            imageio.HEIC_OK = old
         assert row is None and "HEIC" in why and "JPG" in why
+        row, why = scan._read_photo(p)              # 装了解码器但文件坏了：按坏文件说
+        assert row is None and "HEIC" not in why
+
+
+def test_iphone_heic_imports_like_a_jpg(tmp=None):
+    import tempfile
+    from contextlib import closing
+    from pathlib import Path
+    import numpy as np
+    from PIL import Image
+    from attune import imageio
+    from attune.config import Config
+    from attune.scan import scan
+    from attune.server import App
+    assert imageio.HEIC_OK
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "手机"
+        src.mkdir()
+        g = np.linspace(0, 255, 320, dtype=np.float32)[None, :].repeat(240, 0)
+        rgb = np.stack([g, g[::-1, ::-1], np.full_like(g, 90)], -1).astype(np.uint8)
+        exif = Image.Exif()
+        exif[0x0112] = 6                            # 竖着拿手机：要转正
+        exif[0x8769] = {36867: "2026:03:04 09:30:00"}
+        Image.fromarray(rgb).save(src / "IMG_0001.HEIC", quality=90, exif=exif.tobytes())
+        app = App(Config(Path(d)), "测试")
+        with closing(app.cat) as cat:
+            assert scan(cat, src, "import", log=lambda *_: None) == 1
+            row, = cat.shots()
+            assert row["shot_time"].startswith("2026-03-04")
+            x = app.base_render(row["id"], 100000, cache=False)
+            assert x.shape == (320, 240, 3)              # 转正了
+            assert 0.3 < float(x.mean()) < 0.6
+            assert app.thumb(row["id"], 200)[:2] == b"\xff\xd8"
 
 
 def test_full_size_export_runs_fewer_at_once_for_big_panoramas():

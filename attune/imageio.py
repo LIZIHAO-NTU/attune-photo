@@ -12,7 +12,13 @@ from PIL import Image, ImageCms, ImageOps
 
 RAW_EXT = {".nef", ".nrw", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".rw2", ".orf", ".pef", ".srw"}
 JPG_EXT = {".jpg", ".jpeg"}
-IMG_EXT = RAW_EXT | JPG_EXT | {".png", ".tif", ".tiff", ".heic", ".webp"}
+IMG_EXT = RAW_EXT | JPG_EXT | {".png", ".tif", ".tiff", ".heic", ".heif", ".hif", ".webp"}
+try:            # 苹果手机（和部分相机）的 HEIC / HEIF：用 pillow-heif 解码，装了就能像 JPG 一样读
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIC_OK = True
+except Exception:
+    HEIC_OK = False
 _SRGB = ImageCms.createProfile("sRGB")
 EXIF_FIELDS = ("shot_time", "subsec", "model", "serial", "lens", "focal", "fnum", "exposure", "iso", "width", "height")
 
