@@ -160,6 +160,14 @@ def free_memory() -> float:
 OUTPUT_SHARPEN_MASK = 0.3
 
 
+def _pixels(row) -> float:
+    """目录里记的像素数；没记（老目录、读不到）按 0 算，也就是按普通照片估内存。"""
+    try:
+        return float((row["width"] or 0) * (row["height"] or 0))
+    except (KeyError, IndexError, TypeError):
+        return 0.0
+
+
 def write_error(e: Exception) -> str:
     """写文件出错时说人话：为什么、怎么办。认不出的原样给出。"""
     import errno
@@ -311,9 +319,10 @@ class ExportJob(Job):
                     write_rating(dst, rating, "Green", crop=crop, new=not existing)
         return copied
 
-    def _workers(self) -> int:
-        """同时处理几张：看空闲内存和处理器，宁可慢一点也不把电脑拖卡。"""
-        each = 3.0 if not self.size or self.size > 4000 else 1.2          # 每张大约要多少 GB
+    def _workers(self, pixels: float = 0) -> int:
+        """同时处理几张：看空闲内存和处理器，宁可慢一点也不把电脑拖卡。
+        原尺寸导出时内存和像素数成正比：2400 万像素约 3 GB，六千万像素的全景要约 7.5 GB。"""
+        each = 3.0 * max(1.0, pixels / 24e6) if not self.size or self.size > 4000 else 1.2   # 每张大约要多少 GB
         return max(1, min(3, (os.cpu_count() or 1) // 4, int((free_memory() - 1.5) / each)))
 
     def _rendered(self, jobs, rows):
@@ -322,7 +331,7 @@ class ExportJob(Job):
             for sid, ov, _, geo in jobs:
                 yield sid, ov, geo, None
             return
-        n = self._workers()
+        n = self._workers(max((_pixels(rows.get(j[0])) for j in jobs), default=0))
         with ThreadPoolExecutor(n) as pool:
             waiting, rest = deque(), iter(jobs)
             try:
