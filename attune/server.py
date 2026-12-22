@@ -425,7 +425,9 @@ class App:
                               exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} {_shutter(s['exposure'])} ISO{s['iso'] or '?'}"))
         from . import versions as V
         V.ensure(rec)
-        return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items,
+        # 原片读不到的张数（移动硬盘没插）：只查这个项目里的文件在不在，不扫别处
+        missing = sum(1 for s in meta.values() if not any(s[k] and os.path.exists(s[k]) for k in ("jpg", "raw")))
+        return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items, missing=missing,
                     selected=rec.get("selected", []), settings=self.profile.settings,
                     profile=self.profile.name,
                     versions=V.summaries(rec),

@@ -20,8 +20,10 @@ def test_unplugged_drive_keeps_thumbs_and_explains_edits():
             pid = _wait(request, request("/api/import", {"folder": str(src)})["job"])["project"]
         ids = [i["id"] for i in request("/api/project?id=" + pid)["items"]]
         assert request(f"/thumb/{ids[0]}?s=440", mime="image/jpeg")[:2] == b"\xff\xd8"      # 插着硬盘时看过
+        assert request("/api/project?id=" + pid)["missing"] == 0
         for f in src.iterdir():
             f.unlink()                                                                      # 拔掉硬盘
+        assert request("/api/project?id=" + pid)["missing"] == 2                           # 选片页顶上提示
         small = request(f"/thumb/{ids[0]}?s=200", mime="image/jpeg")                          # 没看过的尺寸：用缓存缩
         assert small[:2] == b"\xff\xd8"
         request(f"/thumb/{ids[1]}?s=200", status=404)                                       # 从没看过的：404，界面换占位图
@@ -50,6 +52,8 @@ def test_relink_after_drive_letter_changed():
             db.execute("UPDATE shots SET jpg=? WHERE id=?", (gone + ":" + os.path.splitdrive(real)[1], sid))
         db.close()
         request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=600", status=404)
+        assert request("/api/project?id=" + pid)["missing"] == 1
         assert request("/api/relink", {"project": pid}) == {"fixed": 1, "still": 0}
+        assert request("/api/project?id=" + pid)["missing"] == 0
         assert request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=600", mime="image/jpeg")[:2] == b"\xff\xd8"
         assert request("/api/relink", {"project": pid}) == {"fixed": 0, "still": 0}

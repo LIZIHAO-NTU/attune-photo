@@ -368,6 +368,7 @@ function render(){
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
  <button onclick="mergeMenu()" title="${t("几张合成一张：全景、HDR、景深合成")}">${t("合成…")}</button><button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
+ if(P.missing)h+=`<p class="warnbar" role="status">${t("这个项目有 {n} 张找不到原片：移动硬盘可能没插上，或者文件被移走了。缩略图能看、能选片，调整和导出要等原片回来。",{n:P.missing})} <button onclick="relink()">${t("硬盘换了盘符？自动找回")}</button></p>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead">${t("第 {n} 组 · {m} 张 · {k}",{n:g[0].group+1,m:g.length,k:esc(shotTime(g[0].time))})}
@@ -529,10 +530,10 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edU
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
   let r={};try{r=await (await fetch(u)).json()}catch{}
   if(E&&E.id===id&&r.missing)edMissing(r.error)};im.src=u}
-async function relink(){const id=E&&E.id,pid=P.id,r=await api('/api/relink',{project:pid});
+async function relink(){const id=PAGE==='edit'&&E&&E.id,pid=P.id,r=await api('/api/relink',{project:pid});
  if(r.error)return toast(r.error);
  toast(r.fixed?t("找回了 {n} 张",{n:r.fixed})+(r.still?t("，还有 {n} 张没找到",{n:r.still}):''):t("别的盘符下也没有找到。插上硬盘后再试，或者照片被挪到了别的文件夹。"));
- if(r.fixed){await openP(pid);if(id)lookOpen(id)}}
+ if(r.fixed){await openP(pid);if(id)lookOpen(id)}else if(PAGE==='cull'){P=await api('/api/project?id='+pid);render()}}
 // 原片读不到：画面清空、说清楚，别让上一张的画面留着（会以为在调这一张）
 function edMissing(msg){const st=$('#stage');if(!st)return;for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
  let m=$('#edmiss');if(!m){m=document.createElement('div');m.id='edmiss';m.setAttribute('role','status');st.appendChild(m)}
