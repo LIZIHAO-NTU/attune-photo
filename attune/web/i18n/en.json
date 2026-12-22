@@ -1124,5 +1124,8 @@
   "这里几乎没有颜色，分色调不动它。换个有颜色的地方。": "There's almost no colour here, so the colour mixer can't change it. Try a more colourful spot.",
   "在照片上拖": "Drag on photo",
   "拼完后四周常有弯弯的空白。不勾：裁成最大的完整矩形；勾上：少裁一些，剩下零碎的角用照片里别处的纹理补上（天空、草地、树林效果好，楼房、栏杆这种规整的东西会接不上）。": "Stitched panoramas usually have curved blank edges. Off: crop to the largest full rectangle. On: crop less and fill the leftover corners with texture from elsewhere in the photo (works well for sky, grass and trees; regular things like buildings and railings won't line up).",
-  "少裁一些，四周的空角用内容填充补上": "Crop less and fill the empty corners with content fill"
+  "少裁一些，四周的空角用内容填充补上": "Crop less and fill the empty corners with content fill",
+  "自动找照片里噪点最容易看出来的地方（偏暗、平滑的地方，比如夜空、阴影里的墙），放大到 100% 放在中间。按 Z 回到适应窗口。": "Finds where noise is easiest to see (darker, smooth areas such as a night sky or a wall in shadow) and shows it at 100% in the middle. Press Z to fit again.",
+  "放大到 100% 看噪点": "Zoom to 100% where noise shows",
+  "这张照片里没有适合看噪点的平滑暗部，放大到 100% 自己看看。": "This photo has no smooth dark area that shows noise well, so it's zoomed to 100% for you to look around."
 }

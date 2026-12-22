@@ -479,6 +479,21 @@ function fitS(){const r=$('#stage').getBoundingClientRect();return Math.max(.01,
 function zoomFit(){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();Z.s=fitS();Z.x=(r.width-Z.W*Z.s)/2;Z.y=(r.height-Z.H*Z.s)/2;Z.fit=true;applyZ()}
 function zoomAt(f,mx,my){if(!Z.W)return;const lo=fitS()*.5,hi=Math.max(fitS()*1.5,4*Math.max(3200,Z.hi?Z.nat:0)/Math.max(Z.W,Z.H));
  const s=Math.max(lo,Math.min(hi,Z.s*f));Z.x=mx-(mx-Z.x)*s/Z.s;Z.y=my-(my-Z.y)*s/Z.s;Z.s=s;Z.fit=false;applyZ();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,250)}
+// 找噪点最容易看出来的地方：偏暗（不是死黑）、平滑（没有纹理，噪点不会被细节盖住）的一大块
+function noiseSpot(){const im=$('#eimg');if(!im||!im.naturalWidth)return null;const S=192,k=S/Math.max(im.naturalWidth,im.naturalHeight),w=Math.max(8,Math.round(im.naturalWidth*k)),h=Math.max(8,Math.round(im.naturalHeight*k));
+ const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0,w,h);const d=g.getImageData(0,0,w,h).data,L=new Float32Array(w*h);
+ for(let i=0;i<w*h;i++)L[i]=(.2126*d[i*4]+.7152*d[i*4+1]+.0722*d[i*4+2])/255;
+ const B=12;let best=null;
+ for(let by=0;by+B<=h;by+=B/2)for(let bx=0;bx+B<=w;bx+=B/2){let m=0,e=0;
+  for(let y=by;y<by+B;y++)for(let x=bx;x<bx+B;x++){const v=L[y*w+x];m+=v;if(x>bx)e+=Math.abs(v-L[y*w+x-1]);if(y>by)e+=Math.abs(v-L[(y-1)*w+x])}
+  m/=B*B;e/=2*B*(B-1);
+  // 太暗（死黑里噪点被压没了）、太亮（噪点本来就少）都不好；越平滑越好
+  const dark=m<.03||m>.6?0:Math.exp(-(((m-.18)/.15)**2)),sc=dark*Math.exp(-e/.012);
+  if(!best||sc>best.sc)best={sc,x:(bx+B/2)/w,y:(by+B/2)/h}}
+ return best&&best.sc>.05?best:null}
+function noiseLook(){const p=noiseSpot();if(!p){toast(t("这张照片里没有适合看噪点的平滑暗部，放大到 100% 自己看看。"));return zoom100()}
+ const r=$('#stage').getBoundingClientRect(),go=()=>{Z.x=r.width/2-p.x*Z.W*Z.s;Z.y=r.height/2-p.y*Z.H*Z.s;applyZ()};
+ const f=()=>{zoomAt((Z.nat/Z.W)/Z.s,r.width/2,r.height/2);go()};if(Z.hi)f();else{f();loadHi(f)}}
 function zoom100(mx,my){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();if(mx===undefined){mx=r.width/2;my=r.height/2}
  const go=()=>zoomAt((Z.nat/Z.W)/Z.s,mx,my);if(Z.hi)go();else{go();loadHi(go)}}
 function maybeHi(){if(E&&Z.W&&!Z.hi&&Z.s*Z.W>Z.nat*1.1)loadHi()}
@@ -636,7 +651,7 @@ function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
  +sec('三区着色',t("三区着色"),ZONES().map(([z,n,h])=>`<p class="small" style="margin:6px 0 0"><b>${n}</b></p>`+slRow([`grade.${z}.0`,t("色相"),0,360,1,1,HUEG],h)+slRow([`grade.${z}.1`,t("浓度"),0,100,1,.01])).join('')
   +slRow(['grade.balance',t("平衡（偏阴影 ↔ 偏高光）"),-100,100,1,.01]),QH('grade'))
  +sec('质感',t("质感"),rows('质感'))
- +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+dnHint()+`<p class="mut small">${t("噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。")}</p>`)}
+ +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+dnHint()+`<p class="mut small">${t("噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。")}</p><p><button onclick="noiseLook()" title="${t("自动找照片里噪点最容易看出来的地方（偏暗、平滑的地方，比如夜空、阴影里的墙），放大到 100% 放在中间。按 Z 回到适应窗口。")}">${t("放大到 100% 看噪点")}</button></p>`)}
 // 一句话的轻提示：几秒后自己消失，读屏软件也会念出来
 function toast(msg){let el=$('#toast');if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');document.body.appendChild(el)}
  el.textContent=msg;el.classList.add('on');clearTimeout(el.tm);el.tm=setTimeout(()=>el.classList.remove('on'),2600)}
