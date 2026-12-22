@@ -66,3 +66,30 @@ def test_bright_sea_joined_to_the_sky_is_cut_at_the_horizon():
     x = np.clip(np.concatenate([_sky(80, 480) * 1.3, sea, pier]), 0, 1)
     a = S.sky(x)
     assert a[:60].mean() > 0.9 and a[100:250].mean() < 0.15
+
+
+def _night(h=360, w=480, seed=2):
+    """夜景：上面是暗而平滑的夜空，下面是一排亮灯的楼，再下面是暗的水。"""
+    rng = np.random.default_rng(seed)
+    x = np.zeros((h, w, 3), np.float32) + np.linspace(0.015, 0.04, h, dtype=np.float32)[:, None, None] * np.array([0.8, 0.85, 1.0], np.float32)
+    top = h * 5 // 9
+    for c in range(0, w, 24):                                   # 楼：高低不一的暗块，上面有亮窗
+        hb = int(rng.integers(30, 90))
+        x[top - hb:top + 40, c:c + 20] = 0.06
+        for _ in range(12):
+            yy, xx = int(rng.integers(top - hb + 2, top + 38)), int(rng.integers(c + 2, c + 18))
+            x[yy:yy + 3, xx:xx + 2] = (1.0, 0.85, 0.5)
+    x[top + 40:] = 0.03 + 0.02 * rng.random((h - top - 40, w, 1)).astype(np.float32)
+    return x
+
+
+def test_night_sky_above_city_lights():
+    x = _night()
+    a = S.sky(x)
+    assert a[:100].mean() > 0.9                     # 夜空
+    assert a[260:].mean() < 0.1                     # 楼和水不算
+
+
+def test_all_black_frame_is_not_sky():
+    x = np.zeros((320, 480, 3), np.float32) + 0.01
+    assert _none(x)

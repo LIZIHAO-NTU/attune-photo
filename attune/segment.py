@@ -33,8 +33,29 @@ def _grabcut(x, label, n=3):
     return ((label == cv2.GC_FGD) | (label == cv2.GC_PR_FGD)).astype(np.float32)
 
 
+def _night_sky(x, Y, rough):
+    """夜空：上缘很暗、很平滑、和上缘连在一起；下面要有明显亮得多的东西（城市的灯、被照亮的地面），
+    不然整张都黑的照片（镜头盖、没开灯的屋里）会被当成天空。找不到返回 None。"""
+    H, W = Y.shape
+    top = Y[:max(2, H // 12)]
+    if np.median(top) > 0.12 or np.percentile(top, 75) > 0.18:
+        return None
+    lim = max(0.05, 2.2 * float(np.median(top)))
+    ok = (Y < lim) & (rough < 0.03)
+    n, lab, stat, _ = cv2.connectedComponentsWithStats(ok.astype(np.uint8), connectivity=4)
+    touch = np.bincount(lab[:3].ravel(), minlength=n)
+    keep = [i for i in range(1, n) if touch[i] > 0.2 * W and stat[i, cv2.CC_STAT_AREA] > 0.05 * H * W]
+    seed = np.isin(lab, keep)
+    if seed.mean() < 0.05 or seed[-max(2, H // 10):].mean() > 0.6:      # 一直黑到底：分不出天和地
+        return None
+    rest = Y[~seed]
+    if not len(rest) or np.percentile(rest, 95) < 4 * max(float(np.median(Y[seed])), 0.01):
+        return None
+    return seed
+
+
 def sky(img) -> np.ndarray:
-    """没有模型时找天空：从画面上缘往下，平滑、偏亮或偏蓝、和上缘连在一起的区域。"""
+    """没有模型时找天空：从画面上缘往下，平滑、偏亮或偏蓝、和上缘连在一起的区域；夜景另外认暗的夜空。"""
     x = _small(img, 480)
     H, W = x.shape[:2]
     hsv = cv2.cvtColor(np.ascontiguousarray(x, np.float32), cv2.COLOR_RGB2HSV)
@@ -46,6 +67,9 @@ def sky(img) -> np.ndarray:
     L, sat = lab[..., 0] / 100, np.hypot(lab[..., 1], lab[..., 2])
     # 天空的颜色：偏蓝、亮的灰白、或很亮的暖色（朝霞晚霞）。红墙、树干、草地这些不像
     skyish = (lab[..., 2] < -3) | ((sat < 14) & (L > 0.5)) | ((L > 0.72) & (sat < 45))
+    night = _night_sky(x, Y, rough)
+    if night is not None:
+        return _night_fill(img, x, night, green)
     ok = (rough < 0.11) & ~green & (Y > 0.45 * np.median(top)) & skyish
     n, lab, stat, _ = cv2.connectedComponentsWithStats(ok.astype(np.uint8), connectivity=4)
     touch = np.bincount(lab[:3].ravel(), minlength=n)
@@ -86,6 +110,19 @@ def sky(img) -> np.ndarray:
     # 树枝缝里的天空也要：颜色和周围天空一样的小块留下，离天空很远的去掉
     near = cv2.dilate(seed.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
     return fill_sky(img, a * near)
+
+
+def _night_fill(img, x, seed, green):
+    """夜空的边：楼的轮廓、树梢。GrabCut 按颜色把边贴上去，烟花、月亮这种亮的东西留在外面。"""
+    H, W = seed.shape
+    k = np.ones((5, 5), np.uint8)
+    label = np.full((H, W), cv2.GC_PR_BGD, np.uint8)
+    label[cv2.dilate(seed.astype(np.uint8), k, iterations=2) > 0] = cv2.GC_PR_FGD
+    label[cv2.erode(seed.astype(np.uint8), k) > 0] = cv2.GC_FGD
+    lowest = np.where(seed.any(1))[0].max()
+    label[min(H - 2, lowest + H // 12):] = cv2.GC_BGD
+    a = _grabcut(x, label, 2) * (cv2.dilate(seed.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+    return _back(cv2.GaussianBlur(a.astype(np.float32), (0, 0), 0.8), img)
 
 
 def fill_sky(img, a) -> np.ndarray:
