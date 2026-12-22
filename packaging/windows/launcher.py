@@ -118,6 +118,8 @@ class CloseChoice:
             mode = json.loads(self.path.read_text("utf-8"))["close"]
         except (OSError, ValueError, KeyError, TypeError):
             mode = ""
+        if mode == "min" and sys.platform == "darwin":      # Mac 上 ⌘Q 也走这里，记住最小化就永远退不出去
+            return "ask"
         return mode if mode in ("ask", "min", "quit") else "ask"
 
     def busy(self):

@@ -7,6 +7,10 @@ A bug-fix update to 0.2.0. If you installed 0.2.0, please update.
 - Reopening a cropped photo and dragging an edge no longer switches a vertical crop back to horizontal.
 - Picking a ratio before the photo has loaded no longer saves a thin strip.
 - Straightening keeps the crop you already chose, and resetting a crop also resets its ratio.
+- Fine-tuning the perspective of a cropped photo keeps your framing, and a perspective you reset stays reset.
+- Turning a photo twice in a row keeps the crop in the right place.
+- Keyboard shortcuts keep working after you switch filters or remove the last photo in the list.
+- Plugging a drive back in and choosing **Find them** reloads the photo.
 - Upgrading from 0.1 no longer adds an empty user when a user name contains spaces.
 - Closing the app just as an export finishes no longer shows an error.
 

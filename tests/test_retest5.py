@@ -1,8 +1,9 @@
-﻿"""0.2.0 发布回归。只向自己启动的 127.0.0.1:8795 发 HTTP 请求。"""
+﻿"""0.2.0 发布回归。只向自己启动的 127.0.0.1 发 HTTP 请求。"""
 import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP = ROOT / "tmp-retest" / "round5"
-PORT = 8795
+with socket.socket() as _s:                    # 几份测试同时跑也不会抢同一个端口
+    _s.bind(("127.0.0.1", 0))
+    PORT = int(os.environ.setdefault("ATTUNE_TEST_PORT", str(_s.getsockname()[1])))      # 测试另开的程序用同一个
 
 
 @contextmanager
@@ -203,7 +206,7 @@ def _git():
 
 
 def _old_data(root, rev, version):
-    # 历史版本只从共享 Git 对象读取，不切换工作区。旧版也只监听本机 8795。
+    # 历史版本只从共享 Git 对象读取，不切换工作区。旧版也只监听本机。
     def show(name):
         return subprocess.check_output([_git(), "show", rev + ":attune" + name], cwd=ROOT)
 

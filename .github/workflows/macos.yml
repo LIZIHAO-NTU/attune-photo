@@ -15,6 +15,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 升级测试要用以前版本的代码
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

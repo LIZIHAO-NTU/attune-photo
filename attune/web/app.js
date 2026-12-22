@@ -562,7 +562,7 @@ async function profOpen(msg){const back=dialogOpener(),current=dialog;if(!(await
   <div class="pcols"><nav class="pcat" aria-label="${t("设置")}">${cats.map(([k,n])=>`<button data-cat="${k}" class="${k===SETCAT?'on':''}" ${pressed(k===SETCAT)} onclick="setCat('${k}')">${n}</button>`).join('')}</nav><div class="pcon" onscroll="setSpy(this)" onwheel="SETHOLD=false" onpointerdown="SETHOLD=false" onkeydown="SETHOLD=false">
   ${sec('gen',setRow(t("界面语言"),languageMenu().replace('<select','<select onchange="setLang(this)"'))+`<p role="alert" id="langError" class="warnt"></p>`
    +setRow(t("界面配色"),themeBar())
-   +`<div id="clRow" hidden>${setRow(t("关闭窗口时"),`<select onchange="pywebview.api.close_mode(this.value)" aria-label="${t("关闭窗口时")}"><option value="ask">${t("每次问我")}</option><option value="min">${t("最小化")}</option><option value="quit">${t("退出")}</option></select>`)}</div>`
+   +`<div id="clRow" hidden>${setRow(t("关闭窗口时"),`<select onchange="pywebview.api.close_mode(this.value)" aria-label="${t("关闭窗口时")}"><option value="ask">${t("每次问我")}</option>${MAC?'':`<option value="min">${t("最小化")}</option>`}<option value="quit">${t("退出")}</option></select>`)}</div>`
    +setRow(t("缓存"),`<span class="mut" id="cacheN"></span><button onclick="cacheOpen()">${t("清除缓存…")}</button>`)
    +(d.channel!=='release'?setRow(t("显示实验功能"),setSwitch(t("显示实验功能"),s.experimental,ro,'setExperimental(this.checked)'),t("去污点、内容填充、全景、HDR、景深合成、去掉走动的人、慢门效果。还不太稳定。")):''))}
   ${sec('learn',setRow(t("自动学习我的选择"),setSwitch(t("自动学习我的选择"),s.learning,ro,"profAct('learning',{on:this.checked})"),t("关掉后不再记录任何操作，已学到的偏好保持不变。"))
@@ -900,6 +900,8 @@ function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closes
  addEventListener('pointermove',mv);addEventListener('pointerup',up)}
 addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE==='edit')applyZ()});
 // ---- 出图 ----
+// 预览的大小由哪张、转了几次、怎么裁决定：对不上就是旧的预览，不能拿来算裁剪框
+const geoK=()=>E.id+rv(E.id)+geoQ();
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
 function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+geoQ()+`&w=${hi?'full':1400}`}
 function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+geoQ()}
@@ -907,13 +909,13 @@ const LD={busy:0,pend:0};
 function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
  if((E.m.length||E.d.length)&&draftOf(E)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
-function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image(),full=E.tool==='crop';
+function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image(),gk=geoK();
  const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
  im.onload=()=>{const ei=$('#eimg');
   if(E&&E.id===id&&ei){$('#edmiss')?.remove();$('#busy')&&($('#busy').textContent='');for(const x of [ei,$('#oimg')])if(x)x.style.visibility='';
-   if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
+   if(refit||!Z.W||Z.k!==gk||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;Z.k=gk;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
-   if(full&&E.tool==='crop'&&!E.cz){cropReady();edPanel()}
+   if(E.tool==='crop'&&!E.cz&&gk===geoK()){cropReady();edPanel()}
    ei.src=u;autoLoad(id);Z.nat=im.naturalWidth;Z.hi=false;setTimeout(()=>warmNext(id),700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
@@ -931,7 +933,11 @@ function slIn(p,el,st,sc){const a=autoV(p),lim=+el.max*sc,want=el.value*sc-a,v=M
  if(a&&v!==want)el.value=(v+a)/sc;setT(p,v,1,st,sc)}
 async function relink(){const id=PAGE==='edit'&&E&&E.id,pid=P.id,r=await api('/api/relink',{project:pid});
  if(r.error)return toast(r.error);
+ const moved=id&&(PAGE!=='edit'||!E||E.id!==id);
+ // 硬盘插回了原来的位置：路径都对，重新读一次就行
+ if(!r.fixed&&!r.still){if(P?.id!==pid||moved)return;return id?edLoad(true):PAGE==='cull'?openP(pid):undefined}
  toast(r.fixed?t("找回了 {n} 张",{n:r.fixed})+(r.still?t("，还有 {n} 张没找到",{n:r.still}):''):t("别的盘符下也没有找到。插上硬盘后再试，或者照片被挪到了别的文件夹。"));
+ if(moved||P?.id!==pid)return;
  if(r.fixed){await openP(pid);if(id)lookOpen(id)}else if(PAGE==='cull'&&P.id===pid)openP(pid)}
 // 原片读不到：画面清空、说清楚，别让上一张的画面留着（会以为在调这一张）
 function edMissing(msg,lost){const st=$('#stage');if(!st)return;for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
@@ -1463,15 +1469,19 @@ const vert=()=>{const [a,b]=E.ratio.split(':').map(Number);return b&&a!==b?a<b:E
 const canTurn=()=>E.cz&&E.ratio!=='free'&&E.ratio!=='1:1';
 function turnRatio(v){if(!E.cz||vert()===v)return;E.vert=v;setRatio(flipR(E.ratio))}
 const cp=o=>Object.assign({},o);
-function setTool(t){if(!E||t==='heal'&&!canHeal())return;if(TAT)tatToggle(false);if(E.tool==='crop'){cropDone();if(!LOCAL_TOOLS.includes(t))return}
+function setTool(t){if(!E||t==='heal'&&!canHeal())return;if(TAT)tatToggle(false);if(E.tool==='crop'){cropDone();if(E.tool==='crop')return;if(!LOCAL_TOOLS.includes(t))return}
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
- if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.cz=false;E.rq='';E.vert=undefined;E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999||hasPersp(E.crop);hold(false);if(!E.c0&&Z.W)cropReady();edPanel();edLoad(true);firstTime('crop')}}
+ if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.cz=E.rd=false;E.rq='';E.vert=undefined;E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999;hold(false);if(Z.W&&(!Z.k||Z.k===geoK()))cropReady();edPanel();edLoad(true);firstTime('crop')}}
 // 整张图载入以后才知道尺寸：这时才能画框，并认出已有的框是什么比例。之前点的比例先记着
 function cropReady(){E.cz=true;const c=E.crop,o=Z.W/Z.H,r=c.w*Z.W/(c.h*Z.H),is=x=>Math.abs(r/x-1)<.01,k=RAT().map(x=>x[0]).filter(x=>/:/.test(x));
  E.ratio=is(o)?'orig':k.find(x=>is(ratioOf(x)))||k.map(flipR).find(x=>is(ratioOf(x)))||'free';
  if(E.ratio==='free')E.cauto=false;
- const q=E.rq;E.rq='';if(q)setRatio(vert()?flipR(q):q)}
-function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999&&!hasPersp(c))E.crop=null;E.tool='tone';
+ const q=E.rq;E.rq='';if(q)setRatio(vert()?flipR(q):q);
+ if(E.rd){E.rd=false;cropDone()}}
+function cropDone(silent){
+ // 点了比例，图还没载入就点完成：等载入后按那个比例裁好再完成
+ if(!silent&&!E.cz&&E.rq){E.rd=true;return}
+ const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999&&!hasPersp(c))E.crop=null;E.tool='tone';
  if(JSON.stringify(E.crop)!==JSON.stringify(E.c0)){commit();E.dirty=true;saveSoon()}if(!silent){edPanel();edLoad(true)}else cropDraw()}
 function cropCancel(){E.crop=E.c0;E.tool='tone';edPanel();edLoad(true)}
 function cropFull(){E.cauto=true;E.ratio='orig';E.vert=undefined;E.rq='';E.crop={x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.ai=null;edPanel()}
@@ -1508,10 +1518,11 @@ function cfit(c){if(cvalid(c))return c;for(const center of [0,1]){const cx=cente
 function ratioPx(){const k=E.ratio;if(k==='free')return 0;if(k==='orig'){const r=Z.W/Z.H;return vert()===(r<1)?r:1/r}const [a,b]=k.split(':').map(Number);return a/b}
 function ratioN(){const r=ratioPx();return r?r*Z.H/Z.W:0}
 function setRatio(k){if(!E.cz){E.rq=ratioOf(k)<1?flipR(k):k;edPanel();return}
+ if(E.ai?.crops?.length)E.ai=null;
  if(!/:/.test(k)||k==='1:1')E.vert=vert();E.ratio=k;E.cauto=true;const rn=ratioN();if(hasPersp(E.crop)){setPersp({});E.cbase=cp(E.crop)}else if(rn){const c=E.crop,w=rn>=1?1:rn,h=rn>=1?1/rn:1,cx=c.x+c.w/2,cy=c.y+c.h/2;
   E.crop=cfit(Object.assign({},c,{w,h,x:Math.min(Math.max(cx-w/2,0),1-w),y:Math.min(Math.max(cy-h/2,0),1-h)}));E.cbase=cp(E.crop)}
  edPanel()}
-function setAngle(v){if(!E.cz)return;v=Math.max(-15,Math.min(15,+v||0));if(hasPersp(E.crop))return setPersp({angle:v});E.crop=cfit(Object.assign({},E.cbase||E.crop,{angle:v}));cropDraw()}
+function setAngle(v){if(!E.cz)return;v=Math.max(-15,Math.min(15,+v||0));if(hasPersp(E.crop))return setPersp({angle:v});const c=Object.assign({},E.cbase||E.crop,{angle:v});delete c.pv;delete c.ph;E.crop=cfit(c);cropDraw()}
 function npt(e){const r=$('#stage').getBoundingClientRect();return {x:(e.clientX-r.left-Z.x)/Z.s/Z.W,y:(e.clientY-r.top-Z.y)/Z.s/Z.H}}
 function cropDrag(e,h){if(e.button!==0)return;e.preventDefault();e.stopPropagation();const p0=npt(e),b0=cp(E.crop);
  const e0=E,on=()=>E===e0&&E.tool==='crop';
@@ -1796,7 +1807,7 @@ $('#app').addEventListener('click',e=>{
  if(e.target.closest('button,a,[role="button"]'))return;
  const card=e.target.closest('.card,.roll');
  card?.querySelector('[role="button"]').click()});
-function mark(){document.querySelectorAll('.card').forEach(c=>c.classList.toggle('focus',+c.dataset.k===focusIdx))}
+function mark(){const cs=document.querySelectorAll('.card');if(cs.length)focusIdx=Math.min(focusIdx,cs.length-1);cs.forEach(c=>c.classList.toggle('focus',+c.dataset.k===focusIdx))}
 function controlKey(e){
  if(e.ctrlKey||e.metaKey||e.altKey)return false;
  const t=e.target,k=e.key,radio=t.closest('.seg-s [role="radio"]');
@@ -1904,7 +1915,11 @@ async function panoGo(ids,kind='pano'){const K=MERGE(kind),msg=$('#panoMsg');
 // 方向是照片本身的（和相机记的方向标记一样），所有版本一起转；后台把蒙版、去污点、裁剪一起换算
 // 转过的照片地址带上次数，浏览器才会重新取图
 const ROTV={},rv=id=>ROTV[id]?'&rv='+ROTV[id]:'';
-async function rotate(q,id){
+// 连按两次要一次一次来：第二次得接着第一次转好的裁剪、蒙版算
+let ROTQ=null;
+function rotate(q,id){if(PAGE==='edit'&&E)id=E.id;
+ const run=()=>rotateOne(q,id),p=ROTQ?ROTQ.then(run,run):run(),end=()=>{if(ROTQ===p)ROTQ=null};ROTQ=p;p.then(end,end);return p}
+async function rotateOne(q,id){if(PAGE==='edit'&&E&&E.id!==id)return;
  // 正在裁剪：先把画好的框收下来，转完再回到裁剪
  const crop=PAGE==='edit'&&E&&E.tool==='crop';if(crop)cropDone(true);
  if(PAGE==='edit'&&E){id=E.id;if(E.dirty&&!(await edSave(false)))return}
