@@ -1139,5 +1139,7 @@
   "磁盘空间不够了。清出一些空间，或者导出到别的磁盘。已经写好的照片都保留着。": "The disk is full. Free up some space or export to another disk. Photos already written are kept.",
   "找不到要导出到的磁盘或文件夹：移动硬盘、U 盘可能被拔掉了。插上后再导出。": "Can't find the disk or folder to export to: an external drive or USB stick may have been unplugged. Plug it in and export again.",
   "HEIC（苹果手机的照片格式）暂时读不了。可以在手机「设置 › 相机 › 格式」里选「兼容性最佳」拍 JPG，或者传到电脑时让它自动转成 JPG。": "HEIC (the iPhone photo format) can't be read yet. On the phone choose Settings › Camera › Formats › Most Compatible to shoot JPG, or let it convert to JPG when transferring to a computer.",
-  "换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）": "Change how the selection is shown: red, green, blue, white, black and white, selection only (on black / on white) (Shift+O)"
+  "换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）": "Change how the selection is shown: red, green, blue, white, black and white, selection only (on black / on white) (Shift+O)",
+  "锐化蒙版": "Sharpen masking",
+  "0 是全都锐化；越大越只锐化明显的边缘，天空、墙面这类平滑的地方和上面的噪点不锐化。拖动时画面显示黑白：白的地方才锐化。双击复位": "0 sharpens everything; higher values sharpen only clear edges and leave smooth areas such as sky and walls, and their noise, alone. While dragging, the photo shows black and white: only white areas are sharpened. Double-click to reset"
 }

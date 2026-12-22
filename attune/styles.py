@@ -156,12 +156,36 @@ def _dehaze(x, amount: float):
     return np.clip((x - A) / np.maximum(t, 0.25) + A, 0, 1)
 
 
-def _sharpen(x, amount: float, radius: float = 1.0):
+SHARP_EDGE = 0.06      # 锐化蒙版拉满时，边缘要多陡才锐化（按 1400 像素预览里每像素的亮度变化）
+
+
+def sharpen_mask(x, m: float):
+    """锐化蒙版（同 Lightroom 锐化里的「蒙版」）：0 全都锐化；越大越只锐化明显的边缘，
+    天空、墙面、皮肤这类平滑的地方（还有上面的噪点）不锐化。返回 0..1，1 = 锐化。"""
+    if m <= 0:
+        return None
+    H, W = x.shape[:2]
+    L = _luma(x)
+    if max(H, W) > 1400:               # 统一在预览尺寸上算：大图的噪点更细、梯度更大，直接算会比预览白一片
+        s = 1400 / max(H, W)
+        L = cv2.resize(L, (round(W * s), round(H * s)), interpolation=cv2.INTER_AREA)
+    L = cv2.GaussianBlur(L, (0, 0), 0.7)
+    g = cv2.magnitude(cv2.Sobel(L, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(L, cv2.CV_32F, 0, 1, ksize=3)) / 8
+    t = SHARP_EDGE * m * m              # 低档只排除平坦的地方，高档才只留明显的边缘
+    k = np.clip((g - 0.4 * t) / (0.8 * t), 0, 1)
+    k = cv2.GaussianBlur(k * k * (3 - 2 * k), (0, 0), 0.7)
+    return k if k.shape[:2] == (H, W) else cv2.resize(k, (W, H), interpolation=cv2.INTER_LINEAR)
+
+
+def _sharpen(x, amount: float, radius: float = 1.0, mask: float = 0.0):
     """锐化：只锐化亮度，带一点阈值，避免把平滑的天空和噪点也锐化。0..1。"""
     L = _luma(x)
     b = cv2.GaussianBlur(L, (0, 0), max(0.5, radius * _detail_scale(x) * 0.8))
     d = L - b
     d = np.sign(d) * np.maximum(np.abs(d) - 0.004, 0)
+    k = sharpen_mask(x, mask)
+    if k is not None:
+        d = d * k
     L2 = np.clip(L + amount * 2.2 * d, 0, 1)
     return x * ((L2 + 1e-4) / (L + 1e-4))[..., None]
 
@@ -419,7 +443,7 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
             if o.get("grade"):                                     # 三区着色
                 block[:] = _grade(block, o["grade"])
     if o.get("sharpen"):                                           # 0..1
-        x = np.clip(_sharpen(x, max(0.0, float(o["sharpen"]))), 0, 1)
+        x = np.clip(_sharpen(x, max(0.0, float(o["sharpen"])), mask=min(1.0, max(0.0, float(o.get("sharpen_mask", 0))))), 0, 1)
     if o.get("bw"):                                                # 黑白：按颜色加权混合（默认橙色滤镜）
         mix = np.array(o["bw"] if isinstance(o["bw"], list) else [0.35, 0.55, 0.10], np.float32)
         x = x @ mix

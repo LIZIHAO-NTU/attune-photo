@@ -41,8 +41,8 @@ _WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"
 _TWEAK_KEYS = {"temp": 2, "tint": 2, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
                "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,
                "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1,
-               "defringe": 1, "defringe_green": 1}
-_NONNEG = {"fade", "grain", "sharpen", "denoise", "denoise_color", "defringe", "defringe_green"}
+               "defringe": 1, "defringe_green": 1, "sharpen_mask": 1}
+_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "denoise_color", "defringe", "defringe_green"}
 
 
 def _clean_curve(c):
@@ -841,7 +841,8 @@ class App:
         return [round(float(v), 4) for v in im[max(0, cy - 3):cy + 4, max(0, cx - 3):cx + 4].reshape(-1, 3).mean(0)]
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
-             crop: dict | None = None, masks: list | None = None, spots: list | None = None, dust: bool = False) -> bytes:
+             crop: dict | None = None, masks: list | None = None, spots: list | None = None, dust: bool = False,
+             view: str = "") -> bytes:
         from . import geometry as G
         from . import masks as M
         from .styles import apply, apply_ops
@@ -855,6 +856,10 @@ class App:
             x = apply(x, self.find_style(style), strength)
         if tweak:
             x = apply_ops(x, tweak)
+        if view == "sharp":         # 拖「锐化蒙版」时：白的地方才锐化
+            from .styles import sharpen_mask
+            k = sharpen_mask(x, float((tweak or {}).get("sharpen_mask", 0)))
+            x = np.ones_like(x) if k is None else np.repeat(k[..., None], 3, -1)
         if dust:                    # 「看清污点」：去掉大面积明暗，把小的起伏放大
             import cv2
             g = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
@@ -1238,7 +1243,7 @@ def make_handler(app: App):
                     w = _view_size(q)
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
                                                     w, ops, c, app.drafted(q.get("m", [""])[0]), app.drafted(q.get("m", [""])[0], 1),
-                                                    q.get("v", [""])[0] == "dust"), "image/jpeg", no_cache=True)
+                                                    q.get("v", [""])[0] == "dust", q.get("v", [""])[0]), "image/jpeg", no_cache=True)
                 if u.path.startswith("/mask/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
