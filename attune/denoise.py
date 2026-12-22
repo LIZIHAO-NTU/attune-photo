@@ -71,7 +71,7 @@ def _noise(planes, level: int = 0) -> np.ndarray:
     out[:, :, 0] = 0
     return out
 
-def _shrink(planes, noise, lam, rows=128):
+def _shrink(planes, noise, lam, rows=32):      # 横条窄一点：8 个线程同时算时临时数组少占几百 MB，也不更慢
     """一级收缩。lam：每个通道压多狠（0 = 不动）。"""
     from .benshe import by_rows
     h, w = planes[0].shape
@@ -110,28 +110,32 @@ def denoise(x: np.ndarray, lum: float, col: float) -> np.ndarray:
     """x：sRGB 浮点图。lum、col：0..1。没有噪点的照片几乎不变。"""
     if (lum <= 0 and col <= 0) or min(x.shape[:2]) < 64:
         return x
-    x = np.ascontiguousarray(x, np.float32)
-    levels = [cv2.split(cv2.transform(x, M))]
-    lams = [(2.4 * lum, 3.0 * col, 3.0 * col)]
+    # 原尺寸一张图上百 MB：用完的中间结果马上放掉，能原地算的原地算（结果和以前逐位相同）
+    p = cv2.split(cv2.transform(np.ascontiguousarray(x, np.float32), M))
+    lam0 = (2.4 * lum, 3.0 * col, 3.0 * col)
     deep = 4 if col > 0 else 2
     out = []
-    p = levels[0]
     for i in range(deep):
         if min(p[0].shape) < 64:
             break
-        lam = lams[0] if i == 0 else ((1.8 * lum if i == 1 else 0.0), 2.6 * col, 2.6 * col)
+        lam = lam0 if i == 0 else ((1.8 * lum if i == 1 else 0.0), 2.6 * col, 2.6 * col)
         d = _shrink(p, _noise(p, i), lam)
+        p = None
         out.append(d)
         p = [cv2.resize(q, (-(-q.shape[1] // 2), -(-q.shape[0] // 2)), interpolation=cv2.INTER_AREA) for q in d]
-    up = out[-1]
-    for d in out[-2::-1]:                                                         # 从最粗一级往回合：换掉低频部分
-        r = []
+    p = None
+    up = out.pop()
+    while out:                                                                    # 从最粗一级往回合：换掉低频部分
+        d = out.pop()
         for a, b in zip(d, up):
-            size = a.shape[::-1]
             low = cv2.resize(a, b.shape[::-1], interpolation=cv2.INTER_AREA)
-            r.append(a + cv2.resize(b - low, size, interpolation=cv2.INTER_LINEAR))
-        up = r
-    return np.clip(cv2.transform(cv2.merge(up), M.T.copy()), 0, 1)
+            np.subtract(b, low, out=low)
+            a += cv2.resize(low, a.shape[::-1], interpolation=cv2.INTER_LINEAR)
+        up = d
+    y = cv2.merge(up)
+    up = None
+    y = cv2.transform(y, M.T.copy())
+    return np.clip(y, 0, 1, out=y)
 
 def split(tweak: dict | None) -> tuple[tuple[float, float], dict]:
     """把整张照片的降噪从其他调整里拆出来：(强度, 其余)。
