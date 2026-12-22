@@ -14,6 +14,9 @@ Attune Photo's own code is licensed under GPL-3.0. The components below keep the
 | SigLIP so400m patch14-384（Google；不随安装包，用户点击后从本仓库的 GitHub 发布页下载 / not bundled; downloaded from this repository's GitHub releases when the user asks） | 图像特征模型，由我们转换成 ONNX 并做 int8 量化 / image features, converted by us to ONNX and quantized to int8 | Apache-2.0 |
 | LibRaw（随 rawpy 附带 / bundled with rawpy） | 解码 RAW / RAW decoding | LGPL-2.1 或 CDDL-1.0 / LGPL-2.1 or CDDL-1.0 |
 | pillow-heif | 读取 HEIC / HEIF（苹果手机照片） / HEIC / HEIF decoding | BSD-3-Clause |
+| pywebview | 桌面窗口 / desktop window | BSD-3-Clause |
+| Microsoft WebView2 SDK（随 pywebview 附带；浏览器内核用系统自带的 / bundled with pywebview; the browser runtime itself comes with Windows） | 在窗口里显示界面 / shows the interface in the window | BSD-3-Clause 形式的微软许可证 / Microsoft license in BSD-3-Clause form |
+| Python.NET、clr_loader、cffi、pycparser、Bottle、proxy_tools、typing_extensions（pywebview 的依赖 / pywebview dependencies） | 桌面窗口 / desktop window | MIT、MIT-0、BSD-3-Clause、PSF-2.0 |
 | Lensfun 镜头数据库（不随安装包，用户点击后从 lensfun.github.io 下载 / not bundled; downloaded from lensfun.github.io when the user asks） | 别的品牌镜头的校正数据 / lens correction data for other brands | CC BY-SA 3.0 |
 | darktable-ai Okeinla 1.0 降噪模型（不随安装包，用户点击后从 GitHub darktable-org/darktable-ai 下载 / not bundled; downloaded from GitHub darktable-org/darktable-ai when the user asks） | RAW 的 AI 降噪 / AI denoise for RAW files | 模型 GPL-3.0，训练数据 CC BY-SA 4.0 / model GPL-3.0, training data CC BY-SA 4.0 |
 | libheif、libde265（随 pillow-heif 附带 / bundled with pillow-heif） | HEIC 解码 / HEIC decoding | LGPL-3.0 |

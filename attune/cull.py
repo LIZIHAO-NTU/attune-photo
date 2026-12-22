@@ -134,7 +134,7 @@ def cull(rows: list[dict], E: np.ndarray, tech: list[dict], head: Head | None,
         out[j].reasons = [source("排名紧挨着入选线，看看要不要加回来")]
     for j in range(n):
         if abs(tech[j].get("tilt") or 0) >= TILT_NOTE:
-            out[j].reasons.append(source("地平线或竖线有点歪，调整页「裁剪」里可以一键拉直"))
+            out[j].reasons.append(source("地平线或竖线有点歪，修图页「裁剪」里可以一键拉直"))
     return out
 
 

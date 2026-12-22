@@ -72,6 +72,28 @@ def _wait(request, job):
     raise AssertionError(f"任务超时：{state}")
 
 
+def test_page_leaving_is_not_an_error():
+    """切照片时网页会取消旧请求，这不是出错，不能记进反馈里。"""
+    import socket
+    import struct
+    from attune import feedback
+    with _server() as (request, _):
+        port = int(request.__closure__[[c for c in request.__code__.co_freevars].index("server")].cell_contents.server_port)
+        feedback.RECENT.clear()
+        with patch("attune.server._WEB_DIR") as folder:
+            slow = folder.__truediv__.return_value
+            slow.is_symlink.return_value, slow.is_file.return_value = False, True
+            slow.read_bytes.side_effect = lambda: time.sleep(0.2) or b"x" * 8_000_000
+            for _ in range(3):
+                s = socket.create_connection(("127.0.0.1", port))
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if __import__("os").name == "nt" else "ii", 1, 0))
+                s.sendall(b"GET /web/app.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                time.sleep(0.1)             # 等服务端读到请求再断开
+                s.close()
+            time.sleep(0.8)
+        assert not feedback.RECENT, list(feedback.RECENT)
+
+
 class _TestEmbedder:
     # 建项目需要特征向量。只替换模型推理，保留照片解码和画质测量。
     provider = "测试"
@@ -236,8 +258,12 @@ def test_save_current_look_as_own_style():
         again = request("/api/style/save", dict(name="我的夜景", style=name, strength=0.5, tweak={"exposure": -0.2}))["name"]
         assert again != name and np.abs(look(again) - look(name, 0.5, {"exposure": -0.2})).max() <= 1   # 可以一层层存
         code = request("/api/style/code", dict(name=again))["code"]
-        shared = request("/api/style/import_code", dict(code=code))["name"]
+        clash = request("/api/style/import_code", dict(code=code))           # 同名：先问，不直接存
+        assert clash["conflict"] == again and clash["can_overwrite"] and clash["suggest"] != again
+        shared = request("/api/style/import_code", dict(code=code, name=clash["suggest"]))["name"]
+        assert shared == clash["suggest"]
         assert np.abs(look(shared) - look(again)).max() == 0                # 分享码带得走
+        assert request("/api/style/import_code", dict(code=code, name=again, overwrite=True))["name"] == again
         request("/api/style/save", dict(name="空", style="本色", tweak={}), status=400)
         request("/api/style/save", dict(name=" ", style="港风"), status=400)
         assert request("/api/style/delete", dict(name=name)) == {"ok": True}

@@ -22,8 +22,8 @@ function healPanel(){const s=curS(),v=s?s.r:HR.r;
   <div class="sl"><label>${t("大小（[ 和 ]）")}</label><output id="hs_r">${Math.round(v*1000)}</output><input type="range" min="1" max="100" value="${Math.round(v*1000)}" aria-label="${t("大小（[ 和 ]）")}" oninput="healSize(this.value/1000,1)" onchange="healDone()"></div>
   <div class="seg"><button class="${E.dust?'on':''}" ${pressed(E.dust)} title="${t("把细小的明暗变化放大，灰尘一眼就能看到（V）")}" onclick="healView()">${t("看清污点")}</button><button ${E.finding?'disabled':''} onclick="healFind()">${E.finding?t("正在找…"):t("自动找灰尘")}</button></div>
   ${E.hmsg?`<p class="small" role="status">${E.hmsg}</p>`:''}
-  <p class="small">${t("已盖掉 {n} 处",{n:E.d.length})}</p>
-  <div class="seg">${s?`${s.m==='fill'?'':`<button onclick="const s=curS();delete s.dx;delete s.dy;s.p[0]+=1e-5;healDone()">${t("重新找来源")}</button>`}<button onclick="healDel(E.ds)">${t("删除这一处")}</button>`:''}<button ${E.d.length?'':'disabled'} onclick="E.d=[];E.ds='';E.hmsg='';healDone()">${t("全部删除")}</button></div>
+  ${E.d.length?`<p class="small">${t("已盖掉 {n} 处",{n:E.d.length})}</p>
+  <div class="seg">${s?`${s.m==='fill'?'':`<button onclick="const s=curS();delete s.dx;delete s.dy;s.p[0]+=1e-5;healDone()">${t("重新找来源")}</button>`}<button onclick="healDel(E.ds)">${t("删除这一处")}</button>`:''}<button onclick="E.d=[];E.ds='';E.hmsg='';healDone()">${t("全部删除")}</button></div>`:''}
   ${E.d.length?`<p class="small mut">${t("同一次拍摄的灰尘都在同一个位置：回到「调色」，在「同步」里勾选「连同去污点」，一次处理整组。")}</p>`:''}</section>`}
 // ---- 画布 ----
 function healDraw(s){const L=longSide(),i=1/Z.s,line=(p,dx,dy)=>{let d='';for(let k=0;k<p.length;k+=2)d+=(k?'L':'M')+pt(p[k]+dx,p[k+1]+dy);return d};let h='';

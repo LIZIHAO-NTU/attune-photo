@@ -1,4 +1,6 @@
-"""同调 Windows 桌面入口。启动本机服务，用浏览器显示现有界面。"""
+"""同调 Windows 桌面入口。启动本机服务，用桌面窗口（pywebview，内核是系统自带的 Edge WebView2）显示界面；
+用不了时退回 Edge 的应用窗口或默认浏览器。macOS 入口（packaging/macos）也共用这里的服务和窗口代码。"""
+import json
 import os
 import subprocess
 import sys
@@ -35,7 +37,9 @@ def directml_enabled():
 
 
 def desktop_config():
-    data = Path(os.environ["LOCALAPPDATA"]) / "AttunePhoto"
+    # 安装版不看 PHOTOASSIST_DATA；ATTUNE_DEV_DATA 只在直接运行源码时生效，让开发用的窗口用另一份数据
+    dev = not getattr(sys, "frozen", False) and os.environ.get("ATTUNE_DEV_DATA")
+    data = Path(dev) if dev else Path(os.environ["LOCALAPPDATA"]) / "AttunePhoto"
     if not data.is_absolute():
         raise RuntimeError(desktop_text("无法确定本机用户数据目录。"))
     if getattr(sys, "frozen", False) and data.resolve().is_relative_to(Path(sys.executable).resolve().parent):
@@ -85,6 +89,272 @@ def open_window(url, data):
                 continue
     if not webbrowser.open(url):
         raise RuntimeError(desktop_text("无法打开 Edge 或默认浏览器。请检查浏览器设置。"))
+
+
+def _shutting_down():
+    """Windows 正在关机或注销：这时不能拦着窗口不让关。"""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return bool(ctypes.windll.user32.GetSystemMetrics(0x2000))
+
+
+class CloseChoice:
+    """点关闭时：最小化还是退出。第一次问，可以记住；有任务在做时选过「退出」也会再问。"""
+
+    def __init__(self, data, app=None):
+        self.path, self.app, self.window = Path(data) / "window.json", app, None
+        self.quitting = self.asking = self.minimized = False
+
+    def close_mode(self, value=""):
+        """读取（value 为空）或改成 ask / min / quit。"""
+        if value in ("ask", "min", "quit"):
+            try:
+                self.path.write_text(json.dumps({"close": value}), "utf-8")
+            except OSError:
+                pass                       # 记不住就下次再问
+            return value
+        try:
+            mode = json.loads(self.path.read_text("utf-8"))["close"]
+        except (OSError, ValueError, KeyError, TypeError):
+            mode = ""
+        return mode if mode in ("ask", "min", "quit") else "ask"
+
+    def busy(self):
+        return any(j.finished_at is None for j in list(self.app.jobs.values())) if self.app else False
+
+    def close_choice(self, how, remember=False):
+        if remember:
+            self.close_mode(how)
+        if how == "min":
+            self.window.minimize()
+        elif how == "quit":
+            self.quit()
+
+    def quit(self):
+        self.quitting = True
+        for job in list(self.app.jobs.values()) if self.app else ():
+            if job.finished_at is None:
+                job.cancel()
+        self.window.destroy()
+
+    def on_closing(self):
+        """返回 False 就先不关。这里在窗口线程上，不能直接跑页面脚本，要另开线程。"""
+        if self.quitting or self.asking or _shutting_down():      # 上一次还没问出来（页面卡住了）：直接关
+            return True
+        mode = self.close_mode()
+        if mode == "quit" and not self.busy():
+            threading.Thread(target=self._save_quit, daemon=True).start()
+            return False
+        # 已经最小化了还点关闭（任务栏右键），是真的想退出，要问一下
+        threading.Thread(target=self.window.minimize if mode == "min" and not self.minimized else self._ask,
+                         daemon=True).start()
+        return False
+
+    def _save_quit(self):
+        """直接退出之前，让页面先把刚改的存上；存好以后页面自己会来退出。"""
+        self.asking = True
+        try:
+            saving = self.window.evaluate_js("!!(window.attuneSave && window.attuneSave())")
+        except Exception:
+            saving = False
+        self.asking = False
+        if not saving:
+            self.quit()
+
+    def _ask(self):
+        self.asking = True
+        try:
+            if self.minimized:
+                self.window.restore()
+            shown = self.window.evaluate_js(f"!!(window.attuneClose && window.attuneClose({json.dumps(self.busy())}))")
+        except Exception:
+            shown = False
+        self.asking = False
+        if not shown:                      # 页面没加载出来，问不了
+            self.quit()
+
+    def attach(self, window):
+        self.window = window
+        window.events.closing += self.on_closing
+        window.events.minimized += lambda: setattr(self, "minimized", True)
+        window.events.restored += lambda: setattr(self, "minimized", False)
+        window.events.maximized += lambda: setattr(self, "minimized", False)
+        window.expose(self.close_choice, self.close_mode)
+
+
+def paint_title(window, back, text):
+    """把系统标题栏和窗口边框换成界面的颜色（#rrggbb）。Windows 11 才能指定颜色，Windows 10 只跟着深浅变。"""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    try:
+        (r, g, b), (r2, g2, b2) = (bytes.fromhex(c[1:7]) for c in (back, text))
+        hwnd = ctypes.c_void_p(window.native.Handle.ToInt64())
+        dark = r * 0.3 + g * 0.6 + b * 0.1 < 128
+        # 20 深色标题栏，38 背景材质（1 = 不用），35 标题栏，34 边框，36 文字；颜色是 0x00BBGGRR
+        for key, value in ((20, int(dark)), (38, 1), (35, r | g << 8 | b << 16), (34, r | g << 8 | b << 16),
+                           (36, r2 | g2 << 8 | b2 << 16)):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, key, ctypes.byref(ctypes.c_int(value)), 4)
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass                               # 只是颜色，换不了就用系统的
+
+
+class Frame:
+    """去掉系统标题栏，由页面的顶栏代替。窗口样式不变，所以阴影、动画、贴边分屏、左右和下边拖动改大小都还是系统的；
+    只在系统计算「内容区从哪里开始」时，把上面那一条也算进内容区。"""
+    CAPTION, THICK = 33, 92                # 边框厚度的系统参数编号
+    GRAB_TOP = 0x8000 + 77
+    SIZE_AT = 24                           # WINDOWPOS 里宽和高的位置（64 位）
+
+    def __init__(self):
+        self.hwnd = self.keep = None
+        self.away = False
+
+    def install(self):
+        """窗口还没建之前调用。返回 False 就用系统标题栏。"""
+        if sys.platform != "win32":
+            return False
+        try:
+            from webview.platforms.edgechromium import EdgeChrome
+        except Exception:
+            return False
+        old_init, old_ready, frame = EdgeChrome.__init__, EdgeChrome.on_webview_ready, self
+
+        def init(view, form, window, cache):
+            old_init(view, form, window, cache)
+            try:
+                frame.hook(form.Handle.ToInt64())
+            except Exception:
+                frame.hwnd = None
+
+        def ready(view, sender, args):
+            try:                           # 页面里标成可拖动的地方，由系统当标题栏处理：拖动、双击最大化、右键菜单
+                sender.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = True
+            except Exception:              # WebView2 太旧：恢复系统标题栏，不然窗口拖不动
+                frame.unhook()
+            old_ready(view, sender, args)
+
+        EdgeChrome.__init__, EdgeChrome.on_webview_ready = init, ready
+        return True
+
+    def hook(self, hwnd):
+        import ctypes
+        from ctypes import wintypes as w
+
+        self.user, self.shell = ctypes.WinDLL("user32"), ctypes.WinDLL("comctl32")
+        proc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM, ctypes.c_size_t, ctypes.c_size_t)
+        base = self.shell.DefSubclassProc
+        base.argtypes, base.restype = [w.HWND, w.UINT, w.WPARAM, w.LPARAM], ctypes.c_ssize_t
+        self.shell.SetWindowSubclass.argtypes = [w.HWND, proc, ctypes.c_size_t, ctypes.c_size_t]
+        self.shell.RemoveWindowSubclass.argtypes = [w.HWND, proc, ctypes.c_size_t]
+        self.user.SetWindowPos.argtypes = [w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT]
+        self.user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+        self.user.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
+        self.user.IsIconic.argtypes = self.user.IsZoomed.argtypes = self.user.GetDpiForWindow.argtypes = [w.HWND]
+
+        def on_message(h, msg, wp, lp, _id, _data):
+            if msg == 0x0083 and wp:       # WM_NCCALCSIZE
+                rect = w.RECT.from_address(lp)
+                top = rect.top
+                out = base(h, msg, wp, lp)
+                # 最大化时窗口比屏幕大一圈边框，上面要让出来，不然顶栏会被切掉一点
+                rect.top = top + (self._border(h) if self.user.IsZoomed(h) else 0)
+                return out
+            if msg == self.GRAB_TOP:       # 按住了最上沿：交给系统改大小，要在窗口自己的线程上做
+                self.user.ReleaseCapture()
+                return base(h, 0x0112, 0xF003, 0)
+            if msg == 0x0046 and self.keep:                  # WM_WINDOWPOSCHANGING
+                ctypes.memmove(lp + self.SIZE_AT, (ctypes.c_int * 2)(*self.keep), 8)
+            if msg == 0x0047:              # WM_WINDOWPOSCHANGED
+                away = bool(self.user.IsIconic(h) or self.user.IsZoomed(h))
+                back, self.away = self.away and not away, away
+                if back:                   # 窗口框架还原时会按「有标题栏」重设一次大小，每次都高出一截：大小保持不变
+                    r = w.RECT()
+                    self.user.GetWindowRect(h, ctypes.byref(r))
+                    self.keep = r.right - r.left, r.bottom - r.top
+                    try:
+                        return base(h, msg, wp, lp)
+                    finally:
+                        self.keep = None
+            return base(h, msg, wp, lp)
+
+        self.proc = proc(on_message)       # 要一直留着引用
+        if self.shell.SetWindowSubclass(hwnd, self.proc, 1, 0):
+            self.hwnd = hwnd
+            self._refresh()
+
+    def _border(self, hwnd):
+        dpi = self.user.GetDpiForWindow(hwnd)
+        return sum(self.user.GetSystemMetricsForDpi(k, dpi) for k in (self.CAPTION, self.THICK))
+
+    def _refresh(self):
+        self.user.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, 0x0037)      # 位置大小不变，只重新计算边框
+
+    def unhook(self):
+        if self.hwnd:
+            self.shell.RemoveWindowSubclass(self.hwnd, self.proc, 1)
+            self._refresh()
+            self.hwnd = None
+
+    def win(self, act):
+        """页面上的按钮。返回 max / normal；没有去掉系统标题栏时返回 None。"""
+        if not self.hwnd:
+            return None
+        zoomed = bool(self.user.IsZoomed(self.hwnd))
+        # 发给系统的命令和点系统按钮一样；关闭仍然会先问最小化还是退出
+        message = {"min": (0x0112, 0xF020), "max": (0x0112, 0xF120 if zoomed else 0xF030), "close": (0x0010, 0),
+                   "top": (self.GRAB_TOP, 0)}.get(act)
+        if message:
+            self.user.PostMessageW(self.hwnd, *message, 0)
+        return "max" if zoomed else "normal"
+
+
+def native_window(url, data, gui=None, app=None):
+    """真正的桌面窗口：能拿到拖进来的照片和文件夹的完整路径。窗口关掉后返回 True；组件用不了返回 False。"""
+    try:
+        import webview
+        from webview.dom import DOMEventHandler
+    except Exception:
+        return False
+
+    def on_drop(event):
+        files = (event.get("dataTransfer") or {}).get("files") or []
+        paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+        if paths:
+            window.evaluate_js(f"window.attuneDrop && window.attuneDrop({json.dumps(paths)})")
+
+    frame = Frame()
+    if frame.install():
+        url += "?frame=1"
+
+    def win(act):
+        return frame.win(act)
+
+    def title_color(back, text):
+        paint_title(window, back, text)
+
+    def on_loaded():
+        # 每次页面加载（包括刷新）都要重新挂上
+        try:
+            window.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True)
+        except Exception:
+            pass
+
+    try:
+        window = webview.create_window(desktop_text("同调 Attune Photo"), url, width=1440, height=900,
+                                       min_size=(960, 640), background_color="#17130f", text_select=True)
+        window.events.loaded += on_loaded
+        window.expose(title_color, win)
+        CloseChoice(data, app).attach(window)
+        storage = Path(data) / "WebView"
+        storage.mkdir(parents=True, exist_ok=True)
+        # 不用无痕模式：界面要记住配色、第一次的提示等
+        webview.start(gui=gui, private_mode=False, storage_path=str(storage))
+        return True
+    except Exception:
+        return False
 
 
 def desktop_handler(app):
@@ -175,8 +445,10 @@ def run(cfg, self_test=False):
                 if self_test:
                     check_runtime(srv.server_port)
                 else:
-                    open_window(f"http://127.0.0.1:{srv.server_port}/", cfg.data)
-                    srv.wait_for_close()
+                    url = f"http://127.0.0.1:{srv.server_port}/"
+                    if not native_window(url, cfg.data, "edgechromium", app):
+                        open_window(url, cfg.data)
+                        srv.wait_for_close()
             finally:
                 srv.shutdown()
                 worker.join()
@@ -196,6 +468,8 @@ def check_runtime(port):
 
     if not cv2.__version__ or not rawpy.libraw_version or not tkinter.TclVersion:
         raise RuntimeError(desktop_text("无法加载图像库或文件夹选择器。"))
+    if getattr(sys, "frozen", False):       # 少了它软件也能开，但会悄悄退回浏览器窗口，打包时必须发现
+        import webview.platforms.edgechromium  # noqa: F401
     providers = onnxruntime.get_available_providers()
     if "CPUExecutionProvider" not in providers:
         raise RuntimeError(desktop_text("无法使用 CPU 推理。"))
@@ -219,7 +493,7 @@ def pick_folder(args):
     # 冻结后 exportplan 用本程序启动选择器。只接受内置指令，不执行命令行传来的代码。
     from attune.exportplan import _PICK
 
-    if len(args) != 4 or args[:2] != ["-c", _PICK]:
+    if len(args) not in (4, 5) or args[:2] != ["-c", _PICK]:
         return 1
     import tkinter as tk
     from tkinter import filedialog
@@ -228,8 +502,12 @@ def pick_folder(args):
     try:
         root.withdraw()
         root.attributes("-topmost", True)
-        path = filedialog.askdirectory(parent=root, initialdir=args[2] or None,
-                                       title=args[3], mustexist=False)
+        if args[4:]:
+            path = filedialog.askopenfilename(parent=root, initialdir=args[2] or None, title=args[3],
+                                              filetypes=[(args[4], args[4].split())])
+        else:
+            path = filedialog.askdirectory(parent=root, initialdir=args[2] or None,
+                                           title=args[3], mustexist=False)
     finally:
         root.destroy()
     # 无控制台程序的 sys.stdout 可能为空，直接写父进程传来的管道。

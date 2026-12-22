@@ -4,7 +4,7 @@
 
 ## 在打包机上构建
 
-在仓库根目录打开 PowerShell，使用已有的 64 位 Python 环境（建议 Python 3.11，带 Tcl/Tk 和项目依赖）。前两行可单独验证源码，不需要打包工具。第三行需要环境里已有 PyInstaller 6。把示例中的 Python 路径换成实际路径。
+在仓库根目录打开 PowerShell，使用已有的 64 位 Python 环境（建议 Python 3.11，带 Tcl/Tk 和项目依赖）。前两行可单独验证源码，不需要打包工具。第三行需要环境里已有 PyInstaller 6 和 pywebview。把示例中的 Python 路径换成实际路径。
 
 ~~~powershell
 .\.venv\Scripts\python.exe packaging\windows\launcher.py --self-test
@@ -21,11 +21,11 @@
 
 ## 安装与使用
 
-安装程序只为当前用户安装，无需管理员权限。程序在 `%LOCALAPPDATA%\Programs\AttunePhoto`，开始菜单有快捷方式，可另外创建桌面快捷方式。目录库、偏好、缩略图和 Edge 专用浏览器资料在 `%LOCALAPPDATA%\AttunePhoto`。升级和卸载保留这个数据目录。
+安装程序只为当前用户安装，无需管理员权限。程序在 `%LOCALAPPDATA%\Programs\AttunePhoto`，开始菜单有快捷方式，可另外创建桌面快捷方式。目录库、偏好、缩略图和窗口的浏览器资料在 `%LOCALAPPDATA%\AttunePhoto`。升级和卸载保留这个数据目录。
 
 双击同调，或直接运行 `python packaging\windows\launcher.py`。同一数据目录只启动一个服务，再次双击会提示同调已在运行。退出后系统会释放锁，无需手动删除 launcher.lock。
 
-服务只监听 127.0.0.1，优先用 8765 端口，被占用时由系统另选端口。Edge 用独立应用窗口打开，找不到或启动失败时尝试默认浏览器。关闭最后一个页面后会留 5 秒供刷新重连，等当前请求和后台任务结束后退出。启动后 60 秒仍未连上页面会提示错误。
+服务只监听 127.0.0.1，优先用 8765 端口，被占用时由系统另选端口。界面在自己的桌面窗口里（pywebview，内核是系统自带的 Edge WebView2），关窗口时可以选最小化还是退出。窗口组件用不了时退回 Edge 的应用窗口，再不行用默认浏览器；这时关闭最后一个页面后会留 5 秒供刷新重连，等当前请求和后台任务结束后退出。启动后 60 秒仍未连上页面会提示错误。
 
 ### 可选模型
 

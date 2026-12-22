@@ -121,6 +121,11 @@ class Plans:
         try:
             with self._lock:
                 d = json.loads(self.path.read_text("utf-8"))
+            # 有一项不对就整个不动：跳过它再保存，会把用户的方案悄悄弄丢
+            if not (isinstance(d, dict) and isinstance(d.get("last") or {}, dict) and isinstance(d.get("saved", []), list)
+                    and all(isinstance(s, dict) and isinstance(s.get("name"), str) and isinstance(s.get("plan") or {}, dict)
+                            for s in d.get("saved", []))):
+                raise ValueError(self.path.name)
         except FileNotFoundError:
             d = {}
         except (OSError, ValueError) as e:
@@ -165,51 +170,56 @@ try:
     r.withdraw()
     if sys.platform == 'win32':
         r.attributes('-topmost', True)
-    p = filedialog.askdirectory(parent=r, initialdir=sys.argv[1] or None, title=sys.argv[2], mustexist=False)
+    if sys.argv[3:]:
+        p = filedialog.askopenfilename(parent=r, initialdir=sys.argv[1] or None, title=sys.argv[2],
+                                       filetypes=[(sys.argv[3], sys.argv[3].split())])
+    else:
+        p = filedialog.askdirectory(parent=r, initialdir=sys.argv[1] or None, title=sys.argv[2], mustexist=False)
 finally:
     r.destroy()
 sys.stdout.buffer.write((p or '').encode('utf-8'))
 """
 
 
-def pick_folder(start: str = "") -> str:
-    """弹出系统的选择文件夹窗口（单独一个进程，不卡住服务）。取消返回空字符串。"""
+def pick_folder(start: str = "", title: str = "", files: str = "") -> str:
+    """弹出系统的选择文件夹窗口（单独一个进程，不卡住服务）。取消返回空字符串。
+    files：给了就改成选一个文件，内容是能选的类型，比如 "*.cube *.xmp"。"""
     start = start if start and os.path.isdir(start) else ""
     if sys.platform == "darwin":
-        return _pick_folder_mac(start)
+        return _pick_folder_mac(start, title or t("选择导出到哪个文件夹"), bool(files))
     # Tk 在独立进程的主线程运行，只有 Windows 接受隐藏控制台的启动参数。
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
-        r = subprocess.run([sys.executable, "-c", _PICK, start, t("选择导出到哪个文件夹")], capture_output=True, timeout=600, **options)
+        r = subprocess.run([sys.executable, "-c", _PICK, start, title or t("选择导出到哪个文件夹"), *([files] if files else [])], capture_output=True, timeout=600, **options)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(t("选择文件夹超时，可以直接粘贴路径。")) from None
+        raise RuntimeError(t("选择窗口等太久了，可以把它拖进窗口。")) from None
     except OSError:
-        raise RuntimeError(t("无法启动文件夹选择窗口，可以直接粘贴路径。")) from None
+        raise RuntimeError(t("打不开选择窗口，可以把它拖进窗口。")) from None
     if r.returncode:
-        raise RuntimeError(t("无法打开文件夹选择窗口。当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以直接粘贴路径。"))
+        raise RuntimeError(t("打不开选择窗口：当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以把它拖进窗口。"))
     # 保留路径本身的空格，只有 Windows 需要转换 Tk 返回的斜杠。
     path = r.stdout.decode("utf-8")
     return path.replace("/", "\\") if os.name == "nt" else path
 
 
-def _pick_folder_mac(start: str) -> str:
+def _pick_folder_mac(start: str, title: str, file: bool = False) -> str:
     """macOS 用系统自带的「选择文件夹」窗口（osascript），不依赖 Tk。取消返回空字符串。"""
     def quote(x):
         return '"' + x.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    script = f"POSIX path of (choose folder with prompt {quote(t('选择导出到哪个文件夹'))}"
+    script = f"POSIX path of (choose {'file' if file else 'folder'} with prompt {quote(title)}"
     if start:
         script += f" default location (POSIX file {quote(start)})"
     script += ")"
     try:
         r = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=600)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(t("选择文件夹超时，可以直接粘贴路径。")) from None
+        raise RuntimeError(t("选择窗口等太久了，可以把它拖进窗口。")) from None
     except OSError:
-        raise RuntimeError(t("无法启动文件夹选择窗口，可以直接粘贴路径。")) from None
+        raise RuntimeError(t("打不开选择窗口，可以把它拖进窗口。")) from None
     if r.returncode:
         if b"-128" in (getattr(r, "stderr", b"") or b""):          # 用户点了取消
             return ""
-        raise RuntimeError(t("无法打开文件夹选择窗口。当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以直接粘贴路径。"))
+        raise RuntimeError(t("打不开选择窗口：当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以把它拖进窗口。"))
     # osascript 在末尾加一个换行，文件夹路径以 / 结尾；路径本身的空格保留
     path = r.stdout.decode("utf-8").removesuffix("\n")
     return path[:-1] if len(path) > 1 and path.endswith("/") else path

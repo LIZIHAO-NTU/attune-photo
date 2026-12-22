@@ -5,8 +5,10 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import random
+import zipfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -43,12 +45,18 @@ class SceneBias:
     def _y(b: Bias):
         return [b.ev, b.temp, b.tint, np.log(b.contrast), np.log(b.sat)]
 
-    def fit(self, E: np.ndarray, biases: list[Bias]):
+    def fit(self, E: np.ndarray, biases: list[Bias], base: SceneBias | None = None):
+        """base：在已有的偏好上接着学，只学它还差多少。照片少的时候从头学会把以前学到的忘掉。"""
         Y = np.array([self._y(b) for b in biases], float)
+        if base is not None:
+            Y = Y - (base.med + (E - base.mu) @ base.W)
         self.med = np.median(Y, 0)
         self.mu = E.mean(0)
         X = E - self.mu
         self.W = np.linalg.solve(X.T @ X + self.lam * np.eye(X.shape[1]), X.T @ (Y - self.med))
+        if base is not None:                                 # 两个线性模型相加还是一个
+            self.med = self.med + base.med + (self.mu - base.mu) @ base.W
+            self.W = self.W + base.W
         return self
 
     def predict(self, e: np.ndarray) -> Bias:
@@ -63,10 +71,22 @@ class SceneBias:
 
     @classmethod
     def load(cls, path):
-        z = np.load(path)
+        z = np.load(io.BytesIO(Path(path).read_bytes()))       # 不占着文件，坏了也能立刻换掉
         m = cls(float(z["lam"]))
         m.med, m.mu, m.W = z["med"], z["mu"], z["W"]
         return m
+
+    @classmethod
+    def load_or_none(cls, path):
+        """还没学过，或者文件坏了（写到一半断电、磁盘出错）：都当作没学过，看图和导出照常。"""
+        try:
+            return cls.load(path)
+        except FileNotFoundError:
+            return None
+        except (ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as e:
+            from . import feedback
+            feedback.note(e, "benshe_model")
+            return None
 
 
 def collect(cat: Catalog, n=200, size=700, seed=0, log=print, card_where: str = "1", args: tuple = (), *,
@@ -94,7 +114,7 @@ def collect(cat: Catalog, n=200, size=700, seed=0, log=print, card_where: str = 
                             cam=lab_stats(cam) if cam else None))
         except Exception as e:
             log("skip", r["raw"], e)
-        if len(out) % 25 == 0 and out:
+        if len(out) % 5 == 0 and out:
             log(f"  {len(out)}/{n}")
     return out
 
@@ -189,7 +209,9 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
               card_where: str = "1", args: tuple = (), progress=None, slot=None, *, card_ids=None, final_ids=None):
     """大样本版：按画面预测「本色」偏好。K 折交叉验证 + 一小批真实渲染检验，最后用全部数据训练并存进档案。"""
     from .benshe import develop
+    from .color_learn import _model, activate, remember_samples
     from .prefs import Profile
+    from .projects import Projects
     prof = profile if isinstance(profile, Profile) else Profile(cfg.profiles, profile)
     settings = prof.require_writable()
     slot = slot or settings["active_style"]
@@ -201,6 +223,8 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
     samples = [s for s in samples if s["card_id"] in have]
     E, _ = cat.features([s["card_id"] for s in samples])
     B = [implied_bias(s["benshe"], s["final"]) for s in samples]
+    current = _model(prof, slot)
+    now = []                                              # 现在的偏好和成片的差距
     rng = np.random.default_rng(0)
     fold = rng.integers(0, folds, len(samples))
     dist = {"本色": [], "全局偏好": [], "按画面": []}
@@ -211,6 +235,8 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
         g = median_bias([B[i] for i in tr])
         for i in te:
             s = samples[i]
+            if current is not None:
+                now.append(sum(_dist(_predict_stats(s["benshe"], current.predict(E[i]).clamp(True)), s["final"]).values()))
             for name, b in (("本色", Bias()), ("全局偏好", g), ("按画面", m.predict(E[i]))):
                 dist[name].append(sum(_dist(_predict_stats(s["benshe"], b.clamp(True)), s["final"]).values()))
         for i in te[: render_n // folds]:          # 真实渲染
@@ -224,9 +250,13 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
                 真实渲染更接近比例=float(np.mean(np.array(real["按画面"]) < np.array(real["本色"]))))
     log(json.dumps(summ, ensure_ascii=False, indent=1))
     better = summ["近似·按画面"] < summ["近似·本色"] and summ["真实渲染更接近比例"] >= 0.5
+    if now:
+        summ["近似·现在的偏好"] = float(np.median(now))
+        better = better and summ["近似·按画面"] < summ["近似·现在的偏好"]
     summ["saved"] = bool(better)
-    if better:                                           # 检验下来不比默认「本色」好，就不启用
-        SceneBias().fit(E, B).save(prof.slot_dir(slot) / "benshe_scene.npz")
+    remember_samples(prof, slot, samples)
+    if better:                                           # 不比默认「本色」、不比现在的偏好更好，就不启用
+        activate(prof, slot, SceneBias().fit(E, B), cat, Projects(cfg.data))
     scoped = card_where != "1" or card_ids is not None or final_ids is not None
     out = (prof.slot_dir(slot) if scoped else cfg.reports) / "benshe_scene.json"
     with open(out, "w", encoding="utf-8") as f:

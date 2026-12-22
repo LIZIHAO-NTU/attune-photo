@@ -4,8 +4,8 @@
   LUT 风格数据太大，不能做成短码，只能用文件分享。
 - 档案文件（.paprofile，本质是 zip）：包含选片偏好、构图偏好、「本色」偏好档位和自定义风格；
   **不包含**反馈日志（那是你的操作记录，只留在本机）和任何照片。
-- 导入别人的风格 → 变成你的一个新风格；导入别人的档案 → 变成一份只读的「参考档案」。
-  都不会覆盖你已有的任何东西。
+- 导入别人的风格 → 变成你的一个新风格；和已有风格重名时先问你：另起一个名字，
+  还是替换你自己的同名风格（内置风格不能替换）。导入别人的档案 → 变成一份只读的「参考档案」。
 """
 from __future__ import annotations
 
@@ -50,24 +50,52 @@ def style_from_code(code: str) -> Style:
                  note=source("通过分享码导入"))
 
 
-def save_style(profile: Profile, style: Style) -> str:
-    """存成这个档案的一个新风格；重名就加（1）（2），从不覆盖。"""
-    import numpy as np
+def _builtin_names() -> set[str]:
     from .styles import BUILTIN, RENAMED
+    return {s.name for s in BUILTIN} | {"本色", *RENAMED}
+
+
+def _own_file(profile: Profile, name: str) -> Path | None:
+    """这个档案里叫这个名字的风格文件（删掉/隐藏的也算，名字被占着）。"""
+    p = profile.dir / "styles" / f"{_SAFE.sub('_', name)}.json"
+    return p if p.exists() else None
+
+
+def name_conflict(profile: Profile, name: str) -> str | None:
+    """名字和谁重了：'builtin'（内置风格，不能覆盖）、'mine'（自己的风格，可以覆盖）或 None。"""
+    if name in _builtin_names():
+        return "builtin"
+    p = _own_file(profile, name)
+    if p is None:
+        return None
+    return None if json.loads(p.read_text("utf-8")).get("hidden") else "mine"
+
+
+def free_name(profile: Profile, base: str) -> str:
+    """不和任何风格重名的名字：重名就加（1）（2）。"""
+    name, i = base, 1
+    while name in _builtin_names() or _own_file(profile, name):
+        name = f"{base}（{i}）"
+        i += 1
+    return name
+
+
+def save_style(profile: Profile, style: Style, overwrite: bool = False) -> str:
+    """存成这个档案的一个风格。默认重名就加（1）（2），从不覆盖；
+    overwrite=True 时用新内容替换自己的同名风格（内置风格永远不能被替换）。"""
+    import numpy as np
     with profile.lock:
         profile.require_writable()
-        taken = {s.name for s in BUILTIN} | {"本色", *RENAMED}
-        base = style.name
-        name, i = base, 1
-        while name in taken or (profile.dir / "styles" / f"{_SAFE.sub('_', name)}.json").exists():
-            name = f"{base}（{i}）"
-            i += 1
-        style.name = name
-        stem = _SAFE.sub("_", name)
+        if not (overwrite and name_conflict(profile, style.name) == "mine"):
+            style.name = free_name(profile, style.name)
+        stem = _SAFE.sub("_", style.name)
         (profile.dir / "styles" / f"{stem}.json").write_text(style.to_json(), "utf-8")
+        lut = profile.dir / "styles" / f"{stem}.lut.npy"
         if style.lut is not None:
-            np.save(profile.dir / "styles" / f"{stem}.lut.npy", style.lut)
-    return name
+            np.save(lut, style.lut)
+        elif lut.exists():
+            lut.unlink()
+    return style.name
 
 
 def load_styles(profile: Profile) -> list[Style]:
@@ -100,7 +128,7 @@ _EXPORT_SKIP = {"events.jsonl"}
 # 操作记录、导出方案（含私人文件夹、作者）、其他任何文件都不进包。
 _SHARE_GLOBS = ("heads/current.json", "heads/head-*.npz", "slots/*/*.npz", "slots/*/*.json",
                 "styles/*.json", "styles/*.lut.npy", "compose.json")
-_SHARE_SETTINGS = ("active_style", "two_layer_presets")
+_SHARE_SETTINGS = ("active_style", "slot_labels", "two_layer_presets")
 _PRIVATE_META = ("migrated_from",)
 
 
@@ -119,7 +147,7 @@ def export_profile(profile: Profile) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         s = dict(profile.settings)
-        manifest = dict(format=1, name=s.get("name", profile.name), slots=profile.slots())
+        manifest = dict(format=1, name=profile.label, slots=profile.slots())
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
         z.writestr("settings.json", json.dumps({k: s[k] for k in _SHARE_SETTINGS if k in s}, ensure_ascii=False))
         files = sorted({p for g in _SHARE_GLOBS for p in profile.dir.glob(g) if p.is_file()})
@@ -138,6 +166,7 @@ def import_profile(data: bytes, root: Path) -> Profile:
         if "manifest.json" not in names:
             raise ValueError(t("这不是有效的档案文件"))
         man = json.loads(z.read("manifest.json"))
+        src = json.loads(z.read("settings.json")) if "settings.json" in names else {}
         prof = Profile.create(root, t("{n}（参考）", n=man.get('name', t("分享的档案"))))
         try:
             _unpack(z, names, prof)
@@ -145,10 +174,7 @@ def import_profile(data: bytes, root: Path) -> Profile:
             import shutil
             shutil.rmtree(prof.dir, ignore_errors=True)      # 导入失败不留半成品
             raise
-        changes = {}
-        if "settings.json" in names:
-            src = json.loads(z.read("settings.json"))
-            changes = {k: src[k] for k in _SHARE_SETTINGS if k in src}
+        changes = {k: src[k] for k in _SHARE_SETTINGS if k in src}
         prof.update_settings(read_only=True, learning=False, imported_from=man.get("name"), **changes)
         return prof
 

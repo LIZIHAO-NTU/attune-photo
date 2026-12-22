@@ -1,6 +1,6 @@
 """Lensfun 开源镜头库：给尼康 Z 内置参数以外的镜头做校正（畸变、色差、暗角）。
 
-- 镜头库不随安装包，用户第一次用到时（调整页「未做镜头校正」旁边）点一下才下载：
+- 镜头库不随安装包，用户第一次用到时（修图页「未做镜头校正」旁边）点一下才下载：
   Lensfun 官方的数据更新地址，压缩包约 0.5 MB，数据许可 CC BY-SA 3.0。不会自己联网。
 - 只用镜头库里的数据，校正公式在这里自己实现（不带 lensfun 的程序库，安装包不变大）。
   公式和坐标约定对着 lensfunpy 1.18（开发时的参照，不随软件发布）逐点核对过（tests/test_lensdb.py）：
@@ -41,6 +41,17 @@ def use(folder: Path) -> None:
     """服务器启动时告诉镜头库放在哪（数据目录下的 lensfun）。"""
     global _FOLDER, _DB
     _FOLDER, _DB = Path(folder), None
+    _restore_old(_FOLDER)
+
+
+def _restore_old(dst: Path) -> None:
+    """换新镜头库换到一半失败了：把原来的放回去。"""
+    old = dst.with_name(dst.name + ".old")
+    if old.is_dir() and not dst.exists():
+        try:
+            old.rename(dst)
+        except OSError:
+            pass                               # 文件夹正被占用：下次启动再放
 
 
 def folder() -> Path:
@@ -98,7 +109,11 @@ def download(fetch=None) -> int:
         shutil.rmtree(old, ignore_errors=True)
         if dst.exists():
             dst.rename(old)
-        tmp.rename(dst)
+        try:
+            tmp.rename(dst)
+        except OSError:
+            _restore_old(dst)
+            raise
         shutil.rmtree(old, ignore_errors=True)
         _DB = None
         _STAMP += 1

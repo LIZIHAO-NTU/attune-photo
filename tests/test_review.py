@@ -23,7 +23,7 @@ def test_review_sections():
     assert "10 个场景" in text and "25%" in text and "更多" in text
     assert "抖动 2 张" in text
     assert "1/等效焦距" in text                   # 慢快门抖动明显更多 → 给出提示
-    assert "35mm" in text and "52mm" in text
+    assert "35mm" in text and "等效 5" not in text
     assert "最后一张的有 10 个" in text
     for bad in ("美", "丑", "好看", "分数"):
         assert bad not in text                    # 不评判美丑

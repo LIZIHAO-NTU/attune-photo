@@ -32,7 +32,8 @@ const context = vm.createContext({
         languages:{zh:'中文',en:'English'}},
       '/api/projects': {projects:[],profile:'default'},
       '/api/styles': [{name:'本色',builtin:true},{name:'高光'}],
-      '/api/profile': {profiles:['照片'],slots:['默认'],styles:[],settings:{}},
+      '/api/cache': {thumbs:0,ai:0},
+      '/api/profile': {current:'照片',profiles:['照片'],users:[{name:'照片',label:'照片',avatar:''}],slots:['默认'],styles:[],settings:{}},
     };
     return {json: async () => data[url]};
   }
@@ -61,7 +62,9 @@ async function check() {
   await profOpen();
   assert.match($('#mb').innerHTML,/aria-label="Language"/);
   assert.match($('#mb').innerHTML,/Default/);
+  await userOpen();
   assert.match($('#mb').innerHTML,/照片/);
+  await profOpen();
   assert.match($('#mb').innerHTML,/>高光</);
   closeM();
   P={id:'1',name:'曝光',items:[{id:1,name:'暖',status:'pick',group:0}],settings:{experience:'expert'},

@@ -15,7 +15,8 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=collect_dynamic_libs("rawpy") + collect_dynamic_libs("onnxruntime"),
     datas=collect_data(work),
-    hiddenimports=["cv2", "rawpy._rawpy", "onnxruntime.capi.onnxruntime_pybind11_state"],
+    hiddenimports=["cv2", "rawpy._rawpy", "onnxruntime.capi.onnxruntime_pybind11_state",
+                   "webview", "webview.platforms.edgechromium", "webview.platforms.winforms", "clr"],
     excludes=["torch", "transformers", "onnxruntime.datasets", "onnxruntime.training"],
 )
 

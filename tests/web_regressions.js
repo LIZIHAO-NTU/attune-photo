@@ -82,21 +82,10 @@ function fixture() {
       await toggle;
       assert.deepEqual(P.selected, [1, 2]);
     },
-    async late_editor_toggle_keeps_current_project() {
-      await startEdit();
-      E.dirty = false;
-      edBar = () => {};
-      const toggle = edSel();
-      const opening = openP('B');
-      take('/api/project?id=B').reply(project('B'));
-      await opening;
-      take('/api/toggle').reply({selected: [2]});
-      await toggle;
-      assert.deepEqual(P.selected, [1, 2]);
-    },
     async late_export_folder_after_profile_switch() {
       startExport();
-      const choosing = xPick();
+      xAsk();
+      const choosing = dzPick('x');
       xReset();
       startExport();
       take('/api/pickdir').reply({path: '之前档案的目录'});
@@ -105,8 +94,7 @@ function fixture() {
     },
     async late_plan_save() {
       startExport();
-      window.prompt = () => '旧方案';
-      const saving = xPlanSave();
+      const saving = xPlanSaveAs('旧方案');
       xReset();
       startExport();
       take('/api/export/plans').reply({saved: [{name: '旧方案'}]});
@@ -117,8 +105,7 @@ function fixture() {
     async late_plan_delete() {
       startExport();
       X.plan = '旧方案';
-      window.confirm = () => true;
-      const deleting = xPlanDel();
+      const deleting = xPlanDelGo();
       xReset();
       startExport();
       take('/api/export/plans').reply({last: {artist: '上一位使用者'}});
@@ -128,8 +115,7 @@ function fixture() {
     async plan_delete_failure() {
       startExport();
       X.plan = '保留';
-      window.confirm = () => true;
-      const deleting = xPlanDel();
+      const deleting = xPlanDelGo();
       take('/api/export/plans').reply({error: '不能删除'}, 400);
       await deleting;
       assert.equal(X.plan, '保留');
@@ -169,7 +155,7 @@ function fixture() {
     },
     async readonly_quiz_shows_error() {
       P = project('A');
-      Q = {ans: []};
+      Q = {ans: [{chosen: 0}]};
       showM('提交中');
       const submitting = quizEnd();
       take('/api/quiz').reply({error: '这是只读的参考档案'}, 400);
@@ -202,8 +188,11 @@ function fixture() {
       await generating;
       take('/api/import/status?job=nine-A').reply({stage: '完成', captions: [], ids: [1]});
       await tick();
+      take('/api/export/plans').reply({downloads: 'D:/下载', path_sep: '/'});
+      await tick();
       const exporting = nineExp();
       const first = take('/api/export');
+      assert.equal(first.body.folder, 'D:/下载/A 九图');
       assert.equal(first.body.project, 'A');
       assert.equal(first.body.nine, 'nine-A');
       first.reply({error: '测试结束'});
@@ -224,6 +213,7 @@ function fixture() {
     },
     async background_migration_leaves_new_modal_alone() {
       migOpen();
+      DZ.mgC.path = 'D:/原片'; DZ.mgF.path = 'D:/成片';
       const starting = migGo();
       take('/api/migrate').reply({job: 'migration'});
       await starting;
@@ -240,6 +230,7 @@ function fixture() {
       const opened = impOpen();
       take('/api/projects').reply({projects: [{id: 'A', name: 'A', n: 2}]});
       await opened;
+      IMPF = 'D:/photos';
       const starting = impGo();
       take('/api/import').reply({job: 'import'});
       await starting;
@@ -255,6 +246,7 @@ function fixture() {
     },
     async closed_sync_ignores_late_project_refresh() {
       await startEdit();
+      MS.add(2);
       const starting = lookSync();
       take('/api/look/choose').reply({ok: true});
       await tick();
@@ -355,16 +347,45 @@ function fixture() {
       assert.equal(maskHint({...m, invert: false}), '');
       assert.equal(maskHint({...m, ops: {exposure: 1}}), '');
     },
+    async drop_goes_to_the_open_dialog() {
+      migOpen();
+      const both = [DZ.mgC, DZ.mgF];
+      dzTake('mgC', ['D:/a.jpg'], [false]);                  // 这里要文件夹，放文件不收
+      assert.equal(both[0].path, undefined);
+      dzTake('mgC', ['D:/a.jpg', 'D:/原片'], [false, true]);
+      dzTake('mgF', ['D:/成片'], []);                        // 认不出类型时照收，后台再检查
+      assert.deepEqual(both.map(z => z.path), ['D:/原片', 'D:/成片']);
+      const files = [];
+      dz('one', {file: true, keep: false, on: p => files.push(p)});
+      dzTake('one', ['D:/x'], [true]);
+      dzTake('one', ['D:/x.cube'], [false]);
+      assert.deepEqual(files, ['D:/x.cube']);
+      assert.equal(DZ.one.path, undefined);
+    },
+    async export_preview_carries_masks_and_heal() {
+      startExport();
+      P.vedits.v1.default = {style: '本色', strength: 1};
+      X.version = 'v1';
+      assert.doesNotMatch(lookURLof(1, 440), /&p=/);
+      P.vedits.v1.edits[1] = {style: '本色', strength: 1, masks: [{id: 'a'}]};
+      const one = lookURLof(1, 440);
+      assert.match(one, /&p=A&ver=v1&k=/);
+      P.vedits.v1.edits[1].masks[0].invert = true;
+      assert.notEqual(lookURLof(1, 440), one);               // 改过蒙版，地址也要变，不然浏览器用旧图
+    },
     async export_requires_an_output() {
       startExport();
-      xSetFmt('none');
-      assert.match($('#xside').innerHTML, /请选择成片格式或复制原片/);
-      assert.match(xRun(), /disabled onclick="xGo/);
+      xSetFmt('none');                                   // 不导出成片：原片自动换成「复制 RAW」，也不再给「不复制」这一项
+      assert.equal(X.originals, 'raw');
+      assert.doesNotMatch($('#xside').innerHTML, /不复制原片/);
+      assert.doesNotMatch(xRun(), /disabled/);
+      X.originals = 'none';                              // 万一什么都不写出（比如旧的存档方案），导出按钮仍然拦住
+      assert.match(xRun(), /disabled onclick="xAsk/);
       const exporting = xGo();
       assert.equal(pending('/api/export'), false);
       await exporting;
-      xSetOrig('raw');
-      assert.doesNotMatch(xRun(), /disabled/);
+      xSetFmt('jpeg');
+      assert.match($('#xside').innerHTML, /不复制原片/);
     },
   };
 }

@@ -32,6 +32,8 @@ try {
     & $pythonExe -c "from importlib.metadata import distributions; import sys; sys.exit(0 if any(d.version.startswith('6.') for d in distributions(name='pyinstaller')) else 1)"
     $missing = @()
     if ($LASTEXITCODE) { $missing += "当前 Python 环境需要 PyInstaller 6，请参阅同目录的 README.md。" }
+    & $pythonExe -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('webview') and u.find_spec('clr') else 1)"
+    if ($LASTEXITCODE) { $missing += "当前 Python 环境需要 pywebview（桌面窗口），请参阅同目录的 README.md。" }
     if (-not $SkipInstaller) {
         $compiler = Find-InnoCompiler
         if (-not $compiler) {

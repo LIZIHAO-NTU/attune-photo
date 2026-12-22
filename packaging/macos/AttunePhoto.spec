@@ -20,7 +20,7 @@ a = Analysis(
     binaries=collect_dynamic_libs("rawpy") + collect_dynamic_libs("onnxruntime") + collect_dynamic_libs("pillow_heif"),
     datas=collect_data(work) + collect_data_files("certifi"),
     hiddenimports=["launcher", "cv2", "rawpy._rawpy", "onnxruntime.capi.onnxruntime_pybind11_state",
-                   "pillow_heif", "certifi"],
+                   "pillow_heif", "certifi", "webview", "webview.platforms.cocoa"],
     excludes=["torch", "transformers", "onnxruntime.datasets", "onnxruntime.training", "tkinter"],
 )
 a.binaries = [item for item in a.binaries if not excluded(item[0])]
@@ -48,8 +48,6 @@ app = BUNDLE(
         "CFBundleShortVersionString": attune.__version__,
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
-        # 界面在浏览器窗口里，本程序只是后台服务：不在程序坞里占一个不会响应的图标
-        "LSUIElement": True,
         "NSDesktopFolderUsageDescription": usage,
         "NSDocumentsFolderUsageDescription": usage,
         "NSDownloadsFolderUsageDescription": usage,

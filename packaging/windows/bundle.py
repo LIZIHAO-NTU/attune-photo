@@ -7,6 +7,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ("index.html", "app.css", "app.js", "masks.js", "heal.js", "icon.svg")
+PROXY_TOOLS = """proxy_tools (http://github.com/jtushman/proxy_tools), by Jonathan Tushman.
+The package declares the MIT License but ships no license file. The standard text of that license:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
 DIRECTML = os.environ.get("ATTUNE_BUILD_DIRECTML") == "1"
 
 
@@ -66,9 +82,15 @@ def collect_data(work):
     files.append((str(python_license()), "licenses/Python"))
     for package in ("numpy", "pillow", "opencv-python", "rawpy", runtime, "packaging", "protobuf"):
         files.extend(license_files(package))
-    for package in ("pillow-heif", "certifi"):           # 可选依赖：装了就一起带上许可证
+    # 可选依赖和桌面窗口用到的包：装了就一起带上许可证
+    for package in ("pillow-heif", "certifi", "pywebview", "pythonnet", "clr_loader", "cffi", "pycparser", "bottle",
+                    "typing_extensions"):
         if any(metadata.distributions(name=package)):
             files.extend(license_files(package))
+    if any(metadata.distributions(name="proxy_tools")):  # 这个包没附许可证正文，只在说明里写了 MIT
+        note = Path(work) / "proxy_tools-LICENSE.txt"
+        note.write_text(PROXY_TOOLS, encoding="utf-8")
+        files.append((str(note), "licenses/proxy_tools"))
     if DIRECTML:
         marker = Path(work) / "directml.enabled"
         marker.write_text(runtime, encoding="utf-8")

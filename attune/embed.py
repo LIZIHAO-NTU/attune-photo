@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image
@@ -16,6 +15,7 @@ from PIL import Image
 from .i18n import t
 from .catalog import Catalog
 from .imageio import load_preview
+from .jobs import pool
 from .tech import measure
 
 FEATURE_VERSION = "siglip-so400m-384-v1+tech-v1"
@@ -97,7 +97,7 @@ def extract(cat: Catalog, emb: Embedder, where="1", args=(), batch=8, workers=6,
             progress(done, len(rows))
 
     from collections import deque
-    with ThreadPoolExecutor(workers) as ex:
+    with pool(workers) as ex:
         # 限量预取：最多同时解码 workers*4 张，避免一次把所有图片读进内存
         pending = deque()
         it = iter(rows)

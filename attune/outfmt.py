@@ -22,7 +22,7 @@ from .exportfiles import atomic_output
 # key: (名字, 扩展名, 说明)
 FORMATS = {
     "jpeg": ("JPEG", ".jpg", source("通用：发朋友圈、给客户、上传图库都可以")),
-    "tiff16": (source("TIFF 16 位"), ".tif", source("给 Photoshop 等软件继续修图：色彩过渡最细，文件很大")),
+    "tiff16": (source("TIFF 16 位"), ".tif", source("给别的软件继续修图：色彩过渡最细，文件很大")),
     "tiff8": (source("TIFF 8 位"), ".tif", source("无损，给印刷厂或老软件")),
     "png": ("PNG", ".png", source("无损，适合网页和设计稿")),
     "webp": ("WebP", ".webp", source("网页用：同样清晰，比 JPEG 小三成左右")),

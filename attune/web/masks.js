@@ -78,7 +78,7 @@ function maskAdd(kind){const m=curM();if(!m)return maskNew(kind);if(m.parts.leng
  const p=newPart(kind,E.madd||'add');m.parts.push(p);partPick(p,true);maskDone()}
 function maskPick(id){E.mk=E.mk===id?'':id;const m=curM();E.mp=m&&m.parts.length?m.parts[m.parts.length-1].id:'';E.madd='';E.mdraw='';edPanel();maskAfter()}
 // inv：复制并反选（选了天空，复制一份反过来就是地面；新的那份滑块清零，方便单独调）
-function maskCopy(inv){const m=curM(),c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=maskName(m)+(inv?t("（反选）"):t("（副本）"));c.parts.forEach(p=>p.id=uid());
+function maskCopy(inv){if(E.m.length>=20)return modal(`<p>${t("一张照片最多 20 个蒙版。")}</p>`);const m=curM(),c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=maskName(m)+(inv?t("（反选）"):t("（副本）"));c.parts.forEach(p=>p.id=uid());
  if(inv){c.invert=!m.invert;c.ops={}}
  E.m.splice(E.m.indexOf(m)+1,0,c);E.mk=c.id;E.mp=c.parts.length?c.parts[0].id:'';maskDone()}
 function maskDel(id){E.m=E.m.filter(m=>m.id!==id);if(E.mk===id){E.mk='';E.mp=''}maskDone()}
@@ -88,11 +88,11 @@ function partDel(id){const m=curM();m.parts=m.parts.filter(p=>p.id!==id);if(E.mp
 function maskRename(id){const b=document.querySelector(`[data-focus="mask-${id}"]`),m=E.m.find(x=>x.id===id);if(!b||!m)return;
  const i=document.createElement('input');i.value=maskName(m);i.className='mname';i.maxLength=40;i.setAttribute('aria-label',t("蒙版名字"));let done=false;
  const fin=ok=>{if(done)return;done=true;const v=i.value.trim();if(ok&&v!==maskName(m))maskSet(m,'name',v);else edPanel()};
- i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter')fin(true);if(e.key==='Escape')fin(false)};i.onblur=()=>fin(true);b.replaceWith(i);i.focus();i.select()}
+ i.onkeydown=e=>{e.stopPropagation();if(ime(e))return;if(e.key==='Enter')fin(true);if(e.key==='Escape')fin(false)};i.onblur=()=>fin(true);b.replaceWith(i);i.focus();i.select()}
 // 蒙版名字上点右键（或键盘的菜单键 / Shift+F10）：和 Lightroom 一样，常用操作都在这里
 function maskMenu(e,id){const m=E.m.find(x=>x.id===id);if(!m)return;const i=E.m.indexOf(m);
  const sel=f=>()=>{E.mk=id;E.mp=m.parts.length?m.parts[m.parts.length-1].id:'';f()};
- popMenu(e,[[t("改名"),()=>maskRename(id)],[t("复制"),sel(()=>maskCopy())],[t("复制并反选"),sel(()=>maskCopy(true))],
+ ctxMenu(e,[[t("改名"),()=>maskRename(id)],[t("复制"),sel(()=>maskCopy())],[t("复制并反选"),sel(()=>maskCopy(true))],
   [m.invert?t("取消整个反选"):t("整个反选"),()=>maskSet(m,'invert',!m.invert)],[m.on?t("隐藏"):t("显示"),()=>maskSet(m,'on',!m.on)],'-',
   [t("上移"),sel(()=>maskMove(-1)),i>0],[t("下移"),sel(()=>maskMove(1)),i<E.m.length-1],'-',[t("删除"),()=>maskDel(id)]])}
 function maskSet(o,k,v,live){o[k]=v;if(live){const el=$('#mv_'+k);if(el)el.textContent=Math.round(v*100);changed()}else maskDone()}
@@ -157,7 +157,8 @@ function handleMove(p,h,o,x,y,dx,dy){const {W,H}=geo(),L=Math.max(W,H);
  if(h==='y')p.ry=Math.min(3,Math.max(.01,Math.abs(v*Math.cos(r)-u*Math.sin(r))/L));
  if(h==='r')p.angle=((Math.atan2(v,u)*180/Math.PI+90+540)%360)-180}
 function mcanClear(){const c=$('#mcan');if(c&&!MDRAG)c.width=c.width}
-function drag(move,up){MDRAG={};const mv=e=>move(e),end=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);MDRAG=null;up()};
+// 按着没松手时换了照片：这一笔作废，不能画到另一张上
+function drag(move,up){MDRAG={};const e0=E,mv=e=>{if(E===e0)move(e)},end=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);MDRAG=null;if(E===e0)up();else mcanClear()};
  addEventListener('pointermove',mv);addEventListener('pointerup',end);addEventListener('pointercancel',end)}
 // 蒙版工具下，照片上的按下动作；返回 false 表示交给平移
 function maskDown(e){const p=curP();if(!p||MSPACE||!Z.W)return false;

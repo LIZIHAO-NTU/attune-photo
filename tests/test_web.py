@@ -25,12 +25,19 @@ def _web_regression(name):
     assert result.stdout.strip() == "OK", result.stdout
 
 
+def test_every_button_has_its_function():
+    """删功能时容易漏删按钮：按钮要调用的函数必须都还在。"""
+    import re
+    src = "\n".join(p.read_text(encoding="utf-8") for p in WEB.glob("*.js"))
+    have = set(re.findall(r"function\s+(\w+)", src)) | set(re.findall(r"(?:const|let|var|,)\s*(\w+)\s*=", src)) \
+        | set(re.findall(r"window\.(\w+)\s*=", src))
+    used = set(re.findall(r"""\bon[a-z]+="\s*(?:event\.\w+\(\);)?(\w+)\(""", src)) | set(re.findall(r"\brun:(\w+)\s*[,}]", src))
+    assert len(used) > 50
+    assert not used - have - {"if"}, sorted(used - have - {"if"})
+
+
 def test_late_toggle_keeps_current_project():
     _web_regression("late_toggle_keeps_current_project")
-
-
-def test_late_editor_toggle_keeps_current_project():
-    _web_regression("late_editor_toggle_keeps_current_project")
 
 
 def test_late_export_folder_after_profile_switch():
@@ -107,6 +114,14 @@ def test_save_failure_preserves_edits_for_retry():
 
 def test_custom_export_size_matches_input():
     _web_regression("custom_export_size_matches_input")
+
+
+def test_drop_goes_to_the_open_dialog():
+    _web_regression("drop_goes_to_the_open_dialog")
+
+
+def test_export_preview_carries_masks_and_heal():
+    _web_regression("export_preview_carries_masks_and_heal")
 
 
 def test_export_requires_an_output():

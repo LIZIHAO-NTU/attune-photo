@@ -121,16 +121,16 @@ def test_pick_folder_platform_and_failures():
         raise OSError
 
     with _patch(subprocess, run=timeout):
-        _assert_picker_error("超时")
+        _assert_picker_error("等太久")
     with _patch(subprocess, run=no_process):
-        _assert_picker_error("无法启动")
+        _assert_picker_error("打不开")
 
 
 def _assert_picker_error(message):
     try:
         exportplan.pick_folder()
     except RuntimeError as e:
-        assert message in str(e) and "粘贴路径" in str(e)
+        assert message in str(e) and "拖进窗口" in str(e)
     else:
         raise AssertionError("文件夹选择失败应有中文提示")
 

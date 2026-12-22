@@ -1,7 +1,8 @@
 """风格偏好：只学「什么样的画面你会选哪个风格、多浓」，不改变风格本身。
 
 做法很简单：在你过去选过风格的照片里，找和这张最像的几张（图像特征余弦相似度），
-按相似度加权投票。少于 3 次选择时不给建议（不假装懂你）。
+按相似度加权投票。少于 3 次选择时不给建议；真正像的（相似度 ≥ 0.75）不到 2 张也不给（不假装懂你）。
+0.75 的来历：同一次拍摄里前后两张的相似度中位数约 0.89，随便挑两张照片只有约 4% 能到 0.75。
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ import numpy as np
 from .styles import RENAMED
 
 MIN_CHOICES = 3
+SIMILAR = 0.75       # 算「类似的画面」的最低相似度
+MIN_SIMILAR = 2      # 至少这么多张类似的，才说「你常用」
 
 
 def choices(events: list[dict]) -> list[dict]:
@@ -33,7 +36,10 @@ def suggest(e: np.ndarray, past_E: np.ndarray, past: list[dict], k: int = 7) -> 
         return []
     sim = past_E @ e
     idx = np.argsort(-sim)[:k]
-    w = np.clip(sim[idx], 0, None) ** 2
+    idx = idx[sim[idx] >= SIMILAR]
+    if len(idx) < MIN_SIMILAR:
+        return []
+    w = sim[idx] ** 2
     if w.sum() <= 0:
         return []
     vote, stren = defaultdict(float), defaultdict(list)

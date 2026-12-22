@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
 import io
 import sys
@@ -31,8 +31,8 @@ from . import versions as V
 from .i18n import source, t
 from .exportfiles import atomic_output
 from .exportplan import long_side
-from .jobs import Job
-from .imageio import _raw_thumb, parse_shot_time
+from .jobs import Cancelled, Job
+from .imageio import OriginalError, _raw_thumb, parse_shot_time
 from .style_pref import choices
 from .styles import apply
 from .xmp import sidecar_path, write_rating
@@ -106,8 +106,13 @@ def _reserve(folder: Path, stem: str, extensions: list[str], with_xmp: bool):
 
 
 def _copy_to(src: Path, dst: Path):
+    from .imageio import check_original
     with atomic_output(dst, ".part") as tmp:
-        shutil.copy2(src, tmp)
+        try:
+            shutil.copy2(src, tmp)
+        except OSError:
+            check_original(src)            # 复制到一半原片的硬盘掉了，不是导出的地方有问题
+            raise
         # Windows 的只读属性会阻止写入旁车和失败回滚。只改导出目录里的临时副本。
         if os.name == "nt" and not tmp.stat().st_mode & stat.S_IWRITE:
             tmp.chmod(stat.S_IWRITE)
@@ -164,6 +169,13 @@ def free_memory() -> float:
 OUTPUT_SHARPEN_MASK = 0.3
 
 
+def _has_data(path) -> bool:
+    try:
+        return os.stat(path).st_size > 0
+    except OSError:
+        return False
+
+
 def _pixels(row) -> float:
     """目录里记的像素数；没记（老目录、读不到）按 0 算，也就是按普通照片估内存。"""
     try:
@@ -172,9 +184,17 @@ def _pixels(row) -> float:
         return 0.0
 
 
+def _no_memory(e: Exception) -> bool:
+    return isinstance(e, MemoryError) or "Insufficient memory" in str(e)      # OpenCV 报的是它自己的错误
+
+
 def write_error(e: Exception) -> str:
     """写文件出错时说人话：为什么、怎么办。认不出的原样给出。"""
     import errno
+    if isinstance(e, OriginalError):
+        return str(e)                       # 是原片的问题，不是导出文件夹的问题
+    if _no_memory(e):
+        return t("内存不够了。关掉一些别的程序再导出；已经写好的照片都保留着。")
     win = getattr(e, "winerror", None)
     if isinstance(e, PermissionError) or win == 5:
         return t("没有权限写进这个文件夹（系统文件夹、写保护的存储卡都会这样）。换一个文件夹，比如「下载」或「图片」。")
@@ -223,7 +243,9 @@ class ExportJob(Job):
         self.orig_dir = self.folder / t("原片/") if both else self.folder
         self.state = dict(stage=source("排队中"), done=0, total=0, error=None, folder=str(self.folder))
         self.failed = []             # 读不出来、跳过的照片
+        self.kept = 0                # 真的导出了几张
         self.lost = []               # 有蒙版没识别出来的照片
+        self.on_done = None          # 导出成功后做的事（学习偏好）
         super().__init__()
 
     def _name(self, k: int, r: dict, ov: dict, rec: dict) -> str:
@@ -305,7 +327,11 @@ class ExportJob(Job):
         return x
 
     def _copy_originals(self, r, rating, crop):
+        """返回 (复制了几个, 有没有读不到的)。"""
         files = [r["raw"], r["jpg"]] if self.originals == "all" else [r["raw"] or r["jpg"]]
+        files = [f for f in files if f]
+        good = [f for f in files if _has_data(f)]
+        bad, files = len(good) < len(files), good
         # 同目录同名的 RAW 和 JPG 共用一个旁车，也要一起避重。
         groups = {}
         for src in map(Path, filter(None, files)):
@@ -322,8 +348,12 @@ class ExportJob(Job):
                 if existing:
                     _copy_to(side, dst)
                 if self.xmp:
-                    write_rating(dst, rating, "Green", crop=crop, new=not existing)
-        return copied
+                    try:
+                        write_rating(dst, rating, "Green", crop=crop, new=not existing)
+                    except (ValueError, UnicodeError):
+                        if not existing:
+                            raise                  # 原片旁边的 .xmp 本来就是坏的：照原样复制，不往里写
+        return copied, bad
 
     def _workers(self, pixels: float = 0) -> int:
         """同时处理几张：看空闲内存和处理器，宁可慢一点也不把电脑拖卡。
@@ -350,12 +380,19 @@ class ExportJob(Job):
                     if not waiting:
                         return
                     sid, ov, geo, f = waiting.popleft()
-                    yield sid, ov, geo, f.result
+                    yield sid, ov, geo, f
             finally:
                 for w in waiting:
                     w[3].cancel()
 
+    def _result(self, f):
+        """等这张渲染完；等的时候也能取消。"""
+        while not wait([f], 0.25).done:
+            self.check_cancel()
+        return f.result()
+
     def _run(self):
+        rendered, sent, logged = None, [], False
         try:
             app = self.app
             rec = app.projects.get(self.pid)
@@ -375,8 +412,11 @@ class ExportJob(Job):
                 self.orig_dir.mkdir(parents=True, exist_ok=True)
             sizes, copied = [], 0
             ext = outfmt.FORMATS[self.fmt][1] if self.fmt != "none" else ""
-            jobs = []
+            jobs, memory = [], False
             for sid in sel:
+                if sid not in rows:           # 照片库里没有这张了（库换过、坏过）：跳过，别的照常
+                    self.failed.append(f"#{sid}")
+                    continue
                 ov = self.overrides.get(sid, {})
                 # 成片和原片旁车共用所选版本的裁剪。九图有自己的调整，不套用版本裁剪。
                 geo = None
@@ -389,7 +429,9 @@ class ExportJob(Job):
                 else:
                     edit = style_of.get(sid)  # 老项目按调色记录导出
                 jobs.append((sid, ov, edit, geo))
-            for k, (sid, ov, geo, done) in enumerate(self._rendered(jobs, rows)):
+            rendered = self._rendered(jobs, rows)
+            for k, (sid, ov, geo, done) in enumerate(rendered):
+                self.check_cancel()
                 r = rows[sid]
                 aspect = None
                 old = r["rating"] if "rating" in r.keys() else None        # 原片旁 .xmp 里已有的星级
@@ -397,20 +439,33 @@ class ExportJob(Job):
                 rating = rating or (4 if picks.get(sid, {}).get("status") == "pick" else 3)   # 清掉星级的和界面一样，不再用原片的
                 if self.fmt != "none":
                     try:
-                        x, aspect = done()
-                    except (OSError, ValueError, RuntimeError, SyntaxError) as e:   # 这张读不了：跳过，别的照常
+                        x, aspect = self._result(done)
+                    except Cancelled:
+                        raise
+                    except Exception as e:             # 这张读不了、内存不够：跳过，别的照常
                         feedback.note(e, "export")
+                        memory |= _no_memory(e)
+                        self.failed.append(r["stem"])
+                        self.state.update(done=k + 1)
+                        continue
+                    self.check_cancel()                # 等它渲染的时候点了取消
+                    name = self._name(k, r, ov, rec)
+                    rate = self.xmp and self.originals == "none"
+                    try:
+                        with _reserve(self.out_dir, name, [ext], rate) as (photos, side):
+                            outfmt.save(x, photos[0], self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
+                                        self.artist, self.copyright)
+                            if rate:
+                                write_rating(side, rating, "Green", new=True)
+                    except Exception as e:
+                        if not _no_memory(e):      # 磁盘满了、盘掉了：后面的也写不进去，停下来说清楚
+                            raise
+                        feedback.note(e, "export")
+                        memory = True
                         self.failed.append(r["stem"])
                         self.state.update(done=k + 1)
                         continue
                     sizes.append((x.shape[1], x.shape[0]))
-                    name = self._name(k, r, ov, rec)
-                    rate = self.xmp and self.originals == "none"
-                    with _reserve(self.out_dir, name, [ext], rate) as (photos, side):
-                        outfmt.save(x, photos[0], self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
-                                    self.artist, self.copyright)
-                        if rate:
-                            write_rating(side, rating, "Green", new=True)
                 if self.originals != "none":
                     crop = geo if self.xmp else None
                     if crop and crop["angle"]:
@@ -420,17 +475,45 @@ class ExportJob(Job):
                             w, h = row.get("width"), row.get("height")
                             aspect = w / h if w and h else self._preview_aspect(sid)
                         crop = dict(crop, aspect=aspect)
-                    copied += self._copy_originals(r, rating, crop)
+                    try:
+                        n, bad = self._copy_originals(r, rating, crop)
+                    except OriginalError:
+                        n, bad = 0, True
+                    copied += n
+                    if bad:
+                        self.failed.append(r["stem"])
+                    if not n and self.fmt == "none":
+                        self.state.update(done=k + 1)
+                        continue
+                self.kept += 1
+                sent.append(sid)
                 self.state.update(done=k + 1)
             if sizes:
                 longs = sorted(max(s) for s in sizes)
                 self.state.update(long_side=[longs[0], longs[-1]])
-            if self.failed and len(self.failed) == len(sel):
+            if self.failed and not self.kept:
+                if memory:
+                    raise MemoryError()
                 raise ValueError(t("这些照片都读不出来，请确认原片所在的磁盘已连接"))
-            self.state.update(failed=self.failed[:10], failed_total=len(self.failed))
+            self.state.update(failed=self.failed[:10], failed_total=len(self.failed), saved=self.kept,
+                              low_memory=memory)
             self.state.update(copied=copied, mask_lost=self.lost[:10], mask_lost_total=len(self.lost))
-            app.profile.log("export", project=self.pid, n=len(sel) - len(self.failed), fmt=self.fmt, originals=self.originals)
+            app.profile.log("export", project=self.pid, n=self.kept, fmt=self.fmt, originals=self.originals,
+                            shots=[int(i) for i in sent])
+            logged = True
+            if self.on_done:
+                self.on_done(app, rec, sent, self)
             self.state.update(stage=source("完成"))
+        except Cancelled:               # 已经写好的照片留着，正在写的那张也是写完才停
+            self.state.update(stage=source("已取消"), saved=self.kept)
         except Exception as e:
             feedback.note(e, "export")
             self.state.update(stage=source("出错"), error=write_error(e))
+        finally:
+            if rendered is not None:
+                rendered.close()        # 还没开始渲染的不再做
+            if sent and not logged:     # 停在半路：已经给出去的那几张，以后「本色」学了新的也不能变
+                try:
+                    self.app.profile.log("export_partial", project=self.pid, shots=[int(i) for i in sent])
+                except OSError:
+                    pass

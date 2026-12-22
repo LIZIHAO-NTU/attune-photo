@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from .i18n import source, t
-from .jobs import Job
+from .jobs import Cancelled, Job
 
 GAP = 6.0           # 相邻两张最多隔几秒
 MAX_FRAMES = 12
@@ -450,9 +450,11 @@ class PanoJob(Job):
         super().__init__()
 
     def _run(self):
-        from .jobs import HEAVY
-        with HEAVY:
-            self._work()
+        try:
+            with self.heavy():
+                self._work()
+        except Cancelled:
+            self.state.update(stage=source("已取消"))
 
     def load(self) -> list:
         """每个机位一张线性图。"""
@@ -461,7 +463,7 @@ class PanoJob(Job):
         out = []
         for r in self.rows:
             out.append(decode_linear(r["raw"] or r["jpg"], size)[0])
-            self.state.update(done=self.state["done"] + 1)
+            self.tick(done=self.state["done"] + 1)
         return out
 
     def _work(self):
@@ -469,7 +471,7 @@ class PanoJob(Job):
         from .i18n import source
         try:
             n = len(self.rows)
-            self.state.update(stage=source("读取照片"))
+            self.tick(stage=source("读取照片"))
             lin = self.load()
             units = len(lin)                      # HDR 全景：每个位置算一张
             # 几张一起缩到不过曝，高光细节留着，之后「本色」会自动把亮度调回来
@@ -477,15 +479,17 @@ class PanoJob(Job):
             k = np.float32(min(1.0, 1 / max(top, 1e-6)))
             imgs = [linear_to_srgb(np.clip(x * k, 0, 1)) for x in lin]
             del lin
-            self.state.update(stage=source("对齐和拼接"))
-            pano, used = stitch(imgs, progress=lambda: self.state.update(done=min(self.state["total"] - 1, self.state["done"] + 1)),
+            self.tick(stage=source("对齐和拼接"))
+            pano, used = stitch(imgs, progress=lambda: self.tick(done=min(self.state["total"] - 1, self.state["done"] + 1)),
                                 fill=self.fill)
             del imgs
-            self.state.update(stage=source("放进项目"))
+            self.tick(stage=source("放进项目"))
             sid, path = store_merged(self.app, self.pid, pano, self.prefix, self.rows[0], n, self.tag)
             h, w = pano.shape[:2]
             self.state.update(stage=source("完成"), shot=sid, used=used, n=units, width=w, height=h, file=path.name,
                               done=self.state["total"])
+        except Cancelled:
+            raise
         except Exception as e:
             from . import feedback
             if not isinstance(e, StitchError):
@@ -514,7 +518,7 @@ class HdrPanoJob(PanoJob):
         out = []
         for g in self.groups:
             lin = [decode_linear(r["raw"] or r["jpg"], size)[0] for r in g]
-            self.state.update(done=self.state["done"] + len(g))
+            self.tick(done=self.state["done"] + len(g))
             evs = [_ev(r) for r in g]
             gains = [2 ** e for e in evs] if all(e is not None for e in evs) else None
             lin, keep = align(lin)

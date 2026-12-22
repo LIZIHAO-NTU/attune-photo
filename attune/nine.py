@@ -15,7 +15,7 @@ from PIL import Image
 from .i18n import language, month_name, source, t
 from .compose import saliency
 from .imageio import parse_shot_time
-from .jobs import Job
+from .jobs import Cancelled, Job
 
 
 def _similarity_stats(En: np.ndarray) -> tuple[float, float]:
@@ -134,9 +134,11 @@ class NineJob(Job):
 
     def __init__(self, app, pid: str, n: int = 9, unify_tone: bool = True, style: str = "本色",
                  strength: float = 1.0):
+        from . import color_learn
         from .server import job_app
         self.app, self.pid, self.n = job_app(app), pid, max(1, min(int(n), 9))
         self.profile_name = self.app.profile.name
+        self.base = color_learn.stamp(self.app.profile, self.app.active_slot())       # 预览用的是哪一份「本色」偏好
         self.unify_tone, self.style, self.strength = unify_tone, style, float(strength)
         self.state = dict(stage=source("挑选"), done=0, total=self.n, error=None)
         self.preview: bytes | None = None
@@ -154,6 +156,9 @@ class NineJob(Job):
                 sel + [i for i, p in picks.items() if p["status"] in ("pick", "near")]))
             if not pool:
                 raise ValueError(t("这个项目里还没有选中的照片"))
+            pool = [i for i in pool if not app.missing(i)]      # 原片不在的渲染不了，也导不出来；选片页已经提示过
+            if not pool:
+                raise ValueError(t("原片找不到了（移动硬盘没插上，或者文件被移走了）"))
             with app.cat.lock:
                 meta = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, pool))})")}
                 if len(pool) > self.n:
@@ -165,11 +170,11 @@ class NineJob(Job):
                 scores = np.array([picks.get(i, {}).get("score", 0.0) for i in pool], float)
                 groups = [picks.get(i, {}).get("group", -1 - k) for k, i in enumerate(pool)]
                 ids = select(pool, E, scores, groups, self.n)
-            self.state.update(stage=source("渲染"), total=len(ids))
+            self.tick(stage=source("渲染"), total=len(ids))
             imgs = {}
             for k, sid in enumerate(ids):
                 imgs[sid] = app.base_render(sid, 900)
-                self.state.update(done=k + 1)
+                self.tick(done=k + 1)
             tones = {i: tone(imgs[i]) for i in ids}
             deltas = dict(zip(ids, unify_deltas([tones[i] for i in ids]))) if self.unify_tone else \
                 {i: np.zeros(3) for i in ids}
@@ -185,6 +190,8 @@ class NineJob(Job):
             self.state.update(stage=source("完成"), ids=order, deltas={str(i): [float(v) for v in deltas[i]] for i in order},
                               captions=captions([meta[i]["shot_time"] or "" for i in order],
                                                 [tone(x) for x in shown], len(order)))
+        except Cancelled:
+            self.state.update(stage=source("已取消"))
         except Exception as e:
             from . import feedback
             feedback.note(e, "nine")

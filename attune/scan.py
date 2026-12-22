@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import UnidentifiedImageError
@@ -13,8 +12,9 @@ from . import imageio
 from .i18n import source
 from .catalog import Catalog, file_stamp
 from .imageio import IMG_EXT, JPG_EXT, RAW_EXT
+from .jobs import pool
 
-_RATING = re.compile(rb'xmp:Rating(?:="|>)(-?\d)')
+_RATING = re.compile(rb'xmp:Rating(?:\s*=\s*["\']|>\s*)(-?\d)')
 
 
 def _shot_key(p: Path) -> str:
@@ -33,11 +33,11 @@ def _xmp_rating(p: Path) -> int | None:
         return None
 
 
-def collect(root: Path, skip=lambda p: False, on_skip=None) -> dict[str, dict]:
-    """把同一文件夹下同名的 JPG / RAW / XMP / ACR 合成一次拍摄。"""
+def collect(root: Path, skip=lambda p: False, recursive: bool = True) -> dict[str, dict]:
+    """把同一文件夹下同名的 JPG / RAW / XMP / ACR 合成一次拍摄。recursive=False 时只看这一层。"""
     shots: dict[str, dict] = defaultdict(dict)
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")] if recursive else []
         for fn in filenames:
             if fn.startswith(".") or fn.lower() in {"thumbs.db", "desktop.ini"}:
                 continue
@@ -56,12 +56,8 @@ def collect(root: Path, skip=lambda p: False, on_skip=None) -> dict[str, dict]:
                 shots[k]["xmp"] = p
             elif ext == ".acr":
                 shots[k]["acr"] = p
-    photos = {k: v for k, v in shots.items() if "jpg" in v or "raw" in v}
-    if on_skip:
-        for k, v in shots.items():
-            if k not in photos and "xmp" in v:
-                on_skip(v["xmp"], source("只有 XMP，没找到同名照片"))
-    return photos
+    # 照片删掉后 Lightroom 常留下孤零零的 .xmp。它不是照片，不算「读不了」，不用告诉用户
+    return {k: v for k, v in shots.items() if "jpg" in v or "raw" in v}
 
 
 def _photo_stat(path: Path, allow_empty: bool = False):
@@ -94,9 +90,9 @@ def _read_photo(path: Path, paired: bool = False):
 
 def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p: False, workers: int = 8,
          log=print, *, on_skip=None, readable_keys: list[str] | None = None,
-         readable_ids: list[int] | None = None, progress=None) -> int:
+         readable_ids: list[int] | None = None, progress=None, recursive: bool = True) -> int:
     root = Path(root)
-    shots = collect(root, skip, on_skip)
+    shots = collect(root, skip, recursive)
     known = cat.known()
     upgrade = []
 
@@ -199,7 +195,7 @@ def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p
         return k, old, main, rec, main_changed, issues
 
     n = 0
-    with ThreadPoolExecutor(workers) as ex:
+    with pool(workers) as ex:
         for i, (k, old, main, rec, main_changed, issues) in enumerate(ex.map(work, todo), 1):
             if progress:
                 progress(i, len(todo))

@@ -1,4 +1,5 @@
-"""同调 macOS 桌面入口。启动本机服务，用 Chrome / Edge 的应用窗口（没有就用默认浏览器）显示界面。
+"""同调 macOS 桌面入口。启动本机服务，用桌面窗口（pywebview，系统自带的 WebKit）显示界面，
+用不了时退回 Chrome / Edge 的应用窗口或默认浏览器。
 
 和 Windows 版共用本机服务、窗口长连接和退出逻辑（packaging/windows/launcher.py），这里只放 macOS 自己的部分：
 数据目录、系统语言、单实例锁、提示框、打开窗口、证书和自检。
@@ -116,8 +117,10 @@ def run(cfg, self_test=False):
                 if self_test:
                     check_runtime(srv.server_port)
                 else:
-                    open_window(f"http://127.0.0.1:{srv.server_port}/", cfg.data)
-                    srv.wait_for_close()
+                    url = f"http://127.0.0.1:{srv.server_port}/"
+                    if not common.native_window(url, cfg.data, "cocoa", app):
+                        open_window(url, cfg.data)
+                        srv.wait_for_close()
             finally:
                 srv.shutdown()
                 worker.join()

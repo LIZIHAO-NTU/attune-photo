@@ -126,7 +126,9 @@ class Catalog:
             part = ids[i:i + 900]
             q = f"SELECT id,emb,tech FROM features WHERE id IN ({','.join('?' * len(part))})"
             rows.update({r["id"]: r for r in self.db.execute(q, part)})
-        E = np.stack([np.frombuffer(rows[i]["emb"], "float16").astype("float32") for i in ids])
+        vec = [np.frombuffer(rows[i]["emb"], "float16").astype("float32") for i in ids]
+        d = max(map(len, vec))                # 读不出来的照片没有特征，按全 0 算
+        E = np.stack([v if len(v) == d else np.zeros(d, "float32") for v in vec])
         E /= np.maximum(np.linalg.norm(E, axis=1, keepdims=True), 1e-6)
         return E, [rows[i]["tech"] for i in ids]
 

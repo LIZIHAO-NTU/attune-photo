@@ -14,7 +14,7 @@ import numpy as np
 from .i18n import source, t
 from .catalog import Catalog, id_scope
 from .importer import _embedder, check_folder
-from .jobs import Job
+from .jobs import Cancelled, Job
 from .scan import scan
 
 MIN_KEPT = 30          # 至少要有这么多张「留下的」才训练
@@ -42,28 +42,29 @@ class MigrateJob(Job):
             card_ids, final_ids = [], []
             scope = dict(card_ids=card_ids, final_ids=final_ids)
             with closing(Catalog(cfg.catalog)) as cat:
-                self.state.update(stage=source("读取原片"), done=0, total=0)
+                self.tick(stage=source("读取原片"), done=0, total=0)
                 scan(cat, self.cards, "card", tag_of=lambda p: self.tag, log=quiet, readable_ids=card_ids,
-                     progress=lambda d, t: self.state.update(done=d, total=t))
-                self.state.update(stage=source("读取成片"), done=0, total=0)
+                     progress=lambda d, t: self.tick(done=d, total=t))
+                self.tick(stage=source("读取成片"), done=0, total=0)
                 scan(cat, self.finals, "final", tag_of=lambda p: f"迁移成片:{self.finals}", log=quiet,
-                     readable_ids=final_ids, progress=lambda d, t: self.state.update(done=d, total=t))
+                     readable_ids=final_ids, progress=lambda d, t: self.tick(done=d, total=t))
                 res = dict(cards=len(card_ids), finals=len(final_ids))
                 if not card_ids or not final_ids:
                     raise ValueError(t("{kind}文件夹里没有找到可读取的照片（支持 JPG / HEIC / 常见 RAW）", kind=t("原片") if not card_ids else t("成片")))
-                self.state.update(stage=source("分析画面"), done=0, total=0)
+                self.tick(stage=source("分析画面"), done=0, total=0)
                 from .embed import extract
                 where, args = id_scope("s.id", card_ids + final_ids)
                 extract(cat, _embedder(cfg), where, args, log=quiet,
-                        progress=lambda d, t: self.state.update(done=d, total=t))
-                self.state.update(stage=source("配对原片和成片"), done=0, total=0)
+                        progress=lambda d, t: self.tick(done=d, total=t))
+                self.tick(stage=source("配对原片和成片"), done=0, total=0)
                 from .history import pair
                 res["matched"] = pair(cat, log=quiet, **scope)["paired_cards"]
-                self.state.update(stage=source("学习选片偏好"))
+                self.tick(stage=source("学习选片偏好"))
                 self._learn_head(cat, res, scope)
+            self.state.update(head=res["head"])       # 之后再取消，学好的选片偏好也已经生效，要告诉用户
 
             if self.learn_color and res["matched"]:
-                self.state.update(stage=source("学习「本色」偏好（较慢）"), done=0, total=0)
+                self.tick(stage=source("学习「本色」偏好（较慢）"), done=0, total=0)
                 from .benshe_learn import scene_run
                 try:
                     with closing(Catalog(cfg.catalog)) as cat:
@@ -82,6 +83,8 @@ class MigrateJob(Job):
             self.app.profile.log("migrate", cards=str(self.cards), finals=str(self.finals),
                                  kept=res["kept"], matched=res["matched"])
             self.state.update(stage=source("完成"), result=res)
+        except Cancelled:
+            self.state.update(stage=source("已取消"))
         except Exception as e:
             from . import feedback
             feedback.note(e, "migrate")
@@ -112,7 +115,7 @@ class MigrateJob(Job):
         m = str(msg).strip()
         if "/" in m and m.split("/")[0].isdigit():
             d, t = m.split("/")
-            self.state.update(done=int(d), total=int(t))
+            self.tick(done=int(d), total=int(t))
 
 
 def _group_top1(h, parts, y, gid, idx) -> float | None:

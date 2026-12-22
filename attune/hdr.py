@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from .i18n import source, t
-from .jobs import Job
+from .jobs import Cancelled, Job
 from .panorama import _time, _wide
 
 GAP = 3.0             # 相邻两张最多隔几秒
@@ -321,9 +321,11 @@ class HdrJob(Job):
         super().__init__()
 
     def _run(self):
-        from .jobs import HEAVY
-        with HEAVY:
-            self._work()
+        try:
+            with self.heavy():
+                self._work()
+        except Cancelled:
+            self.state.update(stage=source("已取消"))
 
     def _work(self):
         from .benshe import decode_linear
@@ -331,24 +333,26 @@ class HdrJob(Job):
         try:
             n = len(self.rows)
             size = 6000 if n <= 3 else 4800 if n <= 6 else 3600 if n <= 12 else 3000      # 张数多时每张小一点，免得内存不够
-            self.state.update(stage=source("读取照片"))
+            self.tick(stage=source("读取照片"))
             lin = []
             for r in self.rows:
                 x, _ = decode_linear(r["raw"] or r["jpg"], size)
                 lin.append(x)
-                self.state.update(done=self.state["done"] + 1)
+                self.tick(done=self.state["done"] + 1)
             evs = [_ev(r) for r in self.rows]
             gains = [2 ** e for e in evs] if all(e is not None for e in evs) else None
-            self.state.update(stage=source("对齐"))
+            self.tick(stage=source("对齐"))
             lin, keep = align(lin, self.drop_bad)
             gains = [gains[i] for i in keep] if gains else None
-            self.state.update(stage=source("合并"), done=self.state["done"] + 1)
+            self.tick(stage=source("合并"), done=self.state["done"] + 1)
             out = self.combine(lin, gains)
             del lin
-            self.state.update(stage=source("放进项目"), done=self.state["done"] + 1)
+            self.tick(stage=source("放进项目"), done=self.state["done"] + 1)
             sid, path = store_merged(self.app, self.pid, out, self.prefix, self.rows[0], n, self.tag)
             self.state.update(stage=source("完成"), shot=sid, n=n, used=len(keep), width=out.shape[1], height=out.shape[0],
                               file=path.name, done=self.state["total"])
+        except Cancelled:
+            raise
         except Exception as e:
             from . import feedback
             if not isinstance(e, ValueError):

@@ -23,6 +23,6 @@ def test_lens_state_for_jpg_unknown_raw_and_missing(tmp):
         assert app.lens_state(ids["只有JPG"]) == "camera"
         assert app.lens_state(ids["别的牌子"]) == "nodb"            # 读不到参数、还没下载镜头库：给下载按钮，不报错
         gone = ids["只有JPG"]
-        app.__dict__.pop("_lens_states")
+        app._lens_states.clear()
         (src / "只有JPG.jpg").unlink()
         assert app.lens_state(gone) == "missing"

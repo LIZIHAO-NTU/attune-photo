@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from . import versions
+from .exportfiles import write_text
 from .i18n import language, month_name, t
 from .imageio import parse_shot_time
 
@@ -89,23 +90,44 @@ def shown_name(rec: dict) -> str:
     return base + ("" if n is None else f" ({n})" if language.get() == "en" else f"（{n}）")
 
 
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _valid(rec, pid: str) -> bool:
+    """记录至少要有这些才能用。编号和文件名对不上（复制出来的文件）也不能用，否则会改到另一个项目。"""
+    return (isinstance(rec, dict) and rec.get("id") == pid and isinstance(rec.get("name"), str)
+            and all(isinstance(rec.get(k, []), list) for k in ("shots", "picks", "selected")) and "shots" in rec)
+
+
 class Projects:
     def __init__(self, root: Path):
         self.dir = Path(root) / "projects"
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.broken = []
 
     def all(self) -> list[dict]:
-        out = []
-        for p in sorted(self.dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            with _UPDATE_LOCK:
-                # 独占创建后、写入 {} 前，其他请求可能看到空文件。
-                data = p.read_text("utf-8")
-            if not data:
+        out, broken = [], []
+        for p in sorted(self.dir.glob("*.json"), key=_mtime, reverse=True):
+            try:
+                with _UPDATE_LOCK:
+                    data = p.read_text("utf-8", errors="replace")
+                rec = json.loads(data)
+                if rec == {}:              # 刚占住编号、还没写完的项目先跳过
+                    continue
+                if not _valid(rec, p.stem):
+                    raise ValueError(p.name)
+            except FileNotFoundError:      # 列出来以后刚被删掉
                 continue
-            rec = json.loads(data)
-            if rec.get("id"):              # 刚占住编号、还没写完的项目先跳过
-                rec["name"] = shown_name(rec)
-                out.append(rec)
+            except (OSError, ValueError):  # 一个项目的文件坏了，不连累其他项目；文件原样留着
+                broken.append(p.stem)
+                continue
+            rec["name"] = shown_name(rec)
+            out.append(rec)
+        self.broken = broken
         return out
 
     def names(self) -> set[str]:
@@ -119,8 +141,10 @@ class Projects:
         # 同一秒建两个项目时编号会撞：用独占创建占住文件名，撞了就加后缀 -2、-3…
         for n in range(1, 1000):
             pid = base if n == 1 else f"{base}-{n}"
+            if (self.dir / "deleted" / f"{pid}.json").exists():      # 删掉的项目还能撤销，编号留给它
+                continue
             try:
-                with open(self.dir / f"{pid}.json", "x", encoding="utf-8") as f:
+                with _UPDATE_LOCK, open(self.dir / f"{pid}.json", "x", encoding="utf-8") as f:
                     f.write("{}")
                 break
             except FileExistsError:
@@ -139,7 +163,10 @@ class Projects:
 
     def get(self, pid: str) -> dict:
         with _UPDATE_LOCK:
-            rec = versions.current_names(json.loads(self._path(pid).read_text("utf-8")))
+            rec = json.loads(self._path(pid).read_text("utf-8"))
+            if rec and not _valid(rec, pid):
+                raise ValueError(t("这个项目的记录损坏了，打不开。其他项目和原片不受影响。"))
+            rec = versions.current_names(rec)
             if "name" in rec:
                 rec["name"] = shown_name(rec)
             return rec
@@ -155,8 +182,7 @@ class Projects:
     def _write(self, rec: dict):
         p = self._path(rec["id"])
         tmp = p.with_name(f"{p.stem}.{threading.get_ident()}.{os.getpid()}.tmp")   # 并发保存不争同一个临时文件
-        tmp.write_text(json.dumps(rec, ensure_ascii=False), "utf-8")
-        tmp.replace(p)
+        write_text(tmp, p, json.dumps(rec, ensure_ascii=False))
 
     def update(self, pid: str, change) -> dict:
         """读到写共用一把锁。老项目改名、选片时保留原来的调色格式。"""
@@ -167,4 +193,21 @@ class Projects:
             return rec
 
     def rename(self, pid: str, name: str):
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(t("名字不能是空的"))
         self.update(pid, lambda rec: rec.update(name=name, user_named=True))
+
+    def delete(self, pid: str):
+        """从列表里拿掉：项目文件挪进 deleted 文件夹，点「撤销」还能放回来。原片和导出的照片都不碰。"""
+        p = self._path(pid)
+        with _UPDATE_LOCK:
+            trash = self.dir / "deleted"
+            trash.mkdir(exist_ok=True)
+            p.replace(trash / p.name)
+
+    def restore(self, pid: str):
+        p = self._path(pid)
+        with _UPDATE_LOCK:
+            if p.exists():
+                raise ValueError(t("这个项目已经在列表里了"))
+            (self.dir / "deleted" / p.name).replace(p)

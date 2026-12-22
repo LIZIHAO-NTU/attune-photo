@@ -1,7 +1,7 @@
 """AI 降噪（RAW）：Okeinla 1.0（darktable-ai 5.8.0 发布，NAFNet，GPL-3.0，训练数据 CC BY-SA 4.0）。
 
-为什么是它：2026-12-22 和开发者用 Photoshop AI 降噪做的 5 张标准答案（ISO 3200–51200）比，
-它最接近 PS——平坦处干净、灯光边缘利落、颜色不偏；同发布的 RawNIND 抹得太平、灯光周围有色边。
+为什么是它：2026-12-22 和开发者用另一款商业软件的 AI 降噪做的 5 张参考图（ISO 3200–51200）比，
+它最接近参考图——平坦处干净、灯光边缘利落、颜色不偏；同发布的 RawNIND 抹得太平、灯光周围有色边。
 
 做法照 darktable 的 src/common/ai/restore_raw_bayer.c（读过它的说明后自己实现，没有复制代码）：
 - 拜耳马赛克减黑电平、除以（白电平 - 黑电平），乘日光白平衡（绿 = 1，由相机的 XYZ→相机矩阵算 D65），
@@ -201,15 +201,34 @@ def cached(path) -> Path | None:
         p = _cache_dir() / (_key(path) + ".npy")
     except OSError:
         return None
-    return p if p.is_file() else None
+    if not p.is_file():
+        return None
+    try:
+        np.load(p, mmap_mode="r")
+    except (ValueError, EOFError):             # 写坏了、只写了一半：重新算
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        return None
+    except OSError:
+        return None
+    return p
 
 
 def _trim():
-    files = sorted(_cache_dir().glob("*.npy"), key=lambda p: p.stat().st_mtime)
-    total = sum(p.stat().st_size for p in files)
-    while files and total > CACHE_MAX:
-        p = files.pop(0)
-        total -= p.stat().st_size
+    files = []
+    for p in _cache_dir().glob("*.npy"):
+        try:
+            s = p.stat()
+        except OSError:                    # 刚被「清理缓存」删掉
+            continue
+        files.append((s.st_mtime, s.st_size, p))
+    total = sum(f[1] for f in files)
+    for _, size, p in sorted(files):
+        if total <= CACHE_MAX:
+            break
+        total -= size
         p.unlink(missing_ok=True)
 
 
@@ -218,19 +237,23 @@ def compute(path, progress=None, cancel=None, run=None) -> Path:
     hit = cached(path)
     if hit:
         return hit
-    import rawpy
+    from .imageio import open_raw, reading
     with _RUN_LOCK:
         hit = cached(path)
         if hit:
             return hit
-        with rawpy.imread(str(path)) as r:
+        with open_raw(path) as r, reading(path):
             den = denoise_mosaic(r, run, progress, cancel)
         d = _cache_dir()
         d.mkdir(parents=True, exist_ok=True)
         dst = d / (_key(path) + ".npy")
         tmp = dst.with_suffix(".part.npy")
-        np.save(tmp, den)
-        os.replace(tmp, dst)
+        try:
+            np.save(tmp, den)
+            os.replace(tmp, dst)
+        except BaseException:                  # 磁盘满了：别把写了一半的留下占地方
+            tmp.unlink(missing_ok=True)
+            raise
         _trim()
         return dst
 
@@ -262,10 +285,12 @@ def apply(raw, path, strength: float, compute_missing: bool = False) -> bool:
 
 
 def supported_path(path) -> bool:
+    from .imageio import OriginalError, open_raw, reading
     try:
-        import rawpy
-        with rawpy.imread(str(path)) as r:
+        with open_raw(path) as r, reading(path):
             return supported(r)
+    except OriginalError:                  # 读不了和「这种相机不支持」是两回事
+        raise
     except Exception:
         return False
 
@@ -297,8 +322,7 @@ class AiJob(Job):
                 self.state["stage"] = source("下载中")
                 download(self._tick, lambda: self.cancelled)
             else:
-                from .jobs import HEAVY
-                with HEAVY:
+                with self.heavy():
                     self.state["stage"] = source("降噪中")
                     self.state["t0"] = time.time()
                     compute(self.path, self._tick, lambda: self.cancelled)
@@ -307,7 +331,8 @@ class AiJob(Job):
             self.state["stage"] = source("已取消")
         except Exception as e:
             self.state["stage"] = source("出错")
-            self.state["error"] = (t("模型没有下载成功，请检查网络后再试。") if self.kind == "download"
+            from .imageio import OriginalError
+            self.state["error"] = str(e) if isinstance(e, OriginalError) else (t("模型没有下载成功，请检查网络后再试。") if self.kind == "download"
                                    else t("AI 降噪没有成功。")) + f"（{type(e).__name__}）"
             import logging
             logging.getLogger(__name__).exception("ai denoise %s failed", self.kind)

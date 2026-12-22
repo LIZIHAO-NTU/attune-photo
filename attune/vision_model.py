@@ -90,10 +90,10 @@ class VisionJob(Job):
         """给这些项目的照片提取画面特征，再按新特征重新分组和推荐。你已经手动选上的照片保留。"""
         import json
         from .catalog import Catalog
-        from .cull import Pick
         from .embed import extract
         from .i18n import source
         from .importer import _embedder
+        self.check_cancel()
         recs = waiting(self.app)
         ids = sorted({i for r in recs for i in r["shots"]})
         self.state.update(stage=source("分析画面"), done=0, total=max(len(ids), 1), eta=None, t0=time.time())
@@ -114,9 +114,8 @@ class VisionJob(Job):
                 f"SELECT s.id FROM shots s JOIN features f ON f.id=s.id AND length(f.emb)>2 WHERE {where}", args)}
         self.state.update(stage=source("自动选片"))
         for rec in recs:
-            valid = [i for i in rec["shots"] if i in good]
-            bad = [i for i in rec["shots"] if i not in good]
-            if not valid:                         # 一张都读不出来（比如移动硬盘没插）：先不动，下次再试
+            self.check_cancel()
+            if not any(i in good for i in rec["shots"]):                         # 一张都读不出来（比如移动硬盘没插）：先不动，下次再试
                 continue
 
             def start(p):
@@ -124,13 +123,5 @@ class VisionJob(Job):
                 if not p.get("selected"):          # 一张都还没选：按推荐选上；选过的保留你的选择
                     p.pop("selected", None)
             rec = self.app.projects.update(rec["id"], start)
-            self.app.compute(dict(rec, shots=valid))
-
-            def keep_bad(p):
-                # 读不出来的照片不参加推荐，但留在项目里，单独一组
-                g = 1 + max((x["group"] for x in p.get("picks", [])), default=-1)
-                have = {x["id"] for x in p.get("picks", [])}
-                p["picks"] = p.get("picks", []) + [Pick(i, g, 0.0, "rest", []).__dict__ for i in bad if i not in have]
-                p.setdefault("selected", [])
-            self.app.projects.update(rec["id"], keep_bad)
+            self.app.compute(rec)
         self.state["projects"] = sum(1 for r in recs if r["id"] not in {x["id"] for x in waiting(self.app)})

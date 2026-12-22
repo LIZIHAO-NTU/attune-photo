@@ -4,11 +4,14 @@ from __future__ import annotations
 import io
 import threading
 import re
+from contextlib import contextmanager
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 
 from PIL import Image, ImageCms, ImageOps
+
+from .i18n import t
 
 RAW_EXT = {".nef", ".nrw", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".rw2", ".orf", ".pef", ".srw"}
 JPG_EXT = {".jpg", ".jpeg"}
@@ -77,9 +80,48 @@ def exif_summary(path: str | Path) -> dict:
         return dict.fromkeys(EXIF_FIELDS)
 
 
+class OriginalError(OSError):
+    """原片读不了。说明是给用户看的，不是底层库的原话。"""
+
+
+class OriginalMissing(OriginalError, FileNotFoundError):
+    """原片不在。"""
+
+
+def check_original(path) -> None:
+    if not Path(path).exists():
+        raise OriginalMissing(t("原片找不到了（移动硬盘没插上，或者文件被移走了）"))
+
+
+def open_raw(path):
+    """打开 RAW。文件不在、是空的或读到一半断开时，LibRaw 都只说 b'Input/output error'，这里换成看得懂的话。"""
+    import rawpy
+    try:
+        return rawpy.imread(str(path))
+    except rawpy.LibRawError as e:
+        check_original(path)
+        raise OriginalError(t("打不开 {name}：文件可能损坏了、没有拷贝完整，或者还不支持这台相机的格式。", name=Path(path).name)) from e
+
+
+@contextmanager
+def reading(path):
+    """打开以后读像素时也可能断开或读到坏数据：底层库的原话换成看得懂的说明。"""
+    try:
+        yield
+    except OriginalError:
+        raise
+    except Exception as e:
+        import rawpy
+        if isinstance(e, (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError)) or \
+                not isinstance(e, (OSError, SyntaxError, rawpy.LibRawError)):
+            raise
+        check_original(path)
+        raise OriginalError(t("打不开 {name}：文件可能损坏了，或者没有拷贝完整。", name=Path(path).name)) from e
+
+
 def _raw_thumb(path: Path, paired: bool = False):
     import rawpy
-    with rawpy.imread(str(path)) as r:
+    with open_raw(path) as r, reading(path):
         try:
             return r.extract_thumb().data, r.sizes.flip
         except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
@@ -128,6 +170,12 @@ def _wide_gray(im: Image.Image) -> Image.Image:
 def load_preview(path: str | Path, size: int = 1024) -> Image.Image:
     """返回长边约为 size 的 sRGB 预览（已按 EXIF 方向转正）。"""
     p = Path(path)
+    check_original(p)
+    with reading(p):
+        return _load_preview(p, size)
+
+
+def _load_preview(p: Path, size: int) -> Image.Image:
     if p.suffix.lower() in RAW_EXT:
         data, flip = _raw_thumb(p)
         im = Image.open(io.BytesIO(data)) if isinstance(data, (bytes, bytearray)) else Image.fromarray(data)
@@ -136,6 +184,11 @@ def load_preview(path: str | Path, size: int = 1024) -> Image.Image:
     else:
         im = Image.open(p)
     im.draft("RGB", (size, size))
+    try:
+        im.load()
+    except Exception:
+        im.close()                         # 读到一半出错也要放开文件，不然删不掉、弹不出硬盘
+        raise
     im = ImageOps.exif_transpose(im)
     icc = im.info.get("icc_profile")
     im = _wide_gray(im).convert("RGB")

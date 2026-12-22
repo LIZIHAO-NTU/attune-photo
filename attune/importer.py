@@ -14,7 +14,8 @@ from pathlib import Path, PureWindowsPath
 from .i18n import source, t
 from .catalog import Catalog
 from .embed import Embedder, extract
-from .jobs import Job
+from .imageio import IMG_EXT
+from .jobs import Cancelled, Job
 from .scan import scan
 
 _emb_lock = threading.Lock()
@@ -49,13 +50,42 @@ def check_folder(path: str) -> Path:
     return p
 
 
+def check_items(items) -> list[tuple[Path, frozenset | None]]:
+    """拖进来的一批文件和文件夹 → 要扫描的单元：(文件夹, None) 扫整个文件夹；(文件夹, 文件名主干) 只扫这一层里这些照片。
+
+    拖进来一张照片时，同一文件夹里同名的 RAW / XMP 也算同一次拍摄，一起导入。"""
+    if not isinstance(items, list) or not items or not all(isinstance(x, str) for x in items):
+        raise ValueError(t("找不到这个文件夹"))
+    folders, files = [], {}
+    for raw in items:
+        p = Path(raw.strip().strip('"')).expanduser()
+        if p.is_dir():
+            folders.append(check_folder(str(p)))
+        elif p.is_file():
+            if p.suffix.lower() not in IMG_EXT | {".xmp"}:     # 同名的 .txt 不能把旁边的照片带进来
+                continue
+            files.setdefault(p.parent, set()).add(p.stem.lower())
+        else:
+            raise ValueError(t("找不到这个文件：{name}", name=p.name))
+    units = [(f, None) for f in dict.fromkeys(folders)]
+    for d, stems in files.items():
+        if not any(d == f or f in d.parents for f in folders):   # 已经在拖进来的文件夹里了
+            units.append((d, frozenset(stems)))
+    if not units:
+        raise ValueError(t("这里面没有可以导入的照片"))
+    return units
+
+
 class ImportJob(Job):
     """后台导入任务。界面轮询 state 看进度。"""
 
-    def __init__(self, app, folder: str, by_shoot_date: bool = False, into: str | None = None):
+    def __init__(self, app, folder: str | None = None, by_shoot_date: bool = False, into: str | None = None,
+                 items: list[str] | None = None, name: str | None = None):
         from .server import job_app
         self.app = job_app(app)
-        self.folder = check_folder(folder)
+        self.units = check_items(items) if items else [(check_folder(folder or ""), None)]
+        self.folder = self.units[0][0]
+        self.name = (name or "").strip()[:80] or None      # 用户填的项目名；不填就按导入日期命名
         self.by_shoot_date = by_shoot_date
         self.into = into or None              # 放进已有的项目（例如同一次出门的第二张卡）
         if self.into:
@@ -71,6 +101,11 @@ class ImportJob(Job):
             skipped = [*skipped, dict(file=name, why=why)]
         self.state.update(skipped=skipped, skipped_total=self.state["skipped_total"] + 1)
 
+    def _check_there(self):
+        """读到一半硬盘断开时，剩下的照片都会「读不出来」。这不是照片坏了，也不该留下一个残缺的项目。"""
+        if not all(root.is_dir() for root, _ in self.units):
+            raise ValueError(t("照片所在的硬盘或存储卡断开了，这次没有导入。接好以后再导入一次就行，读过的照片会很快。"))
+
     def _run(self):
         cfg = self.app.cfg
         try:
@@ -80,37 +115,46 @@ class ImportJob(Job):
                 self.state.update(message=notice)
             keys = []
             with closing(Catalog(cfg.catalog)) as cat, cat.db:  # 独立连接，不和界面线程抢
-                self.state.update(stage=source("读取照片信息"))
-                scan(cat, self.folder, "import", tag_of=lambda p: f"导入:{self.folder}", log=lambda *a: None,
-                     on_skip=self._skip, readable_keys=keys,
-                     progress=lambda d, t: self.state.update(done=d, total=t))
+                self.tick(stage=source("读取照片信息"))
+                for root, stems in self.units:
+                    only = (lambda p, s=stems: p.stem.lower() not in s) if stems else (lambda p: False)
+                    scan(cat, root, "import", tag_of=lambda p, r=root: f"导入:{r}", log=lambda *a: None,
+                         skip=only, recursive=stems is None, on_skip=self._skip, readable_keys=keys,
+                         progress=lambda d, t: self.tick(done=d, total=t))
+                self._check_there()
                 # 只选本次读得出的照片，目录里的旧记录可能已经读不出来。
                 where, args = "s.key IN (SELECT value FROM json_each(?))", (json.dumps(keys),)
                 if auto_cull and keys:
-                    self.state.update(stage=source("分析画面"), done=0, total=0)
+                    self.tick(stage=source("分析画面"), done=0, total=0)
                     # 上次分析失败的照片只存了一个占位值，这次扫描成功后可以重试。
                     cat.db.execute(f"DELETE FROM features WHERE length(emb)<=2 AND id IN "
                                    f"(SELECT s.id FROM shots s WHERE {where})", args)
                     cat.commit()  # 加载模型前先释放删除占位记录时取得的写锁。
                     extract(cat, _embedder(cfg), where, args, log=lambda *a: None,
-                            progress=lambda d, t: self.state.update(done=d, total=t))
+                            progress=lambda d, t: self.tick(done=d, total=t))
                     for row in cat.db.execute(f"SELECT s.jpg, s.raw FROM shots s JOIN features f ON f.id=s.id "
                                               f"WHERE length(f.emb)<=2 AND {where}", args):
                         self._skip(Path(row["jpg"] or row["raw"]), source("分析时读不出图片，可能已损坏或被移走"))
-            self.state.update(stage=notice or source("自动选片"))
+                    self._check_there()
+            self.app._lens_states.clear()                     # 只有 JPG 的照片可能刚补上 RAW
+            self.tick(stage=notice or source("自动选片"))
+            self.final = True                                 # 开始写项目，不再取消
+            self.check_cancel()
             if self.into:
                 rec = self.app.add_to_project(self.into, where, args, manual_notice=notice)
                 self.state.update(stage=source("完成"), project=rec["id"], n=len(rec["shots"]),
                                   added=rec.get("_added", 0))
                 return
-            name = None
-            if self.by_shoot_date:
+            name = self.name
+            if self.by_shoot_date and not name:
                 from .projects import shoot_date_name
                 with self.app.cat.lock:
                     ts = [r[0] for r in self.app.cat.db.execute(f"SELECT shot_time FROM shots s WHERE {where}", args)]
                 name = shoot_date_name(ts)
             rec = self.app.create_project(where, args, name, str(self.folder), manual_notice=notice)
             self.state.update(stage=source("完成"), project=rec["id"], n=len(rec["shots"]))
+        except Cancelled:
+            self.state.update(stage=source("已取消"))
         except Exception as e:  # 界面上显示原因，不让线程悄悄死掉
             from . import feedback
             feedback.note(e, "import")

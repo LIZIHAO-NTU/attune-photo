@@ -69,10 +69,11 @@ def shoot_review(shots: list[dict], picks: list[dict], selected: list[int], tech
     # 3. 器材习惯（留下的照片）
     lines = []
     foc = Counter(round(by_id[i]["focal"]) for i in sel if by_id[i].get("focal"))
+    # 不写等效焦距：画幅不一定知道，全画幅按半画幅换算就是错的
     if foc:
         top = foc.most_common(3)
-        if len(foc) == 1:
-            lines.append(t("留下的照片全部是 {n}mm（等效 {m}mm）。", n=top[0][0], m=round(top[0][0] * crop_factor)))
+        if len(foc) == 1 and top[0][1] == k:
+            lines.append(t("留下的照片全部是 {n}mm。", n=top[0][0]))
         else:
             lines.append(t("留下的照片最常用的焦段：") + t("、").join(t("{f}mm（{c} 张）", f=f, c=c) for f, c in top) + t("。"))
     fn = [by_id[i]["fnum"] for i in sel if by_id[i].get("fnum")]

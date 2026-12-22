@@ -48,8 +48,8 @@ def test_translation_keys():
 
 # 扫描时只排除确实不应该翻译的存储值、匹配词和纯中文日期分支。
 _EXCEPTIONS = {
-    "benshe_learn": "相机直出 本色 本色+你的偏好 夜景 白天 全局偏好 按画面 近似· 真实渲染· 近似·按画面 近似·本色 真实渲染更接近比例",
-    "compose": "居中 左三分 右三分 上三分 下三分 原图",
+    "benshe_learn": "相机直出 本色 本色+你的偏好 夜景 白天 全局偏好 按画面 近似· 真实渲染· 近似·按画面 近似·本色 近似·现在的偏好 真实渲染更接近比例",
+    "color_learn": "本色", "compose": "居中 左三分 右三分 上三分 下三分 原图",
     "exporter": "本色", "geometry": "原比例 自由", "i18n": "中文",
     "importer": "导入:", "intent": "本色", "migrate": "迁移: 迁移成片: 真实渲染更接近比例",
     "nine": "本色 一二三四五六七八九十 月 十 暗调 明亮 暖 冷",
@@ -94,7 +94,7 @@ def test_python_unmarked_chinese():
 
 def test_js_unmarked_chinese():
     # 双语首屏、旧理由和说明的匹配词、原始状态、月份、折叠面板和数据标识。
-    allow = set(("选择界面语言 继续 完成 出错 本色 默认 技术提示 大面积过曝 一点 多一些 从 导入的 未还原 "
+    allow = set(("中文 选择界面语言 继续 完成 出错 本色 默认 技术提示 大面积过曝 一点 多一些 从 导入的 未还原 "
                  "从参考图提炼 柔和 阴影偏 高光偏 一 二 三 四 五 六 七 八 九 十 十一 十二 "
                  "明暗 白平衡与色彩 质感 锐化与降噪 效果 曲线 分色 三区着色 风格 一句话 同步 排队中").split())
     code = "\n".join(line for line in JS.splitlines() if not line.strip().startswith("//"))

@@ -67,6 +67,8 @@ def test_style_suggestion_by_scene():
     s = suggest(q, Ep, past)
     assert s[0]["style"] == "灰绿" and s[0]["share"] > 0.8 and 0.5 <= s[0]["strength"] <= 0.6
     assert suggest(q, Ep[:2], past[:2]) == []                                 # 太少不建议
+    other = rng.normal(size=16)
+    assert suggest(other / np.linalg.norm(other), Ep, past) == []             # 没有真正像的：不说「类似的画面」
 
 
 def test_reference_style():

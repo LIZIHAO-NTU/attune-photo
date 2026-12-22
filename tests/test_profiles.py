@@ -33,6 +33,7 @@ def _photos(folder):
 
 
 def test_h12_jobs_keep_profile_and_slot(tmp):
+    from attune import color_learn
     app = App(Config(tmp, model=tmp / "test.onnx"), "甲")
     try:
         owner = app.profile
@@ -65,6 +66,7 @@ def test_h12_jobs_keep_profile_and_slot(tmp):
             load.return_value.predict.return_value = None
             for job in (export, nine, sync):
                 load.reset_mock()
+                color_learn._models.clear()
                 job._run()
                 assert job.state["stage"] == "完成", job.state
                 assert load.called and all(c.args == (model,) for c in load.call_args_list)
@@ -95,6 +97,52 @@ def test_h12_migration_keeps_profile_and_slot(tmp):
         assert app.profile.current_head() is None and not app.profile.read_events()
     finally:
         app.cat.close()
+
+
+def test_rename_and_avatar():
+    """改名只改显示的名字，项目和学到的东西不断开；头像缩小后存本机，不带拍摄信息，也不随档案分享。"""
+    import base64
+    import io
+    import json
+    import zipfile
+    with _server() as (request, root):
+        request("/api/profile/create", {"name": "甲"})
+        folder = root / "photos"
+        _photos(folder)
+        (root / "projects").mkdir(exist_ok=True)
+        (root / "projects" / "p1.json").write_text(json.dumps(dict(
+            id="p1", name="一", source=str(folder), created="2026-01-01 00:00:00", shots=[], state={}, profile="甲",
+            versions=[], active_version="v1", picks=[], selected=[], computed={})), "utf-8")
+        info = request("/api/profile/rename", {"name": "  小明  "})
+        me = next(u for u in info["users"] if u["name"] == info["current"])
+        assert info["current"] == "甲" and me["label"] == "小明"
+        home = request("/api/projects")
+        assert home["user"]["label"] == "小明" and [p["name"] for p in home["projects"]] == ["一"]
+        assert "error" in request("/api/profile/rename", {"name": "   "}, status=400)
+        # 别人显示成「小明」以后，不能再有第二个；改名前的名字可以给新用户用
+        other = request("/api/profile/create", {"name": "甲"})
+        assert other["current"] != "甲"
+        assert next(u for u in other["users"] if u["name"] == other["current"])["label"] == "甲"
+        assert "小明" in request("/api/profile/rename", {"name": "小明"}, status=400)["error"]
+        request("/api/profile/switch", {"name": "甲"})
+
+        exif = Image.Exif()
+        exif[0x010F] = "SECRET"
+        buf = io.BytesIO()
+        Image.new("RGB", (900, 500), (200, 90, 30)).save(buf, "JPEG", exif=exif)
+        data = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        info = request("/api/profile/avatar", {"data": data})
+        assert next(u for u in info["users"] if u["name"] == "甲")["avatar"]
+        prof = Profile(root / "profiles", "甲")
+        saved = (prof.dir / "avatar.jpg").read_bytes()
+        with Image.open(io.BytesIO(saved)) as im:
+            assert im.size == (256, 256) and not im.getexif()
+        assert "error" in request("/api/profile/avatar", {"data": "data:x;base64," + base64.b64encode(b"nope").decode()},
+                                  status=400)
+        assert (prof.dir / "avatar.jpg").read_bytes() == saved
+        assert not any("avatar" in n for n in zipfile.ZipFile(io.BytesIO(export_profile(prof))).namelist())
+        info = request("/api/profile/avatar", {})
+        assert not next(u for u in info["users"] if u["name"] == "甲")["avatar"] and not (prof.dir / "avatar.jpg").exists()
 
 
 def test_h13_normalized_profile_collision():
@@ -231,7 +279,7 @@ def test_s01_event_snapshot(tmp):
 
     def slow_open(path, mode="r", *args, **kwargs):
         f = original(path, mode, *args, **kwargs)
-        if path == p.events and mode == "a" and not started.is_set():
+        if path == p.events and mode == "a+b" and not started.is_set():
             write = f.write
 
             def split(line):

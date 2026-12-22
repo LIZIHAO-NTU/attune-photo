@@ -8,23 +8,24 @@
 
 It helps you pick the best few out of the hundreds of shots from one outing, grades them to look the way the scene looked to you, and gradually learns **your own** taste from what you keep, remove and tweak. It never gives photos a universal "beauty score" and never decides for you what looks good.
 
-> **Current version: 0.1 beta (Windows 10 / 11)**
-> Download: [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.1.0) · How to test and send feedback: [tester guide](TESTING.md) (Chinese)
+> **Current version: 0.2 beta (Windows 10 / 11)**
+> Download: [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0) · How to test and send feedback: [tester guide](TESTING.md) (Chinese)
 > This is an early version built by one person, so rough edges are certain. Please tell us about them.
 
-## Three steps: Cull → Adjust → Export
+## Three steps: Cull → Edit → Export
 
 **Cull**
-- Drag a folder into the window; projects are created by shooting date, and bursts and similar scenes are grouped.
+- Pick a folder of photos, or drag photos into the window, to create a project; bursts and similar scenes are grouped.
 - One pick per group with a plain-language reason; "almost made it" shots are listed separately so you can bring them back.
 - Missed focus, camera shake, blown highlights and tilted horizons are flagged, never deleted.
-- Every keep and remove is recorded; one click updates your preferences, and a new model is only used if it does no worse.
+- Every keep and remove is recorded; after an export your culling preferences update in the background, and the old ones stay if the new ones are no more accurate.
 - Lightroom-style keys: P pick, X / U unpick, 1–5 stars; existing Lightroom ratings are read on import.
 
-**Adjust**
-- Default "Natural" look: anchored to the camera's metering, it restores what you saw, recovers highlights and keeps night scenes dark. It is not a filter.
+**Edit**
+- Default "Faithful" look: anchored to the camera's metering, it restores what you saw, recovers highlights and keeps night scenes dark. It is not a filter. What it changed is shown on the sliders, so you can carry on from there.
+- Once you have exported enough photos, the app asks whether Faithful should learn your editing taste. The result is used only if it gets closer to your own edits, and photos you have already edited do not change.
 - 14 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
-- The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), spot removal, defringe.
+- The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), defringe.
 - Masks: sky detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
 - Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB, downloaded on first use).
 - Lens correction: Nikon Z data is read from the RAW file; other brands use the open Lensfun database (about 0.5 MB, downloaded on click).
@@ -35,7 +36,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - JPEG / 16-bit TIFF / PNG / WebP / AVIF with embedded sRGB; optional author and copyright; save export plans for next time.
 - Exports **never carry location data**; originals and Lightroom-readable `.xmp` files can be copied alongside.
 
-Also: nine-photo sets, shoot review, a composition quiz, separate profiles for each person on one computer, Chinese and English interface, film / dark / light themes. Panorama, HDR, focus stacking and content fill are experimental and hidden by default; tick "Show experimental features" to try them.
+Also: nine-photo sets, shoot review, a composition quiz, separate profiles for each person on one computer, Chinese and English interface, film / dark / light themes. Spot removal, panorama, HDR, focus stacking and content fill are experimental and hidden by default; tick "Show experimental features" to try them.
 
 ## Principles
 
@@ -47,11 +48,11 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 
 ## Install
 
-1. Download `AttunePhoto-0.1.0-win-x64-setup.exe` (about 60 MB) from the [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.1.0) and run it.
+1. Download `AttunePhoto-0.2.0-win-x64-setup.exe` (about 65 MB) from the [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0) and run it.
 2. It isn't code-signed yet, so Windows may say it protected your PC: click "More info → Run anyway".
 3. On first launch, choose the interface language, then click "Download" for the image analysis model (about 427 MB, needed for automatic culling; downloaded once).
 
-With a DirectX 12 graphics card the app uses the GPU automatically; otherwise it falls back to the CPU. Nothing to set up. There is no macOS version yet.
+With a DirectX 12 graphics card the app uses the GPU automatically; otherwise it falls back to the CPU. Nothing to set up. To upgrade from 0.1, just install over it; your projects and learned preferences are kept. An early macOS test build (Apple silicon) is on the [releases page](https://github.com/LIZIHAO-NTU/attune-photo/releases).
 
 ## Feedback
 

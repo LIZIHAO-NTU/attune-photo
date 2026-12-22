@@ -18,7 +18,7 @@ import numpy as np
 from . import versions as V
 from .heal import unlink
 from .i18n import source, t
-from .jobs import Job
+from .jobs import Cancelled, Job
 from .projects import require_shots
 from .styles import apply_ops
 
@@ -146,12 +146,12 @@ class SyncJob(Job):
             e = self.edit
             style, strength, tweak = e.get("style", "本色"), float(e.get("strength", 1.0)), e.get("tweak") or {}
             a0 = self._base(self.src, style, strength)
-            self.state.update(said=explain(a0, tweak), stage=source("同步"))
+            self.tick(said=explain(a0, tweak), stage=source("同步"))
             out = {}
             for k, sid in enumerate(self.targets):
                 adjustment = sync(a0, tweak, self._base(sid, style, strength)) if self.adapt else dict(tweak)
                 out[sid] = dict(style=style, strength=strength, tweak=adjustment, synced_from=self.src, adapted=self.adapt)
-                self.state.update(done=k + 1)
+                self.tick(done=k + 1)
 
             def write_edits(rec):
                 require_shots(rec, [self.src, *self.targets])
@@ -173,7 +173,11 @@ class SyncJob(Job):
 
             app.projects.update(self.pid, write_edits)
             app.profile.log("sync", project=self.pid, src=self.src, n=len(out), said=self.state["said"])
-            self.state.update(stage=source("完成"))
+            # 写了什么也告诉页面：正开着其中一张在改的话，自动保存可能刚好把同步的盖掉，页面要能补回来
+            self.state.update(stage=source("完成"), wrote={str(i): {k: ed[k] for k in ("style", "strength", "tweak")}
+                                                         for i, ed in out.items()})
+        except Cancelled:                                # 全部算完才一次写回，中途取消等于没同步过
+            self.state.update(stage=source("已取消"))
         except Exception as ex:
             from . import feedback
             feedback.note(ex, "sync")

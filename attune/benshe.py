@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .imageio import RAW_EXT, load_preview
+from .imageio import RAW_EXT, check_original, load_preview, open_raw, reading
 from .lens import correct
 from .lens import read as read_lens
 
@@ -73,9 +73,10 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
     没算过的照片只有 ai_compute（导出）时才现算，预览不会卡住。
     """
     p = Path(path)
+    check_original(p)
     if p.suffix.lower() in RAW_EXT:
         import rawpy
-        with rawpy.imread(str(p)) as r:
+        with open_raw(p) as r, reading(p):
             fw, fh = _camera_frame(r.sizes)           # 显影以后 sizes 会变，先记下来
             r_width, r_height = r.sizes.width, r.sizes.height
             # 预览用半尺寸解码（快 4 倍）；导出大图时要的尺寸超过半尺寸，才完整解码
@@ -149,10 +150,13 @@ class Params:
     compress: float = 0.0    # 局部影调压缩 0..1（救高光、提阴影）
     contrast: float = 1.0    # 影调曲线斜率，1 = 中性
     sat: float = 1.0         # 饱和度倍数
+    pref: float = 0.0        # ev 里有多少来自用户偏好：高光处要减弱
+    legacy: bool = False     # 用以前的高光处理（那时已经调好的照片，颜色不能变）
 
     def __add__(self, b: "Bias") -> "Params":
         return Params(self.ev + b.ev, self.temp + b.temp, self.tint + b.tint,
-                      float(np.clip(self.compress + b.compress, 0, 1)), self.contrast * b.contrast, self.sat * b.sat)
+                      float(np.clip(self.compress + b.compress, 0, 1)) if b.compress else self.compress, self.contrast * b.contrast, self.sat * b.sat,
+                      self.pref + b.ev, self.legacy)
 
 
 @dataclass
@@ -222,6 +226,13 @@ def _tone(l, k):
     return 1 / (1 + np.exp(-k * (l - l0) * np.log(2) * 1.4427))
 
 
+# 高光：以前本该纯白的地方只到 220（满 255），学到的偏好又把整张一起压暗，天空和白衣服会发灰。
+# 数值在 69 张白天、26 张夜景 RAW 上和相机直出比出来的：亮部基本持平，死白的面积仍比直出少。
+HILIGHT = 0.5            # 中灰以上逐渐往白推，中灰以下不动
+PREF_FLOOR = 0.4         # 偏好的曝光在最亮处只剩四成
+NIGHT_COMPRESS = 0.5     # 夜景压高光的力度
+
+
 def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     """线性 RGB -> sRGB [0,1]。
 
@@ -232,10 +243,15 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     wb = np.array([2 ** (p.temp / 2 - p.tint / 3), 2 ** (p.tint * 2 / 3), 2 ** (-p.temp / 2 - p.tint / 3)], np.float32)
     gain = np.float32(2 ** p.ev) * wb
     Y, L = np.empty((h, w), np.float32), np.empty((h, w), np.float32)
+    new = raw and not p.legacy
 
     def first(r):
         Y[r] = np.maximum(luminance(x[r] * gain), 1e-6)
         L[r] = np.log2(Y[r] / MID)
+        if new and p.pref:
+            m = L[r] - p.pref
+            s = np.clip(m / 3.0, 0, 1)
+            L[r] = m + p.pref * (1 - (1 - PREF_FLOOR) * s * s * (3 - 2 * s))
 
     by_rows(first, h)
     base = None
@@ -246,7 +262,7 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
         small = cv2.resize(L, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
         base = cv2.bilateralFilter(small, 9, 1.5, 8)
         base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
-    c = abs(p.compress)
+    c = abs(p.compress) * (NIGHT_COMPRESS if new and p.compress < 0 else 1)
     lift = 0.0 if p.compress < 0 else 0.5 * c
     Yd = np.empty((h, w), np.float32)
 
@@ -255,6 +271,9 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
         if base is not None:
             g = base[r]
             l = l - np.where(g > 1.0, (g - 1.0) * c, 0) - np.where(g < -2.0, (g + 2.0) * lift, 0)
+        if new:
+            u = np.maximum(l, 0)
+            l = l + HILIGHT * u * u / (u + 1)
         if raw:
             Yd[r] = _tone(l, 1.0 * p.contrast)
         else:
@@ -285,13 +304,20 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     return out
 
 
-def develop_float(path, bias: Bias | None = None, size: int = 1600, **kw) -> tuple[np.ndarray, Params, bool]:
-    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。"""
+def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False,
+                  auto: dict | None = None, **kw) -> tuple[np.ndarray, Params, bool]:
+    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
+    auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。"""
     x, raw = decode_linear(path, size, **kw)
     p = analyze(x, raw)
+    p.legacy = legacy
     if bias is not None:
         p = p + bias.clamp(raw)
-    return render(x, p, raw), p, raw
+    out = render(x, p, raw)
+    if auto is not None:
+        from .autolook import auto_ops
+        auto.update(auto_ops(x, out, p, raw))
+    return out, p, raw
 
 
 def develop(path, bias: Bias | None = None, size: int = 1600, **kw) -> tuple[Image.Image, Params, bool]:

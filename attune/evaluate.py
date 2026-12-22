@@ -55,7 +55,9 @@ def auc(score, y):
     pos, neg = score[y == 1], score[y == 0]
     if len(pos) == 0 or len(neg) == 0:
         return np.nan
-    r = np.argsort(np.argsort(np.concatenate([pos, neg]))) + 1
+    # 分数并列的取平均名次（算猜对一半），不然并列会全算成猜错
+    _, inv, n = np.unique(np.concatenate([pos, neg]), return_inverse=True, return_counts=True)
+    r = (np.cumsum(n) - (n - 1) / 2)[inv]
     return (r[: len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg))
 
 

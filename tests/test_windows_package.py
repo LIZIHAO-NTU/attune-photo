@@ -115,6 +115,45 @@ def test_windows_launcher_from_source(tmp):
     assert not (tmp / "AttunePhoto").exists()
 
 
+def test_windows_frame_keeps_size_and_falls_back():
+    """去掉标题栏后：内容区从窗口最上面开始，窗口位置大小不变；撤掉后恢复系统标题栏。"""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes as w
+
+    user = ctypes.WinDLL("user32")
+    user.CreateWindowExW.restype = w.HWND
+    user.CreateWindowExW.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4,
+                                     w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]
+    user.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
+    user.ClientToScreen.argtypes = [w.HWND, ctypes.c_void_p]
+    user.DestroyWindow.argtypes = [w.HWND]
+    hwnd = user.CreateWindowExW(0, "STATIC", "test", 0x00CF0000, 60, 60, 700, 500, None, None, None, None)
+    frame = launcher.Frame()
+    assert hwnd and frame.win("state") is None and frame.win("close") is None
+
+    def rect():
+        r = w.RECT()
+        user.GetWindowRect(hwnd, ctypes.byref(r))
+        return r.left, r.top, r.right, r.bottom
+
+    def gap():
+        p = w.POINT()
+        user.ClientToScreen(hwnd, ctypes.byref(p))
+        return p.y - rect()[1]
+
+    try:
+        before, caption = rect(), gap()
+        assert caption > 20
+        frame.hook(hwnd)
+        assert gap() == 0 and rect() == before and frame.win("state") == "normal"
+        frame.unhook()
+        assert gap() == caption and rect() == before and frame.win("state") is None
+    finally:
+        user.DestroyWindow(hwnd)
+
+
 def test_windows_package_filters_and_runtime():
     for enabled in (False, True):
         assert bundle.excluded("cv2/OpenCV_VideoIO_FFMPEG4140_64.DLL", enabled)

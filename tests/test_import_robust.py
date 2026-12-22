@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from pathlib import Path
@@ -60,14 +61,13 @@ def test_import_skips_unreadable_files_and_keeps_originals():
 
         state = _import(request, src)
         assert state["n"] == state["done"] == state["total"] == len(names), state
-        assert state["skipped_total"] == len(state["skipped"]) == len(bad), state
+        assert state["skipped_total"] == len(state["skipped"]) == len(bad) - 1, state
         why = {x["file"]: x["why"] for x in state["skipped"]}
-        assert why.keys() == bad.keys(), state
+        assert why.keys() == bad.keys() - {"只有旁车.xmp"}, state        # 单独的旁车不是照片，不用提
         assert "文件是空的" in why["空.JPG"]
         assert "读不出图片" in why["截断.jpg"]
         assert why["冒牌.jpg"] == "不是能识别的图片"
         assert "RAW" in why["只有坏RAW.NEF"] and "RAW" in why["有同名坏 RAW.nef"]
-        assert "没找到同名照片" in why["只有旁车.xmp"]
         project = request("/api/project?id=" + state["project"])
         assert {item["name"] for item in project["items"]} == set(names)
         cat = Catalog(root / "catalog.sqlite")
@@ -79,6 +79,34 @@ def test_import_skips_unreadable_files_and_keeps_originals():
         finally:
             cat.close()
         assert _hashes(src) == before
+
+
+def test_disconnected_drive_is_not_broken_photos():
+    """导入到一半硬盘断开：说清楚是硬盘断开，不留下残缺的项目；接好以后再导入一张不少。"""
+    from attune import importer
+    with _server() as (request, root):
+        for stage in ("scan", "extract"):
+            src, away = root / f"卡{stage}", root / f"拔掉{stage}"
+            src.mkdir()
+            for i in range(6):
+                Image.new("RGB", (480, 320), (i * 30, 99, 120)).save(src / f"{i}.jpg")
+            real, count = getattr(importer, stage), len(request("/api/projects")["projects"])
+
+            def unplug(*a, **k):
+                src.rename(away)
+                return real(*a, **k)
+
+            with patch(f"attune.importer.{stage}", unplug), patch("attune.importer._embedder", return_value=_TestEmbedder()):
+                job = request("/api/import", {"folder": str(src)})["job"]
+                for _ in range(200):
+                    state = request("/api/import/status?job=" + job)
+                    if state["status"] != "running":
+                        break
+                    time.sleep(0.05)
+            assert "断开了" in (state["error"] or ""), state
+            assert len(request("/api/projects")["projects"]) == count
+            away.rename(src)
+            assert _import(request, src)["n"] == 6
 
 
 def test_import_uses_raw_preview_without_a_readable_jpeg():

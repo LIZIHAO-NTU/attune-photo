@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import threading
 import time
 from copy import copy
@@ -27,7 +28,7 @@ from . import i18n
 from .i18n import source, t
 from .catalog import Catalog, file_stamp
 from .cull import Pick, cull
-from .imageio import load_preview
+from .imageio import OriginalMissing, load_preview
 from .prefs import Profile, ReadOnlyProfile
 from .projects import Projects, require_shots
 
@@ -139,6 +140,25 @@ def job_app(app):
     return ctx
 
 
+def _no_constant(name):
+    raise ValueError(name)            # NaN、Infinity 存进项目以后，页面就读不出这个项目了
+
+
+def _after_export(app, rec, ids, job):
+    """导出成功以后：选片偏好直接在后台更新；「本色」要读原片、花时间，只算好该不该问，由界面问用户。"""
+    s = app.profile.settings
+    if s.get("read_only") or not s.get("learning", True):
+        return
+    from . import color_learn, feedback
+    try:
+        if job.fmt != "none":
+            color_learn.queue(app, rec, ids, job.version)
+            job.state.update(color=color_learn.offer(app))
+        job.state.update(learn=app.start_learn())
+    except Exception as e:                     # 学习出问题不能算导出失败
+        feedback.note(e, "learn")
+
+
 class App:
     _job_slot = None
 
@@ -150,6 +170,8 @@ class App:
         self.cat.db.execute("PRAGMA query_only=0")
         self.profile = Profile(cfg.profiles, profile or last_profile(cfg.data, cfg.profiles))
         self.projects = Projects(cfg.data)
+        from .color_learn import before_new_tone
+        self._old_tone = before_new_tone(cfg.data, cfg.profiles, self.projects)
         self.jobs = {}
         self._jobs_lock = threading.Lock()
         from . import orient
@@ -157,7 +179,9 @@ class App:
         self.thumbs = cfg.data / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
         self._base_cache = {}
+        self._auto_ops = {}
         self._noise_cache = {}
+        self._lens_states = {}
         self._drafts = {}
         self._heal_cache = {}
         self._mask_cache = {}
@@ -166,6 +190,7 @@ class App:
         from . import ai_denoise
         ai_denoise.use(cfg.data)
         self._mask_big = None
+        self._style_cache = None
         self._finder = None
 
     # ---------- 档案 / 风格 ----------
@@ -174,6 +199,9 @@ class App:
         from .prefs import remember_profile
         remember_profile(self.cfg.data, self.profile.name)
         self.clear_base_cache()
+
+    def old_tone(self, sid: int) -> bool:
+        return int(sid) in self._old_tone
 
     def active_slot(self):
         return self._job_slot or self.profile.settings.get("active_style") or "默认"
@@ -211,15 +239,29 @@ class App:
         raise KeyError(name)
 
     def profile_info(self) -> dict:
-        from .prefs import list_profiles
+        from .prefs import list_profiles, list_users
         from .sharing import load_styles
         profile = self.profile
         s = profile.settings
         from . import CHANNEL
-        return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), settings=s, channel=CHANNEL,
-                    slots=profile.slots(), active_slot=s.get("active_style"),
+        return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), users=list_users(self.cfg.profiles),
+                    settings=s, channel=CHANNEL,
+                    slots=profile.slots(), active_slot=s.get("active_style"), damaged=self._damaged(),
                     styles=[dict(name=x.name, note=x.note, source=x.source, lut=x.lut is not None)
                             for x in load_styles(profile) if not x.hidden])
+
+    def _damaged(self) -> list[str]:
+        """哪些学到的东西读不出来了（磁盘出错、写到一半断电）。软件照常能用，只是这几样按默认的来。"""
+        from .color_learn import _model
+        prof, out = self.profile, []
+        if prof.damaged():
+            out.append(t("选片偏好"))
+        slot = self.active_slot()
+        if (prof.slot_dir(slot) / "benshe_scene.npz").exists() and _model(prof, slot) is None:
+            out.append(t("「本色」偏好"))
+        if self._compose_pref()[1]:
+            out.append(t("构图习惯"))
+        return out
 
     # ---------- 后台任务 ----------
     def _prune_jobs(self, limit=_MAX_JOBS):
@@ -255,9 +297,10 @@ class App:
             raise
         return jid
 
-    def start_import(self, folder: str, by_shoot_date: bool, into: str | None = None) -> str:
+    def start_import(self, folder: str | None, by_shoot_date: bool, into: str | None = None, items=None,
+                     name: str | None = None) -> str:
         from .importer import ImportJob
-        return self._start_job(ImportJob(self, folder, by_shoot_date, into))
+        return self._start_job(ImportJob(self, folder, by_shoot_date, into, items, name))
 
     def start_average(self, pid: str, ids, median: bool) -> str:
         from .stack import AverageJob
@@ -306,9 +349,11 @@ class App:
         if ids is not None or nine is not None:
             rec = self.projects.get(pid)
         if nine is not None:
+            from . import color_learn
             from .nine import NineJob
             nj = self.get_job(str(nine))
             if (not isinstance(nj, NineJob) or nj.state.get("stage") != "完成" or nj.pid != pid
+                    or nj.base != color_learn.stamp(self.profile, self.active_slot())      # 预览以后「本色」变了
                     or rec.get("profile") not in (None, nj.profile_name)):
                 raise ValueError(t("请在当前档案和项目里重新生成九图，等预览完成后再导出"))
             st = nj.state
@@ -328,9 +373,128 @@ class App:
             profile.log("nine", project=pid, ids=ids, unify=nj.unify_tone, style=nj.style)
         if isinstance(plan, dict) and not profile.settings.get("read_only"):
             job.app.export_plans().set_last(plan)
+        if nine is None:                       # 九图是另挑的一组，不代表这次选片
+            job.on_done = _after_export
         return self._start_job(job)
 
+    def start_learn(self):
+        from .learn import LearnJob
+        with self._jobs_lock:
+            if any(isinstance(j, LearnJob) and j.finished_at is None for j in self.jobs.values()):
+                return None                    # 正在学；下次导出会把这次的也算进去
+        return self._start_job(LearnJob(self))
+
+    def start_color_learn(self) -> str:
+        from .color_learn import ColorLearnJob
+        with self._jobs_lock:
+            if any(isinstance(j, ColorLearnJob) and j.finished_at is None for j in self.jobs.values()):
+                raise ValueError(t("已经在学习调色习惯了"))
+        return self._start_job(ColorLearnJob(self))
+
+    # ---------- 缓存 ----------
+    def _cache_files(self, kind: str) -> list[Path]:
+        """只列软件自己算出来、删了能重新生成的文件。合成的照片、模型、镜头库都不在里面。"""
+        if kind == "thumbs":
+            return [p for p in self.thumbs.glob("*.jpg") if re.search(r"_[0-9a-f]{24}$", p.stem)]   # 只认自己起的名字
+        from .ai_denoise import _cache_dir
+        # .part.npy 正在写，不动；放了很久的是上次断电留下的
+        return [p for p in _cache_dir().glob("*.npy")
+                if not p.name.endswith(".part.npy") or time.time() - p.stat().st_mtime > 3600]
+
+    def cache_info(self) -> dict:
+        out = {}
+        for kind in ("thumbs", "ai"):
+            out[kind] = 0
+            for p in self._cache_files(kind):
+                try:
+                    out[kind] += p.stat().st_size
+                except OSError:
+                    pass
+        return out
+
+    def clear_cache(self, kinds) -> dict:
+        if not isinstance(kinds, list) or not kinds or not all(k in ("thumbs", "ai") for k in kinds):
+            raise KeyError("kinds")
+        freed = 0
+        for kind in dict.fromkeys(kinds):
+            for p in self._cache_files(kind):
+                try:
+                    n = p.stat().st_size
+                    p.unlink()
+                    freed += n
+                except OSError:             # 正在用的那张留着
+                    pass
+        if "ai" in kinds:
+            self.clear_base_cache()
+        return dict(self.cache_info(), freed=freed)
+
     # ---------- 项目 ----------
+    def _check_idle(self, pid: str):
+        with self._jobs_lock:
+            busy = any(j.finished_at is None and (pid in (getattr(j, "pid", None), getattr(j, "into", None))
+                                                  or type(j).__name__ == "VisionJob") for j in self.jobs.values())
+        if busy:
+            raise ValueError(t("这个项目还有任务在进行，先取消或等它完成再删。"))
+
+    def delete_project(self, pid: str):
+        """只去掉项目记录（选片、调整），原片、导出的照片都不动。还有任务在用它时先不删。"""
+        self._check_idle(pid)
+        self.projects.delete(pid)
+
+    def remove_shot(self, pid: str, sid: int):
+        """把一张照片从项目里拿掉，原片不动。星级和调整留在记录里，撤销或重新导入时还在。"""
+        self._check_idle(pid)
+
+        def change(rec):
+            require_shots(rec, [sid])
+            picks, sel = rec.get("picks", []), rec.get("selected", [])
+            k = next((i for i, p in enumerate(picks) if p["id"] == sid), None)
+            rec.setdefault("removed", {})[str(sid)] = dict(
+                at=rec["shots"].index(sid), k=k, pick=None if k is None else picks[k], selected=sid in sel)
+            rec["shots"] = [i for i in rec["shots"] if i != sid]
+            rec["picks"] = [p for p in picks if p["id"] != sid]
+            rec["selected"] = [i for i in sel if i != sid]
+
+        self.projects.update(pid, change)
+
+    def restore_shot(self, pid: str, sid: int):
+        def change(rec):
+            old = rec.get("removed", {}).pop(str(sid), None)
+            if not old or sid in rec["shots"]:
+                return
+            rec["shots"].insert(old["at"], sid)
+            if old["pick"]:
+                rec.setdefault("picks", []).insert(old["k"], old["pick"])
+            if old["selected"]:
+                rec["selected"] = sorted({*rec.get("selected", []), sid})
+
+        self.projects.update(pid, change)
+
+    def reveal_shot(self, pid: str, sid: int):
+        """在资源管理器（访达）里指出这张原片。只认项目里的照片，不接受任意路径。"""
+        import subprocess
+        import sys
+        require_shots(self.projects.get(pid), [sid])
+        r = self._shot_files(sid)
+        path = next((p for p in (r["raw"], r["jpg"]) if p and os.path.exists(p)), None)
+        if not path:
+            raise ValueError(t("原片找不到了（移动硬盘没插上，或者文件被移走了）"))
+        path = os.path.abspath(path)
+        if sys.platform == "win32":
+            subprocess.Popen(f'explorer /select,"{path}"')
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+
+    def saved_local(self, pid: str, sid: int, version: str | None) -> tuple[list, list]:
+        """这张照片在这个版本里存下来的蒙版和去污点，导出页的小图用。"""
+        from . import versions as V
+        rec = self.projects.get(pid)
+        require_shots(rec, [sid])
+        e = V.edit_of(rec, sid, version)
+        return e.get("masks") or [], e.get("heal") or []
+
     def create_project(self, where: str, args=(), name=None, source="", *, manual_notice="") -> dict:
         join = "" if manual_notice else "JOIN features f ON f.id=s.id AND length(f.emb)>2"
         with self.cat.lock:
@@ -345,7 +509,7 @@ class App:
             for r in rows:
                 day = (r["shot_time"] or "")[:10]
                 group = groups.setdefault(day, len(groups))
-                picks.append(Pick(r["id"], group, 0.0, "rest", [] if picks else [manual_notice]).__dict__)
+                picks.append(Pick(r["id"], group, 0.0, "rest", []).__dict__)
 
             def init_manual(project):
                 project.update(profile=profile, auto_cull=False, picks=picks)
@@ -353,7 +517,11 @@ class App:
 
             return self.projects.update(rec["id"], init_manual)
         rec = self.projects.update(rec["id"], lambda p: p.update(profile=profile))
-        return self.compute(rec)
+        try:
+            return self.compute(rec)
+        except Exception:                      # 没算完的项目打开是空的，不留在列表里
+            self.projects.delete(rec["id"])
+            raise
 
     def add_to_project(self, pid: str, where: str, args=(), *, manual_notice="") -> dict:
         """把新导入的照片并进已有项目。已经在里面的不重复加；选片、星级、调整都保留，
@@ -396,17 +564,33 @@ class App:
         return dict(rec, _added=len(added))
 
     def compute(self, rec: dict):
+        """分组和推荐。算的时候又有照片加进来（另一次导入）就按新的列表重算，不然后加的会看不见。"""
+        while True:
+            out = self._compute(rec)
+            if out["shots"] == rec["shots"]:
+                return out
+            rec = out
+
+    def _compute(self, rec: dict):
         ids = rec["shots"]
         if not ids:
             return rec
         with self.cat.lock:
             shots = {r["id"]: r for r in self.cat.shots(f"id IN ({','.join(map(str, ids))})")}
-            E, tj = self.cat.features(ids)
-        rows = [dict(id=i, time=shots[i]["shot_time"] or "", day=(shots[i]["shot_time"] or "")[:10]) for i in ids]
+            seen = {r[0] for r in self.cat.db.execute("SELECT id FROM features WHERE length(emb)>2 AND id IN "
+                                                      "(SELECT value FROM json_each(?))", (json.dumps(ids),))}
+            good = [i for i in ids if i in seen]
+            E, tj = self.cat.features(good)
+        rows = [dict(id=i, time=shots[i]["shot_time"] or "", day=(shots[i]["shot_time"] or "")[:10]) for i in good]
         tech = [json.loads(t) for t in tj]
-        picks = cull(rows, E, tech, self.profile.current_head())
+        picks = cull(rows, E, tech, self.profile.current_head()) if good else []
+        # 读不出来的照片不参加推荐，但留在项目里，单独一组
+        last = 1 + max((p.group for p in picks), default=-1)
+        picks += [Pick(i, last, 0.0, "rest", []) for i in ids if i not in seen]
 
         def finish(project):
+            if project["shots"] != ids:
+                return
             project["picks"] = [p.__dict__ for p in picks]
             # 计算期间如果已经有人手动选片，保留他的选择。
             project.setdefault("selected", [p.id for p in picks if p.status == "pick"])
@@ -444,7 +628,7 @@ class App:
                     export_dir=str(self._downloads() / _safe_name(rec["name"])))
 
     def project_summary(self, p: dict, events: list | None = None) -> dict:
-        """主页「胶片时间线」用：拍摄日期、拍摄参数范围、6 张代表缩略图。"""
+        """主页「胶片时间线」用：拍摄日期、拍摄参数范围、代表缩略图（最多 30 张，页面按宽度决定显示几张）。"""
         ids = p["shots"]
         sel = p.get("selected", [])
         with self.cat.lock:
@@ -461,7 +645,7 @@ class App:
                                       rng([r["fnum"] for r in rows], pre="f/"),
                                       rng([r["iso"] for r in rows], pre="ISO ")) if x)
         pool = sel or [x["id"] for x in p.get("picks", []) if x["status"] == "pick"] or ids
-        thumbs = [pool[round(i * (len(pool) - 1) / 5)] for i in range(6)] if len(pool) > 6 else pool[:6]
+        thumbs = [pool[round(i * (len(pool) - 1) / 29)] for i in range(30)] if len(pool) > 30 else pool
         exported = any(e.get("kind") == "export" and e.get("project") == p["id"]
                        for e in (events if events is not None else self._recent_events()))
         return dict(id=p["id"], name=p["name"], created=p["created"], n=len(ids),
@@ -495,23 +679,29 @@ class App:
                             float(np.mean(rates)) if rates else None)
 
     def toggle(self, pid: str, sid: int, on: bool):
+        said = []          # 改完项目再记操作：拿着项目的锁去等档案的锁，会和正在启用新偏好的后台任务互相等死
+
         def change(rec):
             require_shots(rec, [sid])
             sel = set(rec.get("selected", []))
             status = next((p["status"] for p in rec.get("picks", []) if p["id"] == sid), "rest")
             if on and sid not in sel:
                 sel.add(sid)
-                self.profile.log("add" if status != "pick" else "keep", shot=sid, project=pid, was=status)
+                said.append(("add" if status != "pick" else "keep", status))
             elif not on and sid in sel:
                 sel.discard(sid)
-                self.profile.log("remove" if status == "pick" else "unselect", shot=sid, project=pid, was=status)
+                said.append(("remove" if status == "pick" else "unselect", status))
             rec["selected"] = sorted(sel)
 
-        return self.projects.update(pid, change)["selected"]
+        out = self.projects.update(pid, change)["selected"]
+        for kind, status in said:
+            self.profile.log(kind, shot=sid, project=pid, was=status)
+        return out
 
     def set_stars(self, pid: str, sid: int, n: int) -> dict:
         """打星（0 = 清除）。打了星的照片同时算作已选：没有人会给不要的照片打星。"""
         n = max(0, min(5, int(n)))
+        added = []
 
         def change(rec):
             require_shots(rec, [sid])
@@ -519,11 +709,24 @@ class App:
             stars[str(sid)] = n                 # 0 也记下：表示看过、去掉了原片里带的星级
             if n and sid not in rec.get("selected", []):
                 rec["selected"] = sorted({*rec.get("selected", []), sid})
-                self.profile.log("add", shot=sid, project=pid, was="stars")
+                added.append(sid)
 
         rec = self.projects.update(pid, change)
+        if added:
+            self.profile.log("add", shot=sid, project=pid, was="stars")
         self.profile.log("stars", shot=sid, project=pid, n=n)
         return dict(selected=rec["selected"], stars=n)
+
+    def foreign(self, pid) -> str | None:
+        """项目是别的使用者的（换了人，另一个标签页还开着旧项目）就返回那个人的名字：不能改，也不能学进现在这个人的偏好。"""
+        try:
+            who = self.projects.get(pid).get("profile")
+        except (KeyError, ValueError, TypeError, OSError):
+            return None                        # 没有这个项目：由各接口自己报
+        if who in (None, self.profile.name):
+            return None
+        from .prefs import profile_labels
+        return dict(profile_labels(self.cfg.profiles)).get(who, who)
 
     # ---------- 构图小测 ----------
     def quiz_questions(self, pid: str, n: int) -> list[dict]:
@@ -581,18 +784,36 @@ class App:
         profile = self.profile
         profile.require_writable()
         pref = fit_pref(answers)
-        (profile.dir / "compose.json").write_text(pref.to_json(), "utf-8")
+        if not pref.n:                         # 一题都没选出喜欢的：别拿空的盖掉以前学到的
+            raise ValueError(t("这次没有选出喜欢的裁法，原来学到的构图习惯没有变。"))
+        from .exportfiles import write_text
+        if self._compose_pref()[1]:            # 旧文件坏了：换个名字留着，不直接盖掉
+            os.replace(profile.dir / "compose.json", profile.dir / "compose.broken.json")
+        write_text(profile.dir / "compose.tmp", profile.dir / "compose.json", pref.to_json())
         profile.log("compose_quiz", n=pref.n, consistency=pref.consistency)
         return dict(describe=pref.describe(), n=pref.n, consistency=pref.consistency)
+
+    def _compose_pref(self):
+        """(构图偏好, 文件是不是坏了)。坏了就当作还没做过小测。"""
+        from .compose import ComposePref
+        try:
+            pref = ComposePref(**json.loads((self.profile.dir / "compose.json").read_text("utf-8")))
+            len(pref.w), pref.n > 0
+            return pref, False
+        except FileNotFoundError:
+            return ComposePref.neutral(), False
+        except (ValueError, TypeError):
+            return ComposePref.neutral(), True
 
     # ---------- 调色：本色 + 固定风格 ----------
     def clear_base_cache(self):
         with _CACHE_LOCK:
             self._base_cache.clear()
+            self._auto_ops.clear()
             self._noise_cache.clear()
 
     def base_render(self, sid: int, size: int = 1400, cache: bool = True, *, raw16: bool = False,
-                    ai: float = 0.0, ai_compute: bool = False) -> np.ndarray:
+                    ai: float = 0.0, ai_compute: bool = False, auto_only: bool = False):
         """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张（导出大图不缓存）。
         ai：AI 降噪强度（只对 RAW）；ai_compute：没算过就现算（导出用）。"""
         r = self._shot_files(sid)
@@ -607,36 +828,56 @@ class App:
         slot = self._job_slot or profile.settings.get("active_style") or "默认"
         from . import orient
         from . import lensdb
-        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp(), ai_key)
+        # 学过「本色」偏好时要看这张的画面特征；还没分析过的照片也照样缓存，分析完以后键变了，自然重做
+        sb, emb = profile.slot_dir(slot) / "benshe_scene.npz", None
+        model = None
+        if sb.exists():          # 「自动学习」关掉只是不再学新的，已学到的照样用
+            from .color_learn import _model
+            model = _model(profile, slot)
+        if model is not None:
+            try:
+                with self.cat.lock:
+                    E, _ = self.cat.features([sid])
+                emb = E[0] if E.shape[1] > 1 else None
+            except KeyError:
+                pass  # 重扫已发现照片变化，可能还在重新分析画面。
+        from .color_learn import pinned
+        fixed, bias = pinned(profile, slot, sid)       # 调过、导出过的照片固定在当时的偏好上
+        learned = sb.stat().st_mtime_ns if emb is not None else 0
+        key = (sid, size, profile.name, slot, learned, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp(), ai_key)
         # RAW 导出 TIFF 16 位不能复用已经量化到 8 位的预览。
         if not raw16:
             with _CACHE_LOCK:
                 cached = self._base_cache.get(key)
-            if cached is not None:
+                if auto_only and key in self._auto_ops:
+                    return self._auto_ops[key]
+            if cached is not None and not auto_only:
                 return cached
         from .benshe import develop, develop_float
-        bias = None
-        sb = profile.slot_dir(slot) / "benshe_scene.npz"
-        if sb.exists():          # 「自动学习」关掉只是不再学新的，已学到的照样用
-            from .benshe_learn import SceneBias
-            try:
-                with self.cat.lock:
-                    E, _ = self.cat.features([sid])
-                if E.shape[1] > 1:
-                    bias = SceneBias.load(sb).predict(E[0])
-            except KeyError:
-                pass  # 重扫已发现照片变化，可能还在重新分析画面。
-            cache = cache and bias is not None
+        kw["legacy"] = self.old_tone(sid)
+        if emb is not None and not fixed:
+            bias = model.predict(emb)
         if raw16 and r["raw"]:
             return develop_float(r["raw"], bias, size, **kw)[0]
+        auto = {}
+        if size == 1400 and not ai_key:
+            kw["auto"] = auto
         im, _, _ = develop(r["raw"] or r["jpg"], bias, size, **kw)
         x = np.asarray(im, np.float32) / 255
+        if "auto" in kw:
+            with _CACHE_LOCK:
+                self._auto_ops[key] = auto
+                _trim(self._auto_ops, 2000, lambda v: 0)
         if not cache:
             return x
         with _CACHE_LOCK:
             self._base_cache[key] = x
             _trim(self._base_cache, 12, lambda v: v.nbytes)
-        return x
+        return auto if auto_only else x
+
+    def auto_ops(self, sid: int) -> dict:
+        """「本色」给这张调了多少，换算成滑块的数值。打开照片时已经顺带算好。"""
+        return self.base_render(sid, auto_only=True)
 
     def style_hint(self, sid: int) -> list[dict]:
         from .style_pref import choices, suggest
@@ -733,17 +974,27 @@ class App:
                 self.profile.log("style_choice", shot=sid, style=style, strength=strength, tweak={}, via="apply")
         return dict(ok=True, n=len(ids), before=before, logged=shots)
 
-    def restore_edits(self, pid: str, before: dict, version: str, logged=()) -> dict:
-        """撤销一次套用：放回原来的调整，原来没调过的恢复成没调过。"""
+    def restore_edits(self, pid: str, before: dict, version: str, logged=(), applied=None) -> dict:
+        """撤销一次套用：放回原来的调整，原来没调过的恢复成没调过。
+        套用以后又改过的（比如在另一个标签页里）保留新的，不盖掉。applied：当时套用的 (风格, 强度)。"""
         from . import geometry as G
         from . import heal
         from . import masks as M
         from . import versions as V
 
+        kept = []
+
+        def rest(e):
+            return {k: v for k, v in (e or {}).items() if k not in ("style", "strength") and v}
+
         def change(rec):
             require_shots(rec, [int(k) for k in before])
             edits = V.get(rec, version)["edits"]
             for k, e in before.items():
+                now = edits.get(str(int(k))) or {}
+                if rest(now) != rest(e) or applied and (now.get("style"), now.get("strength")) != tuple(applied):
+                    kept.append(int(k))
+                    continue
                 if e is None:
                     edits.pop(str(int(k)), None)
                     continue
@@ -754,8 +1005,8 @@ class App:
 
         self.projects.update(pid, change)
         if logged:
-            self.profile.log("style_undo", shots=[int(i) for i in logged])
-        return dict(ok=True)
+            self.profile.log("style_undo", shots=[int(i) for i in logged if int(i) not in kept])
+        return dict(ok=True, kept=len(kept))
 
     # ---------- 蒙版 ----------
     @property
@@ -905,11 +1156,7 @@ class App:
         from .denoise import split
         noise, tweak = split(tweak)
         full = self.healed(sid, size, spots, noise)
-        x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
-        if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
-            x = self._masked(sid, size, full, x, masks, crop)
-        if style and style != "本色":
-            x = apply(x, self.find_style(style), strength)
+        x = self._styled(sid, size, full, crop, masks, style, strength)
         if tweak:
             x = apply_ops(x, tweak)
         if view == "sharp":         # 拖「锐化蒙版」时：白的地方才锐化
@@ -926,6 +1173,31 @@ class App:
         fine = dict(quality=95, subsampling=0) if size > 3200 else dict(quality=90)
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", **fine)
         return buf.getvalue()
+
+    def _styled(self, sid, size, full, crop, masks, style, strength) -> np.ndarray:
+        """裁剪 → 局部调整 → 风格。拖曝光、对比度这些滑块时这三步都没变：留着最近一张的结果，
+        每帧只用再算滑块那一步（带风格时一帧从约 190 毫秒降到约 40 毫秒）。
+        只认同一个 full 对象（降噪、去污点、换照片都会给新的对象）；风格按内容认，改了同名风格也不会拿错。"""
+        from . import geometry as G
+        from .styles import apply
+        st = self.find_style(style) if style and style != "本色" else None
+        key = (sid, size, json.dumps(crop, sort_keys=True), json.dumps(masks, sort_keys=True), id(self.finder),
+               style, float(strength), None if st is None else (st.to_json(), None if st.lut is None else hash(st.lut.tobytes())))
+        small = full.shape[0] * full.shape[1] <= MASK_CACHE_PX
+        if small:
+            with _CACHE_LOCK:
+                hit = self._style_cache
+            if hit is not None and hit[0] == key and hit[1] is full:
+                return hit[2]
+        x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
+        if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
+            x = self._masked(sid, size, full, x, masks, crop)
+        if st is not None:
+            x = apply(x, st, strength)
+        if small:                   # 放大到 100% 的大图不留：一份就上百 MB
+            with _CACHE_LOCK:
+                self._style_cache = (key, full, x)
+        return x
 
     def wb_pick(self, sid: int, style: str, strength: float, crop: dict | None, x: float, y: float) -> dict:
         """白平衡吸管：点一块本该是白色或灰色的地方，算出让它变中性的色温、色调。"""
@@ -956,14 +1228,13 @@ class App:
         """「按你的习惯裁剪」：先自动拉直，再按你学到的构图偏好给 3 个裁法。
         没学到偏好时只拉直、不替你做主（如实告诉你需要先做构图小测）。"""
         from . import geometry as G
-        from .compose import ComposePref, suggest_crop
+        from .compose import suggest_crop
         im = load_preview(self.path_of(sid), 1000)
         W, H = im.size
         _li = G.level_info(im)
         ang0, why = _li["angle"], _li["why"]
         ang = ang0 or 0.0
-        p = self.profile.dir / "compose.json"
-        pref = ComposePref(**json.loads(p.read_text("utf-8"))) if p.exists() else ComposePref.neutral()
+        pref = self._compose_pref()[0]
         rot = G.apply_pil(im, dict(x=0, y=0, w=1, h=1, angle=ang)) if ang else im
         out = []
         for c, score in suggest_crop(rot, pref, aspect or W / H):
@@ -1038,9 +1309,9 @@ class App:
         return dict(fixed=fixed, still=still)
 
     def lens_state(self, sid: int) -> str:
-        """调整页显示用：ok = 按镜头参数校正了；none = RAW 里读不到参数（别的品牌、手动 / 转接镜头），保持原样；
+        """修图页显示用：ok = 按镜头参数校正了；none = RAW 里读不到参数（别的品牌、手动 / 转接镜头），保持原样；
         camera = 只有 JPG，相机已经校正过；missing = 原片不在。每张只读一次文件头。"""
-        cache = self.__dict__.setdefault("_lens_states", {})
+        cache = self._lens_states
         if sid in cache:
             return cache[sid]
         r = self._shot_files(sid)
@@ -1053,7 +1324,7 @@ class App:
                 if read(r["raw"]) is not None:
                     state = "ok"
                 elif not lensdb.available():
-                    state = "nodb"            # 还没下载镜头库：调整页给一个下载按钮
+                    state = "nodb"            # 还没下载镜头库：修图页给一个下载按钮
                 else:
                     state = "db" if lensdb.profile(r["raw"]) is not None else "none"
             except Exception:
@@ -1070,7 +1341,7 @@ class App:
         with _CACHE_LOCK:
             for c in (self._base_cache, self._noise_cache, self._heal_cache, self._mask_cache):
                 c.clear()
-        self.__dict__.pop("_lens_states", None)
+        self._lens_states.clear()
         return n
 
     def ai_state(self, sid: int) -> dict:
@@ -1079,10 +1350,14 @@ class App:
         r = self._shot_files(sid)
         raw = r["raw"] if r["raw"] and Path(r["raw"]).exists() else None
         cache = self.__dict__.setdefault("_ai_support", {})
+        why = None
         if raw and raw not in cache:
-            cache[raw] = A.supported_path(raw)
-        return dict(model=A.ready(), mb=round(A.SIZE / 2 ** 20), gpu=A.gpu(), raw=bool(raw),
-                    supported=bool(raw and cache[raw]), done=bool(raw and A.cached(raw)))
+            try:
+                cache[raw] = A.supported_path(raw)
+            except OSError as e:           # 这次读不了，不记下来：文件补好以后还能用
+                why = str(e)
+        return dict(model=A.ready(), mb=round(A.SIZE / 2 ** 20), gpu=A.gpu(), raw=bool(raw), why=why,
+                    supported=bool(raw and cache.get(raw)), done=bool(raw and A.cached(raw)))
 
     def vision_state(self) -> dict:
         from . import vision_model as V
@@ -1106,7 +1381,7 @@ class App:
                 raise ValueError(t("还没有下载 AI 降噪模型。"))
             st = self.ai_state(int(sid))
             if not st["supported"]:
-                raise ValueError(t("AI 降噪只支持常见的拜耳排列 RAW（大多数相机）；JPG 和富士 X-Trans 用普通降噪。"))
+                raise ValueError(st["why"] or t("AI 降噪只支持常见的拜耳排列 RAW（大多数相机）；JPG 和富士 X-Trans 用普通降噪。"))
             path = self._shot_files(int(sid))["raw"]
         with self._jobs_lock:
             if any(type(j).__name__ == "AiJob" and j.finished_at is None and j.kind == kind for j in self.jobs.values()):
@@ -1158,7 +1433,7 @@ class App:
             # 原片读不到（移动硬盘没插）：用缓存里这张别的尺寸缩一下，选片还能接着做
             old = self._any_cached(sid)
             if old is None:
-                raise FileNotFoundError(stamp[0])
+                raise
             im = Image.open(io.BytesIO(old))
             im.thumbnail((size, size))
             buf = io.BytesIO()
@@ -1180,7 +1455,8 @@ class App:
         q = 1 if quarter > 0 else -1
         k = orient.turn([r["jpg"], r["raw"]], q)
         for rec in self.projects.all():
-            if sid not in rec.get("shots", []):
+            # 很旧的项目还没有版本记录，调整在操作记录里；补上空版本会让导出不再读它们
+            if sid not in rec.get("shots", []) or not rec.get("versions"):
                 continue
 
             def change(p):
@@ -1269,8 +1545,11 @@ def make_handler(app: App):
             self.send_header("Content-Length", str(len(body)))
             if no_cache:
                 self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:          # 切走照片时网页会取消旧请求，不算出错，不记进反馈
+                self.close_connection = True
 
         def _web(self, name):
             # 只接收单个文件名，拒绝子路径、Windows 盘符和符号链接。
@@ -1306,11 +1585,14 @@ def make_handler(app: App):
                 if u.path == "/api/language":
                     return self._language()
                 if u.path == "/api/projects":
+                    from .prefs import list_users
                     ev = app._recent_events()
                     ps = [app.project_summary(p, ev) for p in app.projects.all()
                           if p.get("profile") in (None, app.profile.name)]
                     ps.sort(key=lambda p: p["day"] or p["created"], reverse=True)
-                    return self._json(dict(projects=ps, profile=app.profile.name,
+                    return self._json(dict(projects=ps, broken=len(app.projects.broken), profile=app.profile.name,
+                                           user=next((x for x in list_users(app.cfg.profiles)
+                                                      if x["name"] == app.profile.name), None),
                                            experience=app.profile.settings.get("experience")))
                 if u.path == "/api/project":
                     return self._json(app.project_view(q["id"][0]))
@@ -1323,6 +1605,7 @@ def make_handler(app: App):
                     stage = state["stage"]
                     state["status"] = {"完成": "done", "出错": "error", "已取消": "cancelled"}.get(stage, "running")
                     state["stage_label"] = t(stage)
+                    state["cancelling"] = bool(job and job.cancelled and state["status"] == "running")
                     if state.get("message"):
                         state["message"] = t(state["message"])
                     if state.get("skipped"):
@@ -1334,8 +1617,16 @@ def make_handler(app: App):
                     return self._json([dict(name=source("本色"), note=source("还原你拍摄时看到的样子"))] +
                                       [dict(name=s.name, note=s.note, **({"mine": True} if mine else {}))
                                        for s, mine in app.style_list()])
+                if u.path == "/api/cache":
+                    return self._json(app.cache_info())
                 if u.path == "/api/profile":
                     return self._json(app.profile_info())
+                if u.path == "/avatar":
+                    from .prefs import avatar_file
+                    path = avatar_file(app.cfg.profiles, q["name"][0])
+                    if not path:
+                        return self._json({"error": "not found"}, 404)
+                    return self._send(200, path.read_bytes(), "image/jpeg", no_cache=True)
                 if u.path == "/api/profile/export":
                     from .sharing import PROFILE_EXT, export_profile
                     from urllib.parse import quote
@@ -1343,7 +1634,7 @@ def make_handler(app: App):
                     self.send_response(200)
                     self.send_header("Content-Type", "application/octet-stream")
                     self.send_header("Content-Disposition",
-                                     f"attachment; filename*=UTF-8''{quote(app.profile.name + PROFILE_EXT)}")
+                                     f"attachment; filename*=UTF-8''{quote(app.profile.label + PROFILE_EXT)}")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
@@ -1352,6 +1643,8 @@ def make_handler(app: App):
                     return self._json(app.review(q["project"][0]))
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
+                if u.path == "/api/auto":
+                    return self._json(app.auto_ops(int(q["id"][0])))
                 if u.path == "/api/denoise_hint":
                     return self._json(app.denoise_hint(int(q["id"][0])) or {})
                 if u.path.startswith("/nine/"):
@@ -1370,11 +1663,18 @@ def make_handler(app: App):
                 if u.path.startswith("/look/"):
                     from . import geometry as G
                     sid = int(u.path.split("/")[2])
+                    if q.get("v", [""])[0] == "warm":     # 胶片条里下一张：先把 RAW 解出来放进缓存，点过去就不用等
+                        app.base_render(sid, _view_size(q))
+                        return self._send(204, b"", "text/plain")
                     ops = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 8000 else {}
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     w = _view_size(q)
+                    if "p" in q:                          # 导出页的小图：直接用项目里存下来的蒙版和去污点
+                        ms, sp = app.saved_local(q["p"][0], sid, q.get("ver", [None])[0])
+                    else:
+                        ms, sp = (app.drafted(q.get("m", [""])[0], k) for k in (0, 1))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
-                                                    w, ops, c, app.drafted(q.get("m", [""])[0]), app.drafted(q.get("m", [""])[0], 1),
+                                                    w, ops, c, ms, sp,
                                                     q.get("v", [""])[0] == "dust", q.get("v", [""])[0]), "image/jpeg", no_cache=True)
                 if u.path.startswith("/mask/"):
                     from . import geometry as G
@@ -1431,6 +1731,8 @@ def make_handler(app: App):
                     ref = int(q["ref"][0]) if "ref" in q else None
                     return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg", no_cache=True)
                 self._json({"error": "not found"}, 404)
+            except OriginalMissing as e:
+                self._json({"error": str(e), "missing": True}, 404)
             except FileNotFoundError:
                 self._json({"error": t("找不到请求的资源")}, 404)
             except KeyError as e:
@@ -1451,11 +1753,13 @@ def make_handler(app: App):
                 n = int(self.headers.get("Content-Length", 0))
                 if n < 0:
                     return self._json({"error": t("请求长度不正确")}, 400)
-                b = json.loads(self.rfile.read(n) or b"{}")
+                b = json.loads(self.rfile.read(n) or b"{}", parse_constant=_no_constant)
             except ValueError:
                 return self._json({"error": t("请求内容不是有效的 JSON")}, 400)
             if not isinstance(b, dict):
                 return self._json({"error": t("请提交 JSON 对象")}, 400)
+            if who := app.foreign(b.get("project")):
+                return self._json({"error": t("这是「{name}」的项目，先点主页右上角的头像切换过去。", name=who)}, 400)
             try:
                 if u.path == "/api/language":
                     i18n.save_language(app.cfg.data, b.get("language"))
@@ -1468,7 +1772,19 @@ def make_handler(app: App):
                 if u.path == "/api/quiz":
                     return self._json(app.quiz_submit(b["answers"]))
                 if u.path.startswith("/api/profile/") or u.path.startswith("/api/style/"):
-                    from .sharing import import_profile, save_style, style_code, style_from_code
+                    from .sharing import free_name, import_profile, name_conflict, save_style, style_code, style_from_code
+
+                    def save_imported(style):
+                        """导入的风格：重名时先不存，告诉前端让用户选另起名字还是替换自己的同名风格。"""
+                        name = str(b.get("name") or "").strip()[:40]
+                        if name:
+                            style.name = name
+                        overwrite = bool(b.get("overwrite"))
+                        clash = name_conflict(profile, style.name)
+                        if clash and not (overwrite and clash == "mine"):
+                            return self._json({"conflict": style.name, "can_overwrite": clash == "mine",
+                                               "suggest": free_name(profile, style.name)})
+                        return self._json({"name": save_style(profile, style, overwrite=overwrite)})
                     try:
                         act = u.path.rsplit("/", 1)[1]
                         profile = app.profile
@@ -1479,11 +1795,25 @@ def make_handler(app: App):
                             if not name:
                                 raise ValueError(t("名字不能为空"))
                             app.switch_profile(name, create=True)
+                        elif act == "rename":
+                            profile.rename(app.cfg.profiles, b["name"])
+                        elif act == "avatar":
+                            import base64
+                            profile.set_avatar(base64.b64decode(str(b.get("data") or "").rpartition(",")[2]))
                         elif act == "new_slot":
                             profile.new_slot(b.get("name") or None)
                             app.clear_base_cache()
                         elif act == "use_slot":
                             profile.use_slot(b["name"])
+                            app.clear_base_cache()
+                        elif act == "rename_slot":
+                            profile.rename_slot(b["name"], b.get("label") or "")
+                        elif act == "delete_slot":
+                            # 后台任务（导出、学习）认的是开始时的档位，做完之前不能删
+                            if any(j.finished_at is None and getattr(getattr(j, "app", None), "_job_slot", None) == b["name"]
+                                   for j in list(app.jobs.values())):
+                                raise ValueError(t("后台任务正在用这个档位，等它做完再删。"))
+                            profile.delete_slot(b["name"])
                             app.clear_base_cache()
                         elif act == "code":
                             return self._json({"code": style_code(app.find_style(b["name"]))})
@@ -1505,21 +1835,21 @@ def make_handler(app: App):
                             return self._json({"ok": True})
                         elif act == "import_code":
                             profile.require_writable()
-                            return self._json({"name": save_style(profile, style_from_code(b["code"]))})
+                            return save_imported(style_from_code(b["code"]))
                         elif act == "import_file":
                             p = Path(str(b["path"]).strip().strip('"'))
                             if p.suffix.lower() != ".paprofile":
                                 profile.require_writable()
                             if p.suffix.lower() == ".cube":
                                 from .styles import load_cube
-                                return self._json({"name": save_style(profile, load_cube(p))})
+                                return save_imported(load_cube(p))
                             if p.suffix.lower() == ".xmp":
                                 from .styles import load_lightroom_preset
-                                return self._json({"name": save_style(profile, load_lightroom_preset(p))})
+                                return save_imported(load_lightroom_preset(p))
                             if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".heif", ".hif", ".tif", ".tiff"):
                                 from .reference import style_from_reference
                                 im = load_preview(str(p), 800)
-                                return self._json({"name": save_style(profile, style_from_reference(im, p.stem + t(" 仿色")))})
+                                return save_imported(style_from_reference(im, p.stem + t(" 仿色")))
                             if p.suffix.lower() == ".paprofile":
                                 prof = import_profile(p.read_bytes(), app.cfg.profiles)
                                 return self._json({"name": prof.name, "profile": True})
@@ -1563,13 +1893,21 @@ def make_handler(app: App):
                 if u.path == "/api/pickdir":
                     from .exportplan import pick_folder
                     try:
-                        return self._json({"path": pick_folder(str(b.get("start", "")))})
+                        why, start = b.get("purpose"), str(b.get("start", ""))
+                        if why == "style":
+                            kinds = ("*.paprofile" if app.profile.settings.get("read_only") else
+                                     "*.cube *.xmp *.jpg *.jpeg *.png *.heic *.heif *.hif *.tif *.tiff *.paprofile")
+                            return self._json({"path": pick_folder(start, t("选择要导入的文件"), kinds)})
+                        return self._json({"path": pick_folder(start, t("选择照片所在的文件夹") if why == "import" else "")})
                     except RuntimeError as e:
                         return self._json({"error": str(e)}, 500)
+                if u.path in ("/api/shot/remove", "/api/shot/restore", "/api/shot/reveal"):
+                    getattr(app, u.path.rsplit("/", 1)[1] + "_shot")(str(b["project"]), int(b["id"]))
+                    return self._json({"ok": True})
                 if u.path == "/api/reveal":
                     # 只打开「导出任务」自己的文件夹，不接受任意路径
                     job = app.get_job(str(b.get("job")))
-                    if type(job).__name__ != "ExportJob" or job.state.get("stage") != "完成":
+                    if type(job).__name__ != "ExportJob" or job.state.get("stage") not in ("完成", "已取消"):
                         return self._json({"error": t("找不到这次导出")}, 404)
                     import subprocess
                     import sys
@@ -1584,11 +1922,18 @@ def make_handler(app: App):
                     return self._json(app.relink(str(b["project"])))
                 if u.path == "/api/import":
                     try:
-                        return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")), b.get("into") or None)})
+                        items = b.get("items")
+                        if items is None and not isinstance(b.get("folder"), str):
+                            raise ValueError(t("找不到这个文件夹"))
+                        return self._json({"job": app.start_import(b.get("folder"), bool(b.get("by_shoot_date")),
+                                                                   b.get("into") or None, items,
+                                                                   b.get("name") if isinstance(b.get("name"), str) else None)})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/rotate":
-                    return self._json(app.rotate(int(b["id"]), int(b.get("q", 1))))
+                    out = app.rotate(int(b["id"]), int(b.get("q", 1)))
+                    # 转过的裁剪、蒙版一起带回去：分两次要的话，中间断一下页面就会拿着旧方向的
+                    return self._json(dict(out, project=app.project_view(b["project"])) if b.get("project") else out)
                 if u.path == "/api/pano":
                     try:
                         return self._json({"job": app.start_pano(b["project"], b.get("ids") or [], b.get("fill") is True)})
@@ -1676,7 +2021,8 @@ def make_handler(app: App):
                         if u.path.endswith("apply"):
                             return self._json(app.apply_style(b["project"], b["ids"], str(b["style"]),
                                                               float(b.get("strength", 1.0)), b["version"]))
-                        return self._json(app.restore_edits(b["project"], b["before"], b["version"], b.get("logged") or ()))
+                        return self._json(app.restore_edits(b["project"], b["before"], b["version"], b.get("logged") or (),
+                                                            b.get("applied")))
                     except KeyError:
                         return self._json({"error": t("这个调色版本或风格已不存在，请刷新项目后再试")}, 409)
                 if u.path.startswith("/api/version/"):
@@ -1717,6 +2063,18 @@ def make_handler(app: App):
                     ops, ok, bad = parse(str(b.get("text", ""))[:200])
                     app.profile.log("tweak", shot=b.get("shot"), text=str(b.get("text", ""))[:200], understood=ok)
                     return self._json(dict(ops=merge(_clean_ops(b.get("ops")), ops), understood=ok, unknown=bad))
+                if u.path == "/api/project/delete":
+                    app.delete_project(str(b["id"]))
+                    return self._json({"ok": True})
+                if u.path == "/api/project/restore":
+                    app.projects.restore(str(b["id"]))
+                    return self._json({"ok": True})
+                if u.path == "/api/cache/clear":
+                    return self._json(app.clear_cache(b.get("kinds")))
+                if u.path == "/api/job/cancel":
+                    if job := app.get_job(str(b.get("job"))):
+                        job.cancel()
+                    return self._json({"ok": True})
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
@@ -1731,11 +2089,6 @@ def make_handler(app: App):
                         return self._json(dict(job=app.start_vision()))
                     except ValueError as e:
                         return self._json(dict(error=str(e)))
-                if u.path == "/api/aidn/cancel":
-                    job = app.get_job(str(b.get("job")))
-                    if type(job).__name__ in ("AiJob", "VisionJob"):
-                        job.cancel()
-                    return self._json({"ok": True})
                 if u.path == "/api/lensdb/download":
                     try:
                         return self._json(dict(ok=True, lenses=app.download_lensdb()))
@@ -1747,12 +2100,16 @@ def make_handler(app: App):
                         from . import CHANNEL
                         changes["experimental"] = bool(changes["experimental"]) and CHANNEL != "release"
                     return self._json(app.profile.update_settings(**changes))
+                if u.path == "/api/learn/color":
+                    return self._json({"job": app.start_color_learn()})
                 if u.path == "/api/learn":
                     from .learn import learning_result
                     return self._json(learning_result(app))
                 self._json({"error": "not found"}, 404)
             except ReadOnlyProfile as e:
                 self._json({"error": str(e)}, 400)
+            except OriginalMissing as e:
+                self._json({"error": str(e), "missing": True}, 404)
             except FileNotFoundError:
                 self._json({"error": t("找不到请求的资源")}, 404)
             except ValueError as e:

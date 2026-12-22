@@ -11,11 +11,13 @@ import re
 import threading
 import time
 import uuid
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from .exportfiles import keep_broken, write_text
 from .i18n import t
 from .tech import TECH_KEYS, vector
 
@@ -228,8 +230,7 @@ def _available(parent: Path, name: str) -> str:
 
 def _write_json(path: Path, data: dict):
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
-    tmp.replace(path)
+    write_text(tmp, path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 class Profile:
@@ -261,11 +262,54 @@ class Profile:
     def create(cls, root: Path, name: str):
         with _profiles_lock:
             taken = set(list_profiles(root))
+            shown = {label for _, label in profile_labels(root)}
             base, i = name, 1
-            while name in taken:
+            while name in taken or name in shown:
                 name = f"{base}（{i}）"
                 i += 1
-            return cls(root, name)
+            p = cls(root, name)
+            if name != base and base not in shown:       # 只是和别人改名前的内部名字撞了：显示的还是想要的名字
+                p.update_settings(label=base)
+            return p
+
+    # 显示的名字和头像。项目、学到的东西都按 name 认人，所以改名只改显示的名字，name 永远不变
+    @property
+    def label(self) -> str:
+        return self.settings.get("label") or self.name
+
+    def rename(self, root: Path, label: str):
+        label = " ".join(str(label).split())[:30]
+        if not label:
+            raise ValueError(t("名字不能为空"))
+        with _profiles_lock:
+            if any(shown == label and name != self.name for name, shown in profile_labels(root)):
+                raise ValueError(t("已经有叫「{name}」的用户了", name=label))
+            self.update_settings(label=label)
+
+    def set_avatar(self, data: bytes | None):
+        """头像缩成 256 的小方图存在档案里，不留原图和拍摄信息；分享档案时不带。data 为空就去掉头像。"""
+        import io
+        from PIL import Image, ImageOps
+        from . import imageio  # noqa: F401  （让 HEIC 也能打开）
+        path = self.dir / "avatar.jpg"
+        with self.lock:
+            self.require_writable()
+            if not data:
+                path.unlink(missing_ok=True)
+                return
+            try:
+                with Image.open(io.BytesIO(data)) as im:
+                    im.draft("RGB", (512, 512))
+                    im = ImageOps.exif_transpose(im)
+                    if im.mode in ("RGBA", "LA", "P"):
+                        im = im.convert("RGBA")
+                        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+                    im = ImageOps.fit(im.convert("RGB"), (256, 256), Image.LANCZOS, centering=(.5, .4))
+            except Exception:
+                raise ValueError(t("这个文件不是能打开的图片，换一张试试。")) from None
+            tmp = path.with_suffix(".tmp")
+            im.save(tmp, "JPEG", quality=90)
+            tmp.replace(path)
 
     # 「本色」偏好档位
     def slot_dir(self, slot: str | None = None) -> Path:
@@ -297,6 +341,37 @@ class Profile:
             if name not in self.slots():
                 raise KeyError(name)
             self.update_settings(active_style=name)
+
+    def rename_slot(self, name: str, label: str):
+        """只改显示的名字，文件夹不动：正在用这个档位的后台任务不受影响。"""
+        label = " ".join(str(label).split())[:30]
+        with self.lock:
+            labels = dict(self.require_writable().get("slot_labels") or {})
+            if name not in self.slots():
+                raise KeyError(name)
+            if not label:
+                raise ValueError(t("名字不能为空"))
+            if any(labels.get(n, n) == label for n in self.slots() if n != name):
+                raise ValueError(t("已经有叫「{name}」的档位了", name=label))
+            self.update_settings(slot_labels={**labels, name: label})
+
+    def delete_slot(self, name: str):
+        """删掉一个档位和它学到的东西。至少留一个；删的是正在用的，就换到「默认」或剩下的第一个。"""
+        import shutil
+        with self.lock:
+            s = self.require_writable()
+            rest = [n for n in self.slots() if n != name]
+            if len(rest) == len(self.slots()):
+                raise KeyError(name)
+            if not rest:
+                raise ValueError(t("至少要留一个档位"))
+            labels = {k: v for k, v in (s.get("slot_labels") or {}).items() if k != name}
+            active = s["active_style"]
+            if active == name:
+                active = "默认" if "默认" in rest else rest[0]
+            shutil.rmtree(self.dir / "slots" / name)
+            (self.dir / "color" / f"{name}.json").unlink(missing_ok=True)
+            self.update_settings(active_style=active, slot_labels=labels)
 
     # 设置
     @property
@@ -331,15 +406,27 @@ class Profile:
             if s.get("read_only") or (not s.get("learning", True) and kind != "settings"):
                 return  # 浏览、选片和导出时的附带记录不写入参考档案
             rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), kind=kind, **data)
-            with self.events.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            with self.events.open("a+b") as f:
+                # 上次没写完就断电的话，最后半行单独留着，别把新的一条接在它后面
+                if f.tell() and (f.seek(-1, 2), f.read(1))[1] != b"\n":
+                    f.write(b"\n")
+                f.write((json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
 
     def read_events(self) -> list[dict]:
         with self.lock:
             if not self.events.exists():
                 return []
-            data = self.events.read_text("utf-8")
-        return [json.loads(line) for line in data.split("\n") if line.strip()]
+            data = self.events.read_text("utf-8", errors="replace")
+        out = []
+        for line in data.split("\n"):
+            if line.strip():
+                try:
+                    rec = json.loads(line)
+                except ValueError:         # 写了一半的行跳过，其他记录照常用
+                    continue
+                if isinstance(rec, dict) and "kind" in rec and str(rec.get("shot", 0)).isdigit():
+                    out.append(rec)
+        return out
 
     # 偏好头版本：新版本只在不比旧版本差时才启用
     def save_head(self, head: Head, score: float | None = None, activate: bool | None = None) -> Path:
@@ -352,6 +439,8 @@ class Profile:
             with p.open("xb") as f:
                 head.save(f)
             cur = self.current_head_meta()
+            if cur is None and (p.parent / "current.json").exists():
+                keep_broken(p.parent / "current.json")
             if activate is None:
                 old = cur.get("holdout") if cur else None
                 activate = old is None or score is None or score >= old - 1e-9
@@ -362,8 +451,12 @@ class Profile:
 
     def current_head_meta(self) -> dict | None:
         with self.lock:
-            c = self.dir / "heads" / "current.json"
-            return json.loads(c.read_text("utf-8")) if c.exists() else None
+            try:
+                m = json.loads((self.dir / "heads" / "current.json").read_text("utf-8"))
+                # 文件坏了就当作还没学过：导入和选片照常，按默认的来
+                return m if isinstance(m, dict) and (self.dir / "heads" / str(m["file"])).is_file() else None
+            except (FileNotFoundError, ValueError, KeyError):
+                return None
 
     def _history(self, cur: dict) -> list[str]:
         # 新版本只回退到真正启用过的模型。旧档案没有记录，沿用原来的时间顺序。
@@ -373,7 +466,16 @@ class Profile:
 
     def current_head(self) -> Head | None:
         m = self.current_head_meta()
-        return Head.load(self.dir / "heads" / m["file"]) if m else None
+        try:
+            return Head.load(self.dir / "heads" / m["file"]) if m else None
+        except (ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as e:
+            from . import feedback
+            feedback.note(e, "head")
+            return None
+
+    def damaged(self) -> bool:
+        """选片偏好的文件在，但读不出来。"""
+        return (self.dir / "heads" / "current.json").exists() and self.current_head() is None
 
     def rollback(self) -> str | None:
         """回到上一个版本的偏好头。"""
@@ -400,6 +502,30 @@ def _profiles(root: Path):
             continue
         if isinstance(name, str):
             yield path.parent, name
+
+
+def profile_labels(root: Path) -> list[tuple[str, str]]:
+    """每个档案的（内部名字，显示的名字）。"""
+    return [(u["name"], u["label"]) for u in list_users(root)]
+
+
+def list_users(root: Path) -> list[dict]:
+    out = []
+    with _profiles_lock:
+        for folder, name in _profiles(root):
+            s = json.loads((folder / "settings.json").read_text("utf-8"))
+            try:
+                stamp = str((folder / "avatar.jpg").stat().st_mtime_ns)
+            except OSError:
+                stamp = ""
+            out.append(dict(name=name, label=s.get("label") or name, avatar=stamp))
+    return sorted(out, key=lambda u: u["label"])
+
+
+def avatar_file(root: Path, name: str) -> Path | None:
+    with _profiles_lock:
+        path = next((d / "avatar.jpg" for d, n in _profiles(root) if n == name), None)
+    return path if path and path.is_file() else None
 
 
 def list_profiles(root: Path) -> list[str]:
