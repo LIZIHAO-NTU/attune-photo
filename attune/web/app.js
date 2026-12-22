@@ -537,7 +537,8 @@ async function relink(){const id=E&&E.id,pid=P.id,r=await api('/api/relink',{pro
 function edMissing(msg){const st=$('#stage');if(!st)return;for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
  let m=$('#edmiss');if(!m){m=document.createElement('div');m.id='edmiss';m.setAttribute('role','status');st.appendChild(m)}
  m.innerHTML=`<p>${esc(msg)}</p><p><button onclick="relink()" title="${t("移动硬盘每次插上的盘符可能不一样（上次 I:，这次 J:）。在别的盘符下找同样路径、同样大小的文件，找到就改回来。")}">${t("硬盘换了盘符？自动找回")}</button></p>`;
- const p=$('#panel');if(p){p.style.removeProperty('--sheet');p.dataset.sheet=''}}
+ const p=$('#panel');if(p){p.style.removeProperty('--sheet');p.dataset.sheet=''}
+ const hc=$('#hist');if(hc&&hc.getContext)hc.getContext('2d').clearRect(0,0,hc.width,hc.height)}
 // 缩略图读不到（原片不在、也没有缓存）：换成占位图，不显示破图标
 const MISS_IMG='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2"><rect width="3" height="2" fill="#555"/><text x="1.5" y="1.32" font-size="1" text-anchor="middle" fill="#bbb" font-family="sans-serif">?</text></svg>');
 document.addEventListener('error',e=>{const im=e.target;if(im.tagName==='IMG'&&/\/thumb\//.test(im.src)&&!im.dataset.miss){im.dataset.miss=1;im.src=MISS_IMG;im.title=t("原片找不到了（移动硬盘没插上，或者文件被移走了）")}},true);
