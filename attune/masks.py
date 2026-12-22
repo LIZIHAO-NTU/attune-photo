@@ -261,6 +261,11 @@ def _fit_edges(a, guide_small, guide):
     return np.clip(A * guide + B, 0, 1)
 
 
+# 只看像素自己的调整：先裁再算和先算再裁完全一样（tests/test_mask_speed.py 守着这一点）
+POINTWISE = frozenset({"exposure", "temp", "tint", "highlights", "shadows", "whites", "blacks", "fade", "contrast",
+                       "curve", "curve_r", "curve_g", "curve_b", "hsl", "saturation", "vibrance", "split", "grade", "bw"})
+
+
 # ---------- 整个蒙版 ----------
 class Picture:
     """一张（没裁剪的）照片，按需给出各个蒙版的选区。"""
@@ -345,6 +350,9 @@ def apply(x: np.ndarray, masks: list[dict], full: np.ndarray, crop: dict | None,
             continue
         ys, xs = np.where(on.any(1))[0], np.where(on.any(0))[0]
         box = slice(ys[0], ys[-1] + 1), slice(xs[0], xs[-1] + 1)       # 只在选中的范围里混合
-        y = apply_ops(x.copy(), m["ops"])
-        x[box] += a[box][..., None] * (y[box] - x[box])
+        if POINTWISE.issuperset(m["ops"]):
+            y = apply_ops(x[box].copy(), m["ops"])                      # 逐像素的调整：只算选中的那一块
+        else:
+            y = apply_ops(x.copy(), m["ops"])[box]                      # 降噪、清晰度、去雾等要看整张图
+        x[box] += a[box][..., None] * (y - x[box])
     return np.clip(x, 0, 1).astype(np.float32)
