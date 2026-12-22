@@ -50,7 +50,13 @@ def _prep(row):
     path = row["jpg"] or row["raw"]
     try:
         im = load_preview(path, 1400)
-        return row["id"], im, measure(im)
+        tech = measure(im)
+        try:                                   # 地平线 / 竖线歪了多少：选片时提示一句，不扣分
+            from .geometry import level_angle
+            tech["tilt"] = level_angle(im) or 0.0
+        except Exception:
+            pass
+        return row["id"], im, tech
     except Exception as e:  # 损坏文件：记录下来，不中断
         return row["id"], None, {"error": str(e)[:200]}
 

@@ -30,6 +30,9 @@ EDGE_SOFT = 3.0         # 最强边缘宽于这么多像素（1024 长边）才�
 MOTION_ONE_WAY = 0.6    # 清楚的那几块糊的方向要一致才算手抖：玻璃倒影、剪影的边方向各不相同（0.2–0.5）
 
 
+TILT_NOTE = 1.0       # 歪了几度以上才提示：再小的大多是故意的或看不出来
+
+
 def tech_problems(t: dict, ref: dict) -> list[str]:
     """客观的技术问题。ref 是这次拍摄的整体分布（用相对阈值，避免把整组夜景都判成糊片）。"""
     out = []
@@ -129,6 +132,9 @@ def cull(rows: list[dict], E: np.ndarray, tech: list[dict], head: Head | None,
     for j in cand[:near_n]:
         out[j].status = "near"
         out[j].reasons = [source("排名紧挨着入选线，看看要不要加回来")]
+    for j in range(n):
+        if abs(tech[j].get("tilt") or 0) >= TILT_NOTE:
+            out[j].reasons.append(source("地平线或竖线有点歪，调整页「裁剪」里可以一键拉直"))
     return out
 
 

@@ -1142,5 +1142,6 @@
   "锐化蒙版": "Sharpen masking",
   "0 是全都锐化；越大越只锐化明显的边缘，天空、墙面这类平滑的地方和上面的噪点不锐化。拖动时画面显示黑白：白的地方才锐化。双击复位": "0 sharpens everything; higher values sharpen only clear edges and leave smooth areas such as sky and walls, and their noise, alone. While dragging, the photo shows black and white: only white areas are sharpened. Double-click to reset",
   "← → 移动 · 空格 选中/取消 · P 选中 · X 或 U 取消 · 1–5 打星，0 清除 · 加按 Shift 做完跳到下一张 · C 放大对比当前组 · G 打开「调整」 · ? 帮助": "← → Move · Space Select or deselect · P Select · X or U Deselect · 1–5 Rate, 0 Clear · add Shift to move on afterwards · C Compare this group · G Edit · ? Help",
-  "这个项目有 {n} 张找不到原片：移动硬盘可能没插上，或者文件被移走了。缩略图能看、能选片，调整和导出要等原片回来。": "{n} photos in this project can't find their originals: the external drive may be unplugged, or the files were moved. You can still see thumbnails and cull; editing and export need the originals back."
+  "这个项目有 {n} 张找不到原片：移动硬盘可能没插上，或者文件被移走了。缩略图能看、能选片，调整和导出要等原片回来。": "{n} photos in this project can't find their originals: the external drive may be unplugged, or the files were moved. You can still see thumbnails and cull; editing and export need the originals back.",
+  "地平线或竖线有点歪，调整页「裁剪」里可以一键拉直": "The horizon or vertical lines are a little tilted; straighten it in one click under Crop on the Edit page"
 }

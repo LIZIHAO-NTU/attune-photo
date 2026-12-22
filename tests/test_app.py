@@ -108,3 +108,14 @@ def test_benshe_night_not_brightened_and_jpeg_identity():
     out = render(mid, q, raw=False)
     srgb_mid = 0.18 ** (1 / 2.4) * 1.055 - 0.055
     assert abs(float(out.mean()) - srgb_mid) < 0.08
+
+
+def test_cull_notes_a_tilted_horizon_without_changing_status():
+    rows = [dict(id=i, time=f"2026-12-21 10:{i * 20:02d}:00", day="2026-12-21") for i in range(3)]
+    E = np.eye(3, 4, dtype=np.float32)
+    tech = [_tech(1.0), dict(_tech(1.0), tilt=-1.6), dict(_tech(1.0), tilt=0.6)]
+    plain = cull(rows, E, [_tech(1.0)] * 3, None, keep_rate=1.0)
+    picks = cull(rows, E, tech, None, keep_rate=1.0)
+    note = "地平线或竖线有点歪，调整页「裁剪」里可以一键拉直"
+    assert [note in p.reasons for p in picks] == [False, True, False]          # 0.6° 太小，不提
+    assert [p.status for p in picks] == [p.status for p in plain]             # 只提示，不扣分
