@@ -142,7 +142,9 @@ def split(tweak: dict | None) -> tuple[tuple[float, float], dict]:
 
     降噪要在显影之后、所有调整之前做：反差、曲线会改变噪点的样子，风格里的胶片颗粒也不该被当成噪点抹掉。
     denoise 是主滑块，会一起压掉颜色噪点；denoise_color 可以单独再加强颜色噪点。
+    ai_denoise（AI 降噪强度）大于 0 时排在第三位：(强度, 颜色, AI)，它在显影之前做（见 ai_denoise）。
     """
     rest = dict(tweak or {})
-    lum, col = (max(0.0, float(rest.pop(k, 0) or 0)) for k in ("denoise", "denoise_color"))
-    return (lum, max(col, min(1.0, 2 * lum))), rest
+    lum, col, ai = (max(0.0, float(rest.pop(k, 0) or 0)) for k in ("denoise", "denoise_color", "ai_denoise"))
+    noise = (lum, max(col, min(1.0, 2 * lum)))
+    return (noise + (min(1.0, ai),) if ai else noise), rest

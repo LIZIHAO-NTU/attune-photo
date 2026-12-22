@@ -63,11 +63,14 @@ def _camera_frame(z) -> tuple[float, float]:
     return (w, h) if centered and 0.97 < w <= 1 and 0.97 < h <= 1 else (1.0, 1.0)
 
 
-def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]:
+def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_compute: bool = False) -> tuple[np.ndarray, bool]:
     """返回 (线性 sRGB 浮点图, 是否 RAW)。
 
     RAW 的线性数据本身没有「曝光意图」，这里用相机内嵌预览（相机自己的测光与渲染）
     的中间调亮度做锚点，把 RAW 调到和相机看到的一样亮，再交给自动分析做小幅修正。
+
+    ai：AI 降噪强度 0..1。算过的照片在显影前把马赛克换成降噪后的（见 ai_denoise）；
+    没算过的照片只有 ai_compute（导出）时才现算，预览不会卡住。
     """
     p = Path(path)
     if p.suffix.lower() in RAW_EXT:
@@ -77,6 +80,13 @@ def decode_linear(path: str | Path, size: int = 1600) -> tuple[np.ndarray, bool]
             r_width, r_height = r.sizes.width, r.sizes.height
             # 预览用半尺寸解码（快 4 倍）；导出大图时要的尺寸超过半尺寸，才完整解码
             half = size * 2 <= max(r.sizes.width, r.sizes.height) * 1.02
+            if ai > 0:
+                from . import ai_denoise
+                try:
+                    ai_denoise.apply(r, p, ai, ai_compute)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("ai denoise skipped")
             rgb = r.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1),
                                 half_size=half, highlight_mode=rawpy.HighlightMode.Blend,
                                 output_color=rawpy.ColorSpace.sRGB)
@@ -275,17 +285,17 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     return out
 
 
-def develop_float(path, bias: Bias | None = None, size: int = 1600) -> tuple[np.ndarray, Params, bool]:
-    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。"""
-    x, raw = decode_linear(path, size)
+def develop_float(path, bias: Bias | None = None, size: int = 1600, **kw) -> tuple[np.ndarray, Params, bool]:
+    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。"""
+    x, raw = decode_linear(path, size, **kw)
     p = analyze(x, raw)
     if bias is not None:
         p = p + bias.clamp(raw)
     return render(x, p, raw), p, raw
 
 
-def develop(path, bias: Bias | None = None, size: int = 1600) -> tuple[Image.Image, Params, bool]:
-    out, p, raw = develop_float(path, bias, size)
+def develop(path, bias: Bias | None = None, size: int = 1600, **kw) -> tuple[Image.Image, Params, bool]:
+    out, p, raw = develop_float(path, bias, size, **kw)
     return Image.fromarray(np.rint(out * 255).astype(np.uint8)), p, raw
 
 

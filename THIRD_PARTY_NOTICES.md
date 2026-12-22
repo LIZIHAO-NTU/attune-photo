@@ -14,6 +14,7 @@ Attune Photo's own code is licensed under GPL-3.0. The components below keep the
 | LibRaw（随 rawpy 附带 / bundled with rawpy） | 解码 RAW / RAW decoding | LGPL-2.1 或 CDDL-1.0 / LGPL-2.1 or CDDL-1.0 |
 | pillow-heif | 读取 HEIC / HEIF（苹果手机照片） / HEIC / HEIF decoding | BSD-3-Clause |
 | Lensfun 镜头数据库（不随安装包，用户点击后从 lensfun.github.io 下载 / not bundled; downloaded from lensfun.github.io when the user asks） | 别的品牌镜头的校正数据 / lens correction data for other brands | CC BY-SA 3.0 |
+| darktable-ai Okeinla 1.0 降噪模型（不随安装包，用户点击后从 GitHub darktable-org/darktable-ai 下载 / not bundled; downloaded from GitHub darktable-org/darktable-ai when the user asks） | RAW 的 AI 降噪 / AI denoise for RAW files | 模型 GPL-3.0，训练数据 CC BY-SA 4.0 / model GPL-3.0, training data CC BY-SA 4.0 |
 | libheif、libde265（随 pillow-heif 附带 / bundled with pillow-heif） | HEIC 解码 / HEIC decoding | LGPL-3.0 |
 | x265（随 pillow-heif 附带，只用于写 HEIC，同调不写 / bundled, used only for writing HEIC, which Attune does not do） | HEVC 编码 / HEVC encoding | GPL-2.0 或更新 / GPL-2.0-or-later |
 

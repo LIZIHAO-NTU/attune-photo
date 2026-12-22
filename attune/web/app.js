@@ -179,7 +179,7 @@ function popMenu(e,items){e.preventDefault();e.stopPropagation();popClose();POPB
 function popOut(e){const m=$('#pmenu');if(m&&!m.contains(e.target))popClose()}
 function popClose(back){const m=$('#pmenu');document.removeEventListener('pointerdown',popOut,true);if(!m)return;m.remove();if(back&&POPBACK&&POPBACK.isConnected)POPBACK.focus()}
 function closeM(){
- if(!dialog)return;
+ if(!dialog||AILOCK)return;
  const {back,parent,content}=dialog;
  dialog=parent||null;
  if(parent){
@@ -608,6 +608,48 @@ function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.
  x.globalCompositeOperation='source-over'}
 // ---- 面板 ----
 // 镜头校正做没做：每张问一次，记在这里（edBar 很常调用）
+// ---- AI 降噪：像 Camera Raw 一样单独开一个窗口；算的时候锁住其他操作，显示进度、剩余时间，可以取消 ----
+const AIS={};let AILOCK=false,AIJOB=null;
+function aiRow(){if(!E)return '';const id=E.id,s=AIS[id];
+ if(s===undefined){AIS[id]=null;api('/api/aidn?id='+id).then(r=>{AIS[id]=r||{};if(E&&E.id===id&&E.tool==='tone')edPanel()});return ''}
+ if(!s||!s.raw)return '';
+ if(!s.supported)return `<p class="mut small">${t("这台相机的 RAW 排列特殊（例如富士 X-Trans），AI 降噪暂不支持，请用上面的降噪。")}</p>`;
+ const v=OPS().ai_denoise||0;
+ return (s.done&&v?slRow(['ai_denoise',t("AI 降噪"),0,100,1,.01]):'')
+  +`<p><button onclick="aiOpen()" title="${t("在 RAW 原始数据上用 AI 去噪，效果接近 Photoshop 的 AI 降噪")}">${s.done&&v?t("AI 降噪设置…"):t("AI 降噪…")}</button></p>`}
+function aiBody(s,k){const sec=s.gpu?t("大约 5 秒"):t("大约 30 秒（这台电脑没有可用的显卡加速）");
+ return `<h2>${t("AI 降噪")}</h2>
+ <p>${t("在 RAW 原始数据上用 AI 模型去掉噪点，再交给「本色」显影。高感光度、夜景效果最明显，细节保留得比普通降噪好很多。")}</p>
+ ${s.model?`<div class="sl"><label>${t("强度")}</label><output id="o_ai">${k}%</output><input id="aik" type="range" min="1" max="100" value="${k}" aria-label="${t("AI 降噪强度")}" oninput="$('#o_ai').textContent=this.value+'%'"></div>
+  <p class="mut small">${t("推荐 70%：和 Photoshop 默认效果最接近。算好以后还能在右边面板里随时改强度，不用重算。")}</p>
+  <p class="mut small">${s.done?t("这张已经算过，点确定直接生效。"):t("每张照片算一次，{sec}。算的时候其他操作会暂停。",{sec})}</p>
+  <p><button class="primary" onclick="aiRun()">${s.done?t("确定"):t("开始降噪")}</button> <button onclick="closeM()">${t("取消")}</button>${s.done&&OPS().ai_denoise?` <button onclick="aiOff()">${t("关掉 AI 降噪")}</button>`:''}</p>`
+ :`<p class="mut small">${t("第一次用需要下载 AI 模型（约 {mb} MB，只下载一次，不会放进安装包）。模型来自 darktable 开源项目（Okeinla，GPL-3.0），只在你点下载时联网。",{mb:s.mb||104})}</p>
+  <p><button class="primary" onclick="aiDownload()">${t("下载模型（约 {mb} MB）",{mb:s.mb||104})}</button> <button onclick="closeM()">${t("以后再说")}</button></p>`}`}
+async function aiOpen(){if(!E)return;const id=E.id,s=await api('/api/aidn?id='+id);AIS[id]=s;
+ if(!s.supported)return toast(t("AI 降噪只支持 RAW 照片。"));
+ showM(aiBody(s,Math.round((OPS().ai_denoise||.7)*100)),'#aik')}
+function aiProgress(title,st){const pct=st.total?Math.round(st.done/st.total*100):0;
+ const left=st.eta!=null?t("还剩约 {s} 秒",{s:Math.max(1,Math.round(st.eta))}):t("正在估计剩余时间…");
+ renderM(`<div style="min-width:min(360px,80vw)"><h2>${title}</h2><progress max="100" value="${pct}" style="width:100%"></progress><p class="mut small">${pct}% · ${left}</p><p><button onclick="aiCancel()">${t("取消")}</button></p></div>`,'.mut + p button');
+ $('#mb .mx').hidden=true}
+async function aiWatch(job,title){AIJOB=job;AILOCK=true;aiProgress(title,{done:0,total:1});
+ try{for(;;){await new Promise(r=>setTimeout(r,400));const st=await api('/api/import/status?job='+job);
+  if(st.status==='running'){aiProgress(title,st);continue}
+  return st}}finally{AILOCK=false;AIJOB=null}}
+async function aiDownload(){const r=await api('/api/aidn/download',{});if(r.error)return toast(r.error);
+ const st=await aiWatch(r.job,t("正在下载 AI 降噪模型"));
+ if(st.status!=='done'){closeM();return toast(st.status==='cancelled'?t("已取消下载。"):(st.error||t("模型没有下载成功，请检查网络后再试。")))}
+ toast(t("模型已下载。"));closeM();aiOpen()}
+async function aiRun(){const id=E.id,k=+$('#aik').value/100;
+ if(!AIS[id]||!AIS[id].done){const r=await api('/api/aidn/run',{id});if(r.error)return toast(r.error);
+  const st=await aiWatch(r.job,t("正在 AI 降噪"));
+  if(st.status!=='done'){closeM();return toast(st.status==='cancelled'?t("已取消，照片没有改动。"):(st.error||t("AI 降噪没有成功。")))}
+  AIS[id]={...AIS[id],done:true}}
+ closeM();if(!E||E.id!==id)return;
+ OPS().ai_denoise=k;commit();edPanel();changed();toast(t("AI 降噪已应用，放大到 100% 看效果。"));setTimeout(noiseLook,600)}
+function aiOff(){delete OPS().ai_denoise;commit();closeM();edPanel();changed()}
+function aiCancel(){if(AIJOB)api('/api/aidn/cancel',{job:AIJOB})}
 const LENS={};
 function lensTag(id){const v=LENS[id];
  if(v===undefined){LENS[id]=null;api('/api/lens?id='+id).then(r=>{LENS[id]=(r&&r.state)||'';if(PAGE==='edit'&&E&&E.id===id)edBar()});return ''}
@@ -713,12 +755,12 @@ function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
  +sec('三区着色',t("三区着色"),ZONES().map(([z,n,h])=>`<p class="small" style="margin:6px 0 0"><b>${n}</b></p>`+slRow([`grade.${z}.0`,t("色相"),0,360,1,1,HUEG],h)+slRow([`grade.${z}.1`,t("浓度"),0,100,1,.01])).join('')
   +slRow(['grade.balance',t("平衡（偏阴影 ↔ 偏高光）"),-100,100,1,.01]),QH('grade'))
  +sec('质感',t("质感"),rows('质感'))
- +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+dnHint()+`<p class="mut small">${t("噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。")}</p><p><button onclick="noiseLook()" title="${t("自动找照片里噪点最容易看出来的地方（偏暗、平滑的地方，比如夜空、阴影里的墙），放大到 100% 放在中间。按 Z 回到适应窗口。")}">${t("放大到 100% 看噪点")}</button></p>`)}
+ +sec('锐化与降噪',t("锐化与降噪"),rows('锐化与降噪')+dnHint()+aiRow()+`<p class="mut small">${t("噪点多少由照片自己测出来，没有噪点的照片几乎不变。放大到 100% 看效果更准。")}</p><p><button onclick="noiseLook()" title="${t("自动找照片里噪点最容易看出来的地方（偏暗、平滑的地方，比如夜空、阴影里的墙），放大到 100% 放在中间。按 Z 回到适应窗口。")}">${t("放大到 100% 看噪点")}</button></p>`)}
 // 一句话的轻提示：几秒后自己消失，读屏软件也会念出来
 function toast(msg){let el=$('#toast');if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');document.body.appendChild(el)}
  el.textContent=msg;el.classList.add('on');clearTimeout(el.tm);el.tm=setTimeout(()=>el.classList.remove('on'),2600)}
 // ---- 复制 / 粘贴调整（像 Lightroom：可以只挑几项） ----
-const CLIPK={light:['exposure','contrast','highlights','shadows','whites','blacks'],detail:['texture','clarity','dehaze','sharpen','sharpen_mask','denoise','denoise_color','defringe','defringe_green'],effects:['vignette','grain','fade','skyglow']};
+const CLIPK={light:['exposure','contrast','highlights','shadows','whites','blacks'],detail:['texture','clarity','dehaze','sharpen','sharpen_mask','denoise','denoise_color','ai_denoise','defringe','defringe_green'],effects:['vignette','grain','fade','skyglow']};
 const clipGroups=()=>[['style',t("风格和强度")],['light',t("明暗")],['color',t("颜色（白平衡、饱和度、曲线、HSL、三区着色）")],['detail',t("质感、锐化与降噪")],['effects',t("效果")],['masks',t("蒙版")],['heal',t("去污点")],['crop',t("裁剪与拉直")]];
 const CLIPDEF={style:1,light:1,color:1,detail:1,effects:1,masks:1,heal:0,crop:0};
 function clipGroup(k){for(const g in CLIPK)if(CLIPK[g].includes(k))return g;return 'color'}

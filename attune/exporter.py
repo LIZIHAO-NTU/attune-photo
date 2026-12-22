@@ -248,15 +248,17 @@ class ExportJob(Job):
             ar = self._preview_aspect(sid)
             wn, hn = (1.0, 1 / ar) if ar >= 1 else (ar, 1.0)          # 以长边 = 1 计
             need = min(100000, int(self.size / max(geo["w"] * wn, geo["h"] * hn, 0.05)) + 1)
-        if self.fmt == "tiff16" and row["raw"]:
-            x = app.base_render(sid, need, cache=False, raw16=True)
-        else:
-            x = app.base_render(sid, need, cache=False)
-        aspect = x.shape[1] / x.shape[0]
         from .denoise import denoise, split
         noise, tweak = split(c.get("tweak") if c else None)
-        if any(noise):
-            x = denoise(x, *noise)
+        # AI 降噪：没算过的这里现算（慢，但导出的一定是降过噪的）
+        kw = dict(ai=noise[2], ai_compute=True) if len(noise) > 2 else {}
+        if self.fmt == "tiff16" and row["raw"]:
+            x = app.base_render(sid, need, cache=False, raw16=True, **kw)
+        else:
+            x = app.base_render(sid, need, cache=False, **kw)
+        aspect = x.shape[1] / x.shape[0]
+        if any(noise[:2]):
+            x = denoise(x, *noise[:2])
         if c and c.get("heal"):
             from . import heal
             x = heal.apply(x, c["heal"])

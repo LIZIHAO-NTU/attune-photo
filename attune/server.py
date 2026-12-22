@@ -40,9 +40,9 @@ _WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"
 
 _TWEAK_KEYS = {"temp": 2, "tint": 2, "exposure": 2, "contrast": 1, "blacks": 2, "whites": 2, "highlights": 1,
                "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,
-               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1,
+               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1, "ai_denoise": 1,
                "defringe": 1, "defringe_green": 1, "sharpen_mask": 1, "skyglow": 1}
-_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "denoise_color", "defringe", "defringe_green", "skyglow"}
+_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "denoise_color", "ai_denoise", "defringe", "defringe_green", "skyglow"}
 
 
 def _clean_curve(c):
@@ -163,6 +163,8 @@ class App:
         self._mask_cache = {}
         from . import lensdb
         lensdb.use(cfg.data / "lensfun")
+        from . import ai_denoise
+        ai_denoise.use(cfg.data)
         self._mask_big = None
         self._finder = None
 
@@ -588,14 +590,23 @@ class App:
             self._base_cache.clear()
             self._noise_cache.clear()
 
-    def base_render(self, sid: int, size: int = 1400, cache: bool = True, *, raw16: bool = False) -> np.ndarray:
-        """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张（导出大图不缓存）。"""
+    def base_render(self, sid: int, size: int = 1400, cache: bool = True, *, raw16: bool = False,
+                    ai: float = 0.0, ai_compute: bool = False) -> np.ndarray:
+        """「本色」结果（浮点 sRGB）。有按画面学到的偏好时自动叠加。缓存最近 12 张（导出大图不缓存）。
+        ai：AI 降噪强度（只对 RAW）；ai_compute：没算过就现算（导出用）。"""
         r = self._shot_files(sid)
+        kw = {}
+        if ai > 0 and r["raw"]:
+            from . import ai_denoise
+            kw = dict(ai=round(float(ai), 2), ai_compute=ai_compute)
+            ai_key = (kw["ai"], ai_denoise.cached(r["raw"]) is not None)     # 算完以后要换掉没降噪的那张缓存
+        else:
+            ai_key = 0
         profile = self.profile
         slot = self._job_slot or profile.settings.get("active_style") or "默认"
         from . import orient
         from . import lensdb
-        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp())
+        key = (sid, size, profile.name, slot, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp(), ai_key)
         # RAW 导出 TIFF 16 位不能复用已经量化到 8 位的预览。
         if not raw16:
             with _CACHE_LOCK:
@@ -616,8 +627,8 @@ class App:
                 pass  # 重扫已发现照片变化，可能还在重新分析画面。
             cache = cache and bias is not None
         if raw16 and r["raw"]:
-            return develop_float(r["raw"], bias, size)[0]
-        im, _, _ = develop(r["raw"] or r["jpg"], bias, size)
+            return develop_float(r["raw"], bias, size, **kw)[0]
+        im, _, _ = develop(r["raw"] or r["jpg"], bias, size, **kw)
         x = np.asarray(im, np.float32) / 255
         if not cache:
             return x
@@ -755,8 +766,8 @@ class App:
 
     def denoised(self, sid: int, size: int, noise=(0.0, 0.0)) -> np.ndarray:
         """「本色」结果，先降噪。拖别的滑块时降噪没变，所以留着最近几张的结果。"""
-        x = self.base_render(sid, size)
-        if not any(noise):
+        x = self.base_render(sid, size, **({"ai": noise[2]} if len(noise) > 2 else {}))
+        if not any(noise[:2]):
             return x
         from .denoise import denoise
         key = (sid, size, *noise)
@@ -764,7 +775,7 @@ class App:
             hit = self._noise_cache.get(key)
         if hit is not None and hit[0] is x:
             return hit[1]
-        y = denoise(x, *noise)
+        y = denoise(x, *noise[:2])
         with _CACHE_LOCK:
             self._noise_cache[key] = (x, y)
             _trim(self._noise_cache, 3, lambda v: v[1].nbytes)
@@ -1061,6 +1072,32 @@ class App:
         self.__dict__.pop("_lens_states", None)
         return n
 
+    def ai_state(self, sid: int) -> dict:
+        """AI 降噪弹窗要的信息：模型下载了没有、这张能不能做（只支持拜耳 RAW）、算过没有、有没有显卡。"""
+        from . import ai_denoise as A
+        r = self._shot_files(sid)
+        raw = r["raw"] if r["raw"] and Path(r["raw"]).exists() else None
+        cache = self.__dict__.setdefault("_ai_support", {})
+        if raw and raw not in cache:
+            cache[raw] = A.supported_path(raw)
+        return dict(model=A.ready(), mb=round(A.SIZE / 2 ** 20), gpu=A.gpu(), raw=bool(raw),
+                    supported=bool(raw and cache[raw]), done=bool(raw and A.cached(raw)))
+
+    def start_ai(self, kind: str, sid: int | None = None) -> str:
+        from . import ai_denoise as A
+        path = None
+        if kind == "run":
+            if not A.ready():
+                raise ValueError(t("还没有下载 AI 降噪模型。"))
+            st = self.ai_state(int(sid))
+            if not st["supported"]:
+                raise ValueError(t("AI 降噪只支持常见的拜耳排列 RAW（大多数相机）；JPG 和富士 X-Trans 用普通降噪。"))
+            path = self._shot_files(int(sid))["raw"]
+        with self._jobs_lock:
+            if any(type(j).__name__ == "AiJob" and j.finished_at is None and j.kind == kind for j in self.jobs.values()):
+                raise ValueError(t("上一个还没做完，请稍等。"))
+        return self._start_job(A.AiJob(self, kind, path))
+
     def missing(self, sid: int) -> bool:
         """这张的原片（JPG 和 RAW）都读不到了。"""
         r = self._shot_files(sid)
@@ -1269,7 +1306,7 @@ def make_handler(app: App):
                     job = app.get_job(q["job"][0])
                     state = dict(job.state) if job else {"stage": source("出错"), "error": t("找不到任务")}
                     stage = state["stage"]
-                    state["status"] = {"完成": "done", "出错": "error"}.get(stage, "running")
+                    state["status"] = {"完成": "done", "出错": "error", "已取消": "cancelled"}.get(stage, "running")
                     state["stage_label"] = t(stage)
                     if state.get("message"):
                         state["message"] = t(state["message"])
@@ -1340,6 +1377,8 @@ def make_handler(app: App):
                     return self._json(dict(info=feedback.info(app, i18n.language.get()), github=feedback.GITHUB, email=feedback.EMAIL))
                 if u.path == "/api/lens":
                     return self._json(dict(state=app.lens_state(int(q["id"][0]))))
+                if u.path == "/api/aidn":
+                    return self._json(app.ai_state(int(q["id"][0])))
                 if u.path == "/api/mask/kinds":
                     return self._json(app.finder.kinds())
                 if u.path == "/api/mask/sample":
@@ -1663,6 +1702,17 @@ def make_handler(app: App):
                     return self._json(dict(ops=merge(_clean_ops(b.get("ops")), ops), understood=ok, unknown=bad))
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
+                    return self._json({"ok": True})
+                if u.path in ("/api/aidn/download", "/api/aidn/run"):
+                    try:
+                        kind = u.path.rsplit("/", 1)[1]
+                        return self._json(dict(job=app.start_ai(kind, b.get("id"))))
+                    except ValueError as e:
+                        return self._json(dict(error=str(e)))
+                if u.path == "/api/aidn/cancel":
+                    job = app.get_job(str(b.get("job")))
+                    if type(job).__name__ == "AiJob":
+                        job.cancel()
                     return self._json({"ok": True})
                 if u.path == "/api/lensdb/download":
                     try:
