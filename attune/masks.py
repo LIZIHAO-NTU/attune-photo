@@ -212,9 +212,17 @@ _CACHE: OrderedDict = OrderedDict()
 _LOCK = threading.Lock()
 
 
-def _part_alpha(p, img, stamp, find):
+def _key(p, img, stamp):
     body = {k: v for k, v in p.items() if k not in ("id", "mode", "on", "invert")}
-    key = (stamp, img.shape, json.dumps(body, sort_keys=True))
+    return stamp, img.shape, json.dumps(body, sort_keys=True)
+
+
+_FIT: OrderedDict = OrderedDict()       # 贴好边的预览尺寸选区：拖滑块时不用每次重算
+FIT_MAX_PX = 3_000_000                  # 只缓存预览大小的；导出大图算一次就用完，不占内存
+
+
+def _part_alpha(p, img, stamp, find):
+    key = _key(p, img, stamp)
     with _LOCK:
         if key in _CACHE:
             _CACHE.move_to_end(key)
@@ -267,6 +275,16 @@ class Picture:
         self._gray = None
 
     def part(self, p) -> np.ndarray:
+        H, W = self.full.shape[:2]
+        fk = (_key(p, self.work, self.stamp), (H, W)) if H * W <= FIT_MAX_PX else None
+        if fk is not None:
+            with _LOCK:
+                hit = _FIT.get(fk)
+                if hit is not None:
+                    _FIT.move_to_end(fk)
+            if hit is not None:
+                a = hit.astype(np.float32)
+                return 1 - a if p["invert"] else a
         a, edge = _part_alpha(p, self.work, self.stamp, self.find)
         a = a.astype(np.float32)
         if edge:
@@ -275,6 +293,11 @@ class Picture:
             a = _fit_edges(a, *self._gray)
         elif a.shape != self.full.shape[:2]:
             a = cv2.resize(a, (self.full.shape[1], self.full.shape[0]), interpolation=cv2.INTER_LINEAR)
+        if fk is not None:
+            with _LOCK:
+                _FIT[fk] = a.astype(np.float16)
+                while len(_FIT) > 24:
+                    _FIT.popitem(last=False)
         return 1 - a if p["invert"] else a
 
     def alpha(self, m, problems: list | None = None) -> np.ndarray:
@@ -314,8 +337,14 @@ def apply(x: np.ndarray, masks: list[dict], full: np.ndarray, crop: dict | None,
     if not todo:
         return x
     pic = Picture(full, find)
+    x = np.array(x, np.float32)          # 下面原地改；传进来的可能就是缓存里的图
     for m in todo:
-        a = np.clip(G.apply(pic.alpha(m, problems), crop), 0, 1)[..., None] * m["amount"]
-        if a.max() > 0.002:
-            x = x + a * (apply_ops(x.copy(), m["ops"]) - x)
+        a = np.clip(G.apply(pic.alpha(m, problems), crop), 0, 1) * m["amount"]
+        on = a > 0.002
+        if not on.any():
+            continue
+        ys, xs = np.where(on.any(1))[0], np.where(on.any(0))[0]
+        box = slice(ys[0], ys[-1] + 1), slice(xs[0], xs[-1] + 1)       # 只在选中的范围里混合
+        y = apply_ops(x.copy(), m["ops"])
+        x[box] += a[box][..., None] * (y[box] - x[box])
     return np.clip(x, 0, 1).astype(np.float32)
