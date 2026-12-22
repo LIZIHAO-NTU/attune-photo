@@ -220,30 +220,49 @@ def inpaint(img: np.ndarray, hole: np.ndarray, avoid: np.ndarray | None = None, 
             L.search(4 if coarse else 2)
             L.vote(sharp=last and r_ == rounds - 1)
         prev = L
-    out = img.copy()
-    if s == 1:
-        out[hole] = prev.img[hole]
-        return out
     # 原尺寸：每个像素「来源比自己偏了多少」放大到原图，照这个偏移直接取原图像素。
     # 连成一片的匹配偏移一样，整片原样搬过来，细节是原图的（草、树叶、水纹的细节不会变糊）；
-    # 放大后偏移有一两个像素的误差，自然纹理看不出来，规整的直线会有点错位
+    # 放大后偏移有一两个像素的误差，自然纹理看不出来，规整的直线会有点错位。
+    # 洞外一圈也照样取一遍，「原图 − 搬来的」平滑地铺进洞里：亮度、颜色和四周接上（天空的渐变、树影的明暗）
     k = 1 / s
-    hy, hx = np.nonzero(hole)
+    band = max(2 * R, round(6 * k))
+    near = cv2.dilate(hole.astype(np.uint8), np.ones((2 * band + 1,) * 2, np.uint8)) > 0
+    ty, tx = np.nonzero(near)
     pidx = -np.ones((prev.h, prev.w), np.int64)
     pidx[prev.ty, prev.tx] = np.arange(len(prev.ty))
-    cy = np.clip(((hy + 0.5) * s).astype(int), 0, prev.h - 1)
-    cx = np.clip(((hx + 0.5) * s).astype(int), 0, prev.w - 1)
+    cy = np.clip(((ty + 0.5) * s).astype(int), 0, prev.h - 1)
+    cx = np.clip(((tx + 0.5) * s).astype(int), 0, prev.w - 1)
     j = pidx[cy, cx]
     ok = j >= 0
     j = np.maximum(j, 0)
-    sy = np.clip(np.rint(hy + (prev.ny[j] - cy) * k).astype(int), 0, H - 1)
-    sx = np.clip(np.rint(hx + (prev.nx[j] - cx) * k).astype(int), 0, W - 1)
+    sy = np.clip(np.rint(ty + (prev.ny[j] - cy) * k).astype(int), 0, H - 1)
+    sx = np.clip(np.rint(tx + (prev.nx[j] - cx) * k).astype(int), 0, W - 1)
     ok &= ~hole[sy, sx]
-    base = cv2.resize(prev.img, (W, H), interpolation=cv2.INTER_LINEAR)
-    new = img[sy, sx]
-    new[~ok] = base[hy[~ok], hx[~ok]]
-    out[hy, hx] = new
+    got = np.zeros_like(img)
+    got[ty[ok], tx[ok]] = img[sy[ok], sx[ok]]
+    have = np.zeros(hole.shape, np.float32)
+    have[ty[ok], tx[ok]] = 1
+    ring = have * (~hole)
+    corr = _spread((img - got) * ring[..., None], ring, band)
+    base = cv2.resize(prev.img, (W, H), interpolation=cv2.INTER_LINEAR) if s < 1 else prev.img
+    new = np.where((have > 0)[..., None], got + corr, base)
+    out = img.copy()
+    out[hole] = np.clip(new[hole], 0, 1)
     return out
+
+
+def _spread(diff, known, r):
+    """把一圈已知的差平滑地铺满整个窗口：离边近的用近处的差，中间用更远处的平均。"""
+    out = np.zeros_like(diff)
+    left = np.ones(known.shape, np.float32)
+    v = diff
+    for sigma in (r * 0.5, r, r * 2.5, r * 6, r * 16):
+        wb = cv2.GaussianBlur(known, (0, 0), sigma)
+        v = cv2.GaussianBlur(diff, (0, 0), sigma) / np.maximum(wb, 1e-5)[..., None]
+        t = np.clip(wb * 4, 0, 1) * left
+        out += v * t[..., None]
+        left = left - t
+    return out + v * left[..., None]
 
 
 def _scatter(v, hy, hx, H, W, C):
