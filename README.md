@@ -95,6 +95,8 @@ Copyright (C) 2026 LIZIHAO-NTU
 
 代码以 [GPL-3.0](LICENSE) 发布：你可以自由使用、修改和分发；如果分发修改过的版本，也要以同样的许可证公开源码。
 
+**附加许可（GPL-3.0 第 7 条）**：作为版权人，我们另外允许把本程序和微软 DirectML（DirectML.dll，用于显卡加速）一起分发和运行，DirectML 本身不需要按 GPL 提供源码。
+
 「同调」「Attune Photo」的名字和图标不包含在代码许可里：改版请换一个名字和图标，但可以说明它基于本项目。
 
 想参与开发请先看 [CONTRIBUTING.md](CONTRIBUTING.md)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

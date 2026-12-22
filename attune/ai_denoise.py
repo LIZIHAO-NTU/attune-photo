@@ -81,7 +81,12 @@ def _session():
         with zipfile.ZipFile(p) as z:
             data = z.read(f"{MODEL}/model_bayer.onnx")
         prov = [x for x in ("DmlExecutionProvider", "CPUExecutionProvider") if x in ort.get_available_providers()]
-        s = ort.InferenceSession(data, providers=prov)
+        try:
+            s = ort.InferenceSession(data, providers=prov)
+        except Exception:
+            if prov == ["CPUExecutionProvider"]:
+                raise
+            s = ort.InferenceSession(data, providers=["CPUExecutionProvider"])     # 显卡用不了就用 CPU
         name = s.get_inputs()[0].name
         _SESSIONS.clear()
         _SESSIONS[p] = lambda t: s.run(None, {name: t})[0]

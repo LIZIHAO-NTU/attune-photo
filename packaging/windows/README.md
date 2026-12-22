@@ -33,7 +33,7 @@
 
 ### 推理库
 
-默认发行包只用 CPU 版 onnxruntime。直接运行源码也用 CPU，不载入外部加速目录。DirectML 的分发条款尚未确认，请勿发布启用它的构建。仅在本地试验时，可在已有 onnxruntime-directml 的独立构建环境中给 build.ps1 加 `-EnableDirectML -SkipInstaller`，成品会优先使用 DirectML 并保留 CPU 回退。开关和环境不符，或混装多个推理库时，构建会停止。
+默认发行包带 onnxruntime-directml（MIT），内含微软 DirectML.dll（按其许可证可以随 Windows 应用分发）。用户不用设置：有支持 DirectX 12 的显卡就用显卡，显卡用不了（没有这样的显卡、驱动太旧）自动退回 CPU。构建环境里要装 onnxruntime-directml 而不是 onnxruntime；给 build.ps1 加 `-CpuOnly` 可以打只用 CPU 的版本（环境里换回 onnxruntime）。开关和环境不符，或混装多个推理库时，构建会停止。
 
 ## 检查发行包
 

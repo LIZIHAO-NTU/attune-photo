@@ -1,7 +1,7 @@
 ﻿param(
     [string]$Python = "python",
     [string]$Iscc,
-    [switch]$EnableDirectML,
+    [switch]$CpuOnly,
     [switch]$SkipInstaller
 )
 
@@ -39,11 +39,8 @@ try {
         }
     }
     if ($missing.Count) { throw ($missing -join [Environment]::NewLine) }
-    $env:ATTUNE_BUILD_DIRECTML = "0"
-    if ($EnableDirectML) {
-        Write-Warning "已显式启用 DirectML。分发条款尚未确认，请勿对外发布此构建。"
-        $env:ATTUNE_BUILD_DIRECTML = "1"
-    }
+    # 默认带 DirectML：有支持 DirectX 12 的显卡就用显卡，用不了自动退回 CPU。-CpuOnly 打只用 CPU 的版本。
+    $env:ATTUNE_BUILD_DIRECTML = if ($CpuOnly) { "0" } else { "1" }
     $version = & $pythonExe -c "import attune; print(attune.__version__)"
     if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "读取同调版本号失败。" }
 

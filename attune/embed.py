@@ -29,11 +29,19 @@ class Embedder:
         import onnxruntime as ort
         avail = ort.get_available_providers()
         providers = ["CPUExecutionProvider"] if cpu else [p for p in _PREF if p in avail]
-        opt = ort.SessionOptions()
-        if providers[0] == "DmlExecutionProvider":
-            opt.enable_mem_pattern = False
-            opt.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        self.sess = ort.InferenceSession(str(model_path), opt, providers=providers)
+        self.sess = None
+        while self.sess is None:
+            opt = ort.SessionOptions()
+            if providers[0] == "DmlExecutionProvider":
+                opt.enable_mem_pattern = False
+                opt.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            try:
+                self.sess = ort.InferenceSession(str(model_path), opt, providers=providers)
+            except Exception:
+                # 显卡用不了（没有支持 DirectX 12 的显卡、驱动太旧等）：自动退回 CPU，用户不用管
+                if providers == ["CPUExecutionProvider"]:
+                    raise
+                providers = ["CPUExecutionProvider"]
         self.provider = self.sess.get_providers()[0]
         if [o.name for o in self.sess.get_outputs()] != ["embedding"]:
             raise ValueError(t("模型文件不对：请使用 tools/export_siglip.py 导出的图像特征模型"))
