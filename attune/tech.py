@@ -26,7 +26,7 @@ def measure(im: Image.Image) -> dict:
     gy, gx = np.gradient(cv2.GaussianBlur(y, (3, 3), 0))
     T = 8
     th, tw = h // T, w // T
-    sharp, contrast, aniso = [], [], []
+    sharp, contrast, aniso, angles = [], [], [], []
     for i in range(T):
         for j in range(T):
             sl = (slice(i * th, (i + 1) * th), slice(j * tw, (j + 1) * tw))
@@ -41,9 +41,14 @@ def measure(im: Image.Image) -> dict:
             disc = max(tr * tr / 4 - det, 0) ** 0.5
             l1, l2 = tr / 2 + disc, tr / 2 - disc
             aniso.append((l1 - l2) / (l1 + l2 + 1e-6))
+            angles.append(0.5 * np.arctan2(2 * jxy, jxx - jyy))
     sharp = np.array(sharp)
     order = np.argsort(-sharp)
     top = order[: max(3, len(order) // 10)]
+    # 抖动的方向：手抖是整张往同一个方向糊；剪影、玻璃倒影的强边缘方向各不相同
+    an = np.array(aniso)[top]
+    dirs = np.array(angles)[top]
+    motion_dir = float(abs((an * np.exp(2j * dirs)).sum()) / (an.sum() + 1e-9))
 
     # 噪点：最平坦区域相邻像素差的中位数
     y8 = y[: h // 8 * 8, : w // 8 * 8]
@@ -57,6 +62,8 @@ def measure(im: Image.Image) -> dict:
         sharp_mid=round(float(np.median(sharp)), 4),
         sharp_global=round(float(lap.std()), 3),
         motion=round(float(np.array(aniso)[top].mean()), 4),
+        motion_dir=round(motion_dir, 3),
+        edge_width=edge_width(y),
         clip_hi=round(float((y >= 250).mean()), 5),
         clip_lo=round(float((y <= 4).mean()), 5),
         luma=round(float(y.mean()), 2),
@@ -64,6 +71,22 @@ def measure(im: Image.Image) -> dict:
         noise=round(noise, 3),
         sat=round(float(hsv[..., 1].mean()), 2),
     )
+
+
+def edge_width(y: np.ndarray) -> float | None:
+    """最强的那些边缘有多宽（像素，按 1024 长边）。清楚的边 2–2.7，明显跑焦的 3 以上。
+
+    「拉普拉斯 / 对比度」在剪影、大片平滑天空的画面上天然偏低，会把清楚的晚霞剪影当成跑焦；
+    边缘宽度只看最强的边本身，不受画面里平滑的地方多少影响。边太少时返回 None。"""
+    gm = np.hypot(cv2.Sobel(y, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(y, cv2.CV_32F, 0, 1, ksize=3)) / 8
+    k = np.ones((9, 9), np.uint8)
+    rng = cv2.dilate(y, k) - cv2.erode(y, k)
+    peak = (gm == cv2.dilate(gm, np.ones((3, 3), np.uint8))) & (rng > 25)
+    v = gm[peak]
+    if len(v) < 50:
+        return None
+    sel = peak & (gm >= np.percentile(v, 90))
+    return round(float(np.median(rng[sel] / (gm[sel] + 1e-6))), 3)
 
 
 def vector(tech: dict) -> np.ndarray:

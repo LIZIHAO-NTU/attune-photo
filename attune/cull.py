@@ -26,14 +26,21 @@ class Pick:
     reasons: list = field(default_factory=list)
 
 
+EDGE_SOFT = 3.0         # 最强边缘宽于这么多像素（1024 长边）才算整张不清楚：晚霞剪影 2.3–2.5，真的跑焦 3.3
+MOTION_ONE_WAY = 0.6    # 清楚的那几块糊的方向要一致才算手抖：玻璃倒影、剪影的边方向各不相同（0.2–0.5）
+
+
 def tech_problems(t: dict, ref: dict) -> list[str]:
     """客观的技术问题。ref 是这次拍摄的整体分布（用相对阈值，避免把整组夜景都判成糊片）。"""
     out = []
     if "error" in t:
         return [source("文件读取失败")]
-    if t["sharp_peak"] < min(ref["sharp_p10"] * 0.8, 0.35):
+    # 新指标（边缘宽度、抖动方向）旧项目里没有，没有时照旧判断
+    soft = t.get("edge_width") is None or t["edge_width"] > EDGE_SOFT
+    one_way = t.get("motion_dir") is None or t["motion_dir"] >= MOTION_ONE_WAY
+    if t["sharp_peak"] < min(ref["sharp_p10"] * 0.8, 0.35) and soft:
         out.append(source("整张都不清晰（可能跑焦）"))
-    if t["motion"] > 0.6 and t["sharp_peak"] < ref["sharp_p50"]:
+    if t["motion"] > 0.6 and t["sharp_peak"] < ref["sharp_p50"] and one_way:
         out.append(source("可能有抖动或运动模糊"))
     if t["clip_hi"] > 0.25:
         out.append(source("大面积过曝（{n}）", n=f"{t['clip_hi']:.0%}"))
