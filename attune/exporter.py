@@ -13,6 +13,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import io
+import sys
 import os
 import shutil
 import stat
@@ -150,6 +151,9 @@ def free_memory() -> float:
             s = Status(size=ctypes.sizeof(Status))
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
                 return s.free / 2 ** 30
+        elif sys.platform == "darwin":
+            # macOS 没有「空闲页数」；它会积极用内存做缓存，按总内存的一半估计可用
+            return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 31
         else:
             return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30
     except (OSError, ValueError, AttributeError):

@@ -175,6 +175,8 @@ sys.stdout.buffer.write((p or '').encode('utf-8'))
 def pick_folder(start: str = "") -> str:
     """弹出系统的选择文件夹窗口（单独一个进程，不卡住服务）。取消返回空字符串。"""
     start = start if start and os.path.isdir(start) else ""
+    if sys.platform == "darwin":
+        return _pick_folder_mac(start)
     # Tk 在独立进程的主线程运行，只有 Windows 接受隐藏控制台的启动参数。
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
@@ -188,3 +190,26 @@ def pick_folder(start: str = "") -> str:
     # 保留路径本身的空格，只有 Windows 需要转换 Tk 返回的斜杠。
     path = r.stdout.decode("utf-8")
     return path.replace("/", "\\") if os.name == "nt" else path
+
+
+def _pick_folder_mac(start: str) -> str:
+    """macOS 用系统自带的「选择文件夹」窗口（osascript），不依赖 Tk。取消返回空字符串。"""
+    def quote(x):
+        return '"' + x.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    script = f"POSIX path of (choose folder with prompt {quote(t('选择导出到哪个文件夹'))}"
+    if start:
+        script += f" default location (POSIX file {quote(start)})"
+    script += ")"
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(t("选择文件夹超时，可以直接粘贴路径。")) from None
+    except OSError:
+        raise RuntimeError(t("无法启动文件夹选择窗口，可以直接粘贴路径。")) from None
+    if r.returncode:
+        if b"-128" in (getattr(r, "stderr", b"") or b""):          # 用户点了取消
+            return ""
+        raise RuntimeError(t("无法打开文件夹选择窗口。当前 Python 可能缺少 Tk，或系统没有可用的桌面会话。可以直接粘贴路径。"))
+    # osascript 在末尾加一个换行，文件夹路径以 / 结尾；路径本身的空格保留
+    path = r.stdout.decode("utf-8").removesuffix("\n")
+    return path[:-1] if len(path) > 1 and path.endswith("/") else path

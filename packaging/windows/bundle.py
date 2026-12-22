@@ -31,6 +31,14 @@ def license_files(package):
     return found
 
 
+def python_license():
+    base = Path(sys.base_prefix)
+    for p in (base / "LICENSE.txt", base / "lib" / f"python{sys.version_info[0]}.{sys.version_info[1]}" / "LICENSE.txt"):
+        if p.is_file():
+            return p
+    raise RuntimeError("找不到 Python 的 LICENSE.txt。")
+
+
 def runtime_package(directml, providers):
     expected = "onnxruntime-directml" if directml else "onnxruntime"
     packages = ("onnxruntime", "onnxruntime-directml", "onnxruntime-gpu")
@@ -55,9 +63,12 @@ def collect_data(work):
     files = [(str(ROOT / name), ".") for name in ("LICENSE", "THIRD_PARTY_NOTICES.md")]
     files += [(str(p), "attune/web/i18n") for p in (ROOT / "attune/web/i18n").glob("*.json")]
     files += [(str(ROOT / "attune/web" / name), "attune/web") for name in WEB]
-    files.append((str(Path(sys.base_prefix) / "LICENSE.txt"), "licenses/Python"))
+    files.append((str(python_license()), "licenses/Python"))
     for package in ("numpy", "pillow", "opencv-python", "rawpy", runtime, "packaging", "protobuf"):
         files.extend(license_files(package))
+    for package in ("pillow-heif", "certifi"):           # 可选依赖：装了就一起带上许可证
+        if any(metadata.distributions(name=package)):
+            files.extend(license_files(package))
     if DIRECTML:
         marker = Path(work) / "directml.enabled"
         marker.write_text(runtime, encoding="utf-8")

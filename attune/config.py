@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,8 @@ def default_data_dir() -> Path:
     env = os.environ.get("PHOTOASSIST_DATA")
     if env:
         return Path(env)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "AttunePhoto"
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share")
     return Path(base) / "AttunePhoto"
 
