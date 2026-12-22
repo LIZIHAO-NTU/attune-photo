@@ -919,6 +919,63 @@ class App:
                 "SELECT jpg, raw, jpg_size, jpg_mtime_ns, raw_size, raw_mtime_ns FROM shots WHERE id=?", (sid,)
             ).fetchone()
 
+    def relink(self, pid: str) -> dict:
+        """移动硬盘换了盘符（上次是 I:，这次是 J:）：在别的盘符下找同样路径、同样大小的文件，找到就改回来。
+
+        只看这个项目里找不到的照片、只试同一路径换盘符，不在硬盘里到处搜。"""
+        import sqlite3
+        import string
+        from . import orient
+        from .catalog import id_scope
+        ids = list(self.projects.get(pid).get("shots", []))
+        if not ids:
+            return dict(fixed=0, still=0)
+        where, args = id_scope("id", ids)
+        with self.cat.lock:
+            rows = [dict(r) for r in self.cat.db.execute(
+                f"SELECT id, jpg, raw, jpg_size, raw_size, xmp_path FROM shots WHERE {where}", args)]
+        drives = [f"{c}:" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
+        found: dict[str, str] = {}               # 旧盘符 → 新盘符（找到一个后先试它）
+        fixed = still = 0
+        for r in rows:
+            if any(r[k] and os.path.exists(r[k]) for k in ("jpg", "raw")):
+                continue
+            new = {}
+            for k in ("jpg", "raw"):
+                p = r[k]
+                if not p:
+                    continue
+                d, rest = os.path.splitdrive(p)
+                if len(d) != 2:
+                    break
+                order = [found[d.upper()]] if d.upper() in found else []
+                for nd in order + [x for x in drives if x not in order and x != d.upper()]:
+                    c = nd + rest
+                    if os.path.isfile(c) and os.path.getsize(c) == r[f"{k}_size"]:
+                        new[k] = c
+                        found[d.upper()] = nd
+                        break
+                else:
+                    break
+            if not new or any(r[k] and k not in new for k in ("jpg", "raw")):
+                still += 1
+                continue
+            xmp = r["xmp_path"]
+            if xmp:
+                d, rest = os.path.splitdrive(xmp)
+                xmp = found.get(d.upper(), d) + rest if len(d) == 2 else xmp
+            try:
+                with self.cat.lock, self.cat.db:
+                    self.cat.db.execute("UPDATE shots SET jpg=?, raw=?, xmp_path=? WHERE id=?",
+                                        (new.get("jpg"), new.get("raw"), xmp, r["id"]))
+            except sqlite3.IntegrityError:       # 新位置已经作为另一张导入过了
+                still += 1
+                continue
+            for k in new:
+                orient.move(r[k], new[k])
+            fixed += 1
+        return dict(fixed=fixed, still=still)
+
     def missing(self, sid: int) -> bool:
         """这张的原片（JPG 和 RAW）都读不到了。"""
         r = self._shot_files(sid)
@@ -1380,6 +1437,8 @@ def make_handler(app: App):
                     else:
                         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
                     return self._json({"ok": True})
+                if u.path == "/api/relink":
+                    return self._json(app.relink(str(b["project"])))
                 if u.path == "/api/import":
                     try:
                         return self._json({"job": app.start_import(b["folder"], bool(b.get("by_shoot_date")), b.get("into") or None)})

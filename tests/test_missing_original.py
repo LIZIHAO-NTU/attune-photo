@@ -28,3 +28,28 @@ def test_unplugged_drive_keeps_thumbs_and_explains_edits():
         r = request(f"/look/{ids[0]}?style=%E6%9C%AC%E8%89%B2&s=1&w=1400", status=404)
         assert r["missing"] is True and r["error"]
         request(f"/orig/{ids[0]}?w=1400", status=404)
+
+
+def test_relink_after_drive_letter_changed():
+    import os
+    import sqlite3
+    import string
+    with _server() as (request, root):
+        src = root / "卡"
+        src.mkdir()
+        exif = Image.Exif()
+        exif[0x8769] = {36867: "2026:01:02 10:00:00"}
+        Image.fromarray(np.full((200, 300, 3), 128, np.uint8)).save(src / "a.jpg", exif=exif)
+        with patch("attune.importer._embedder", return_value=_TestEmbedder()):
+            pid = _wait(request, request("/api/import", {"folder": str(src)})["job"])["project"]
+        sid = request("/api/project?id=" + pid)["items"][0]["id"]
+        gone = next(c for c in reversed(string.ascii_uppercase) if not os.path.exists(f"{c}:\\"))
+        db = sqlite3.connect(str(next(root.glob("*.sqlite"))), timeout=30)
+        real = db.execute("SELECT jpg FROM shots WHERE id=?", (sid,)).fetchone()[0]
+        with db:                                                     # 上次插的时候是另一个盘符
+            db.execute("UPDATE shots SET jpg=? WHERE id=?", (gone + ":" + os.path.splitdrive(real)[1], sid))
+        db.close()
+        request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=600", status=404)
+        assert request("/api/relink", {"project": pid}) == {"fixed": 1, "still": 0}
+        assert request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=600", mime="image/jpeg")[:2] == b"\xff\xd8"
+        assert request("/api/relink", {"project": pid}) == {"fixed": 0, "still": 0}

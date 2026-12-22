@@ -1129,5 +1129,10 @@
   "放大到 100% 看噪点": "Zoom to 100% where noise shows",
   "这张照片里没有适合看噪点的平滑暗部，放大到 100% 自己看看。": "This photo has no smooth dark area that shows noise well, so it's zoomed to 100% for you to look around.",
   "找不到这张的原片：可能是移动硬盘没插上，或者文件被移动、改了名。插上硬盘后再点一下这张就好。": "Can't find this photo's original: the external drive may be unplugged, or the file was moved or renamed. Plug the drive back in and click the photo again.",
-  "原片找不到了（移动硬盘没插上，或者文件被移走了）": "Original not found (external drive unplugged, or the file was moved)"
+  "原片找不到了（移动硬盘没插上，或者文件被移走了）": "Original not found (external drive unplugged, or the file was moved)",
+  "移动硬盘每次插上的盘符可能不一样（上次 I:，这次 J:）。在别的盘符下找同样路径、同样大小的文件，找到就改回来。": "An external drive can get a different letter each time (I: last time, J: now). Looks for the same path with the same file size under other drive letters and relinks what it finds.",
+  "硬盘换了盘符？自动找回": "Drive letter changed? Find them",
+  "找回了 {n} 张": "Found {n}",
+  "，还有 {n} 张没找到": ", {n} still missing",
+  "别的盘符下也没有找到。插上硬盘后再试，或者照片被挪到了别的文件夹。": "Not found under other drive letters either. Plug in the drive and try again, or the photos may have moved to another folder."
 }

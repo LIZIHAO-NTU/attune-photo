@@ -529,9 +529,14 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edU
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
   let r={};try{r=await (await fetch(u)).json()}catch{}
   if(E&&E.id===id&&r.missing)edMissing(r.error)};im.src=u}
+async function relink(){const id=E&&E.id,pid=P.id,r=await api('/api/relink',{project:pid});
+ if(r.error)return toast(r.error);
+ toast(r.fixed?t("找回了 {n} 张",{n:r.fixed})+(r.still?t("，还有 {n} 张没找到",{n:r.still}):''):t("别的盘符下也没有找到。插上硬盘后再试，或者照片被挪到了别的文件夹。"));
+ if(r.fixed){await openP(pid);if(id)lookOpen(id)}}
 // 原片读不到：画面清空、说清楚，别让上一张的画面留着（会以为在调这一张）
 function edMissing(msg){const st=$('#stage');if(!st)return;for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
- let m=$('#edmiss');if(!m){m=document.createElement('div');m.id='edmiss';m.setAttribute('role','status');st.appendChild(m)}m.textContent=msg;
+ let m=$('#edmiss');if(!m){m=document.createElement('div');m.id='edmiss';m.setAttribute('role','status');st.appendChild(m)}
+ m.innerHTML=`<p>${esc(msg)}</p><p><button onclick="relink()" title="${t("移动硬盘每次插上的盘符可能不一样（上次 I:，这次 J:）。在别的盘符下找同样路径、同样大小的文件，找到就改回来。")}">${t("硬盘换了盘符？自动找回")}</button></p>`;
  const p=$('#panel');if(p){p.style.removeProperty('--sheet');p.dataset.sheet=''}}
 // 缩略图读不到（原片不在、也没有缓存）：换成占位图，不显示破图标
 const MISS_IMG='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2"><rect width="3" height="2" fill="#555"/><text x="1.5" y="1.32" font-size="1" text-anchor="middle" fill="#bbb" font-family="sans-serif">?</text></svg>');

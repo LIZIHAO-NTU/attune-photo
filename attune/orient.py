@@ -61,6 +61,20 @@ def turn(paths, quarter: int) -> int:
     return k
 
 
+def move(old, new) -> None:
+    """原片换了地方（移动硬盘换了盘符）：补转的记录跟着搬过去。"""
+    with _LOCK:
+        k = _MAP.pop(_key(old), 0)
+        if not k:
+            return
+        _MAP[_key(new)] = k
+        data = dict(_MAP)
+    if _FILE is not None:
+        tmp = _FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
+        tmp.replace(_FILE)
+
+
 def apply_array(x: np.ndarray, path) -> np.ndarray:
     k = get(path)
     return np.ascontiguousarray(np.rot90(x, -k)) if k else x
