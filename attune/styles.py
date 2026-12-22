@@ -301,7 +301,7 @@ def _basic(x, o):
     light = o.get("exposure") or o.get("temp") or o.get("tint")
     denoise = o.get("denoise") or o.get("denoise_color")
     fringe = o.get("defringe") or o.get("defringe_green")
-    whole = denoise or fringe or o.get("dehaze")
+    whole = denoise or fringe or o.get("dehaze") or o.get("skyglow")
     if whole:
         x = x.astype(np.float32)
     if denoise:
@@ -309,6 +309,9 @@ def _basic(x, o):
     if fringe:          # 要看整张图（边缘旁边一大片的颜色），也要在改色之前做
         from .fringe import defringe
         x = defringe(x, max(0.0, o.get("defringe", 0.0)), max(0.0, o.get("defringe_green", 0.0)))
+    if o.get("skyglow"):  # 去光污染（星空，实验功能）：拟合整片天空的背景，要在曝光、白平衡之前做
+        from .astro import skyglow
+        x = skyglow(x, max(0.0, float(o["skyglow"]))).astype(np.float32, copy=False)
     if o.get("dehaze"):  # 去雾需要整图统计，不能和前后步骤一起分块。
         if light:
             _by_rows(x, lambda rows: _expose(x[rows], o))

@@ -1169,5 +1169,6 @@
   "未做镜头校正": "No lens correction",
   "这张 RAW 里读不到镜头的校正参数（不是尼康 Z 相机拍的，或者是手动 / 转接镜头），畸变和暗角保持原样": "This RAW has no lens correction parameters (not shot on a Nikon Z camera, or a manual / adapted lens), so distortion and vignetting are left as they are",
   "相机已校正镜头": "Corrected in camera",
-  "JPG 在相机里已经做过镜头校正，这里不再重复做": "The camera already corrected the lens in this JPG, so it isn't done again"
+  "JPG 在相机里已经做过镜头校正，这里不再重复做": "The camera already corrected the lens in this JPG, so it isn't done again",
+  "去光污染（星空，实验）": "Remove light pollution (night sky, experimental)"
 }
