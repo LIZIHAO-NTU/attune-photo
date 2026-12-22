@@ -1119,7 +1119,6 @@
   "按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西": "Rebuild from the surrounding texture: bigger things like passers-by, bins, poles",
   "草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线会接不上。大一点的地方要算几秒。": "Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up. Larger areas take a few seconds.",
   "「内容填充」用来去掉大一点的东西（草地上的路人、海边的垃圾桶）：用很多小块按四周的纹理重新拼出来，和 Photoshop 早年的「内容识别填充」是同一种方法，不是 AI 生成。草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线接不上。": "Content fill is for bigger things (a person on a lawn, a bin on the beach): it rebuilds the area from many small patches that match the surrounding texture, the same method as Photoshop's original Content-Aware Fill, not AI generation. Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up.",
-  "换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（Shift+O）": "Change how the selection is shown: red, green, blue, white, black and white, selection only (Shift+O)",
   "在照片上按住要调的颜色，上下拖动（Esc 结束）": "Press on the colour you want to change in the photo and drag up or down (Esc to finish)",
   "这里几乎没有颜色，分色调不动它。换个有颜色的地方。": "There's almost no colour here, so the colour mixer can't change it. Try a more colourful spot.",
   "在照片上拖": "Drag on photo",
@@ -1139,5 +1138,6 @@
   "文件夹名字里有 Windows 不允许的字符（比如 < > : | ? * 或引号）。改一下名字再试。": "The folder name has characters Windows doesn't allow (such as < > : | ? * or quotes). Rename it and try again.",
   "磁盘空间不够了。清出一些空间，或者导出到别的磁盘。已经写好的照片都保留着。": "The disk is full. Free up some space or export to another disk. Photos already written are kept.",
   "找不到要导出到的磁盘或文件夹：移动硬盘、U 盘可能被拔掉了。插上后再导出。": "Can't find the disk or folder to export to: an external drive or USB stick may have been unplugged. Plug it in and export again.",
-  "HEIC（苹果手机的照片格式）暂时读不了。可以在手机「设置 › 相机 › 格式」里选「兼容性最佳」拍 JPG，或者传到电脑时让它自动转成 JPG。": "HEIC (the iPhone photo format) can't be read yet. On the phone choose Settings › Camera › Formats › Most Compatible to shoot JPG, or let it convert to JPG when transferring to a computer."
+  "HEIC（苹果手机的照片格式）暂时读不了。可以在手机「设置 › 相机 › 格式」里选「兼容性最佳」拍 JPG，或者传到电脑时让它自动转成 JPG。": "HEIC (the iPhone photo format) can't be read yet. On the phone choose Settings › Camera › Formats › Most Compatible to shoot JPG, or let it convert to JPG when transferring to a computer.",
+  "换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）": "Change how the selection is shown: red, green, blue, white, black and white, selection only (on black / on white) (Shift+O)"
 }

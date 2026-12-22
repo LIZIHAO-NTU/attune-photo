@@ -43,16 +43,16 @@ async function maskCheck(){const e=E,key=shapeOf();if(!e.m.length||!e.mt||e.mck=
  let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt,t:noiseOps(e)})}catch{return}
  if(E!==e||!r.parts)return;e.mc={};for(const p of r.parts)e.mc[p.part]=p;if(e.tool==='mask'&&!MDRAG)edPanel()}
 // 选区叠加色：拍红墙、红花时红色看不清，可以换成绿、蓝、白（Shift+O），记在本机
-// 选区显示方式；后两种：黑白（选中是白、其余黑），只看选中（其余盖黑）
-const MOVC=['#f03c32','#2ed06e','#3c8cff','#ffffff','bw','only'];
-const MOVSW={bw:'linear-gradient(90deg,#000 50%,#fff 50%)',only:'linear-gradient(90deg,#000 50%,transparent 50%)'};
+// 选区显示方式；后三种：黑白（选中是白、其余黑），只看选中（其余盖黑 / 盖白：暗调、夜景用白底看得清）
+const MOVC=['#f03c32','#2ed06e','#3c8cff','#ffffff','bw','only','onlyw'];
+const MOVSW={bw:'linear-gradient(90deg,#000 50%,#fff 50%)',only:'linear-gradient(90deg,#000 50%,transparent 50%)',onlyw:'linear-gradient(90deg,#fff 50%,transparent 50%)'};
 function movColor(){return MOVC[(+localStorage.getItem('movc')||0)%MOVC.length]}
 function movNext(){localStorage.setItem('movc',((+localStorage.getItem('movc')||0)+1)%MOVC.length);const o=$('#mov');if(o)movStyle(o);if(E&&E.tool==='mask')edPanel()}
 // 按显示方式设置选区层（和它下面的黑底）
-function movStyle(o,u){const c=movColor(),bw=c==='bw',only=c==='only';let bk=$('#mbk');
+function movStyle(o,u){const c=movColor(),bw=c==='bw',only=c==='only'||c==='onlyw';let bk=$('#mbk');
  if(!bk){bk=document.createElement('div');bk.id='mbk';o.parentNode.insertBefore(bk,o)}
  bk.style.display=bw&&o.style.display==='block'?'block':'none';
- o.style.background=bw?'#fff':only?'#000':c;o.style.opacity=bw||only?'1':'';
+ o.style.background=bw?'#fff':c==='onlyw'?'#fff':only?'#000':c;o.style.opacity=bw||only?'1':'';
  const url=u||o.dataset.u;if(u)o.dataset.u=u;if(!url)return;
  o.style.maskImage=o.style.webkitMaskImage=only?`linear-gradient(#000,#000),url("${url}")`:`url("${url}")`;
  o.style.maskComposite=only?'exclude':'';o.style.webkitMaskComposite=only?'xor':''}
@@ -99,7 +99,7 @@ function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
  const grid=fn=>`<p class="small mut">${t("自动识别")}</p><div class="mgrid">${AUTO_KINDS.map(k=>`<button ${ok(k)?'':'disabled'} title="${ok(k)?'':t("要先安装识别模型")}" onclick="${fn}('${k}')">${K[k]}</button>`).join('')}</div>
   <p class="small mut">${t("自己选")}</p><div class="mgrid">${HAND_KINDS.map(k=>`<button onclick="${fn}('${k}')">${K[k]}</button>`).join('')}</div>`;
  const eye=(on,call,name)=>`<button class="mi" ${pressed(on)} aria-label="${t("显示或隐藏：{name}",{name:esc(name)})}" title="${t("显示或隐藏")}" onclick="${call}">${on?'●':'○'}</button>`;
- let h=`<section><h3>${t("蒙版")} <span class="q" ${action(t("蒙版说明"))} onclick="event.stopPropagation();helpM('mask')">?</span><span class="grow"></span>${m?`<button class="${E.ov?'on':''}" ${pressed(E.ov)} title="${t("用红色显示选中的地方（O）")}" onclick="E.ov=!E.ov;edPanel();maskOverlay()">${t("显示选区")}</button><button class="mi movc" style="--c:${MOVSW[movColor()]||movColor()}" title="${t("换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（Shift+O）")}" aria-label="${t("换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（Shift+O）")}" onclick="movNext()"></button>`:''}</h3>
+ let h=`<section><h3>${t("蒙版")} <span class="q" ${action(t("蒙版说明"))} onclick="event.stopPropagation();helpM('mask')">?</span><span class="grow"></span>${m?`<button class="${E.ov?'on':''}" ${pressed(E.ov)} title="${t("用红色显示选中的地方（O）")}" onclick="E.ov=!E.ov;edPanel();maskOverlay()">${t("显示选区")}</button><button class="mi movc" style="--c:${MOVSW[movColor()]||movColor()}" title="${t("换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）")}" aria-label="${t("换一种选区显示方式：红、绿、蓝、白、黑白、只看选中（黑底 / 白底）（Shift+O）")}" onclick="movNext()"></button>`:''}</h3>
   ${E.m.map(x=>{const n=maskName(x);return `<div class="mrow ${x.id===E.mk?'on':''}">${eye(x.on,`maskSet(E.m.find(m=>m.id==='${x.id}'),'on',${!x.on})`,n)}<button class="mname" aria-expanded="${x.id===E.mk}" data-focus="mask-${x.id}" title="${t("双击改名字")}" onclick="maskPick('${x.id}')" ondblclick="maskRename('${x.id}')">${esc(n)}</button><button class="mi" aria-label="${t("删除：{name}",{name:esc(n)})}" title="${t("删除")}" onclick="maskDel('${x.id}')">✕</button></div>`}).join('')}
   ${m?`<p><button onclick="E.mk='';E.mp='';edPanel();maskOverlay()">${t("＋ 新建蒙版")}</button></p>`:grid('maskNew')+`<p class="small mut">${t("常用搭配")}</p><div class="mgrid two">${RECIPES().map(([n,k],i)=>`<button ${ok(k)?'':'disabled'} onclick="const r=RECIPES()[${i}];E.ov=false;maskNew(r[1],r[2],r[3])">${n}</button>`).join('')}</div>`}</section>`;
  if(!m)return h;
