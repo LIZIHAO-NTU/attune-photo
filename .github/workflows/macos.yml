@@ -23,7 +23,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pillow-heif certifi pywebview==6.2.1 "pyinstaller>=6,<7"
+          # 固定版本：opencv-python 5.1 只支持 macOS 15；这两个版本和 Windows 安装包一样
+          python -m pip install -e . opencv-python==4.14.0.94 onnxruntime==1.24.4 pillow-heif certifi pywebview==6.2.1 "pyinstaller>=6,<7"
 
       - name: Run tests (report only)
         continue-on-error: true
@@ -44,4 +45,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/macos/*.dmg --prerelease \
             --title "Attune Photo ${GITHUB_REF_NAME#v} (macOS test build)" \
-            --notes "macOS test build for Apple silicon (M1 or later), macOS 12 or later. Not signed by Apple: see the macOS section of TESTING.md for how to open it."
+            --notes "macOS test build for Apple silicon (M1 or later), macOS 14 or later. Not signed by Apple: see the macOS section of TESTING.md for how to open it."

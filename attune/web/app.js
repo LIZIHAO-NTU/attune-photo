@@ -904,12 +904,13 @@ const LD={busy:0,pend:0};
 function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
  if((E.m.length||E.d.length)&&draftOf(E)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
-function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image();
+function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image(),full=E.tool==='crop';
  const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
  im.onload=()=>{const ei=$('#eimg');
   if(E&&E.id===id&&ei){$('#edmiss')?.remove();$('#busy')&&($('#busy').textContent='');for(const x of [ei,$('#oimg')])if(x)x.style.visibility='';
    if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
+   if(full&&E.tool==='crop'&&!E.cz){cropReady();edPanel()}
    ei.src=u;autoLoad(id);Z.nat=im.naturalWidth;Z.hi=false;setTimeout(()=>warmNext(id),700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
@@ -1454,17 +1455,23 @@ function splitDrag(e){e.preventDefault();e.stopPropagation();const r=$('#stage')
 const RAT=()=>[['orig',t("原比例")],['free',t("自由")],['1:1','1:1'],['5:4','5:4'],['4:3','4:3'],['3:2','3:2'],['16:9','16:9']];
 // 比例只有一个名字，横竖另外选：竖着的 4:3 存成 3:4。原比例也能横竖对调
 const flipR=k=>/:/.test(k)?k.split(':').reverse().join(':'):k;
+const ratioOf=k=>{const [a,b]=k.split(':').map(Number);return a/b};
 const vert=()=>{const [a,b]=E.ratio.split(':').map(Number);return b&&a!==b?a<b:E.vert??Z.H>Z.W};
-const canTurn=()=>E.ratio!=='free'&&E.ratio!=='1:1';
-function turnRatio(v){if(vert()===v)return;E.vert=v;setRatio(flipR(E.ratio))}
+const canTurn=()=>E.cz&&E.ratio!=='free'&&E.ratio!=='1:1';
+function turnRatio(v){if(!E.cz||vert()===v)return;E.vert=v;setRatio(flipR(E.ratio))}
 const cp=o=>Object.assign({},o);
 function setTool(t){if(!E||t==='heal'&&!canHeal())return;if(TAT)tatToggle(false);if(E.tool==='crop'){cropDone();if(!LOCAL_TOOLS.includes(t))return}
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
- if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999||hasPersp(E.crop);hold(false);edPanel();edLoad(true);firstTime('crop')}}
+ if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.cz=false;E.rq='';E.vert=undefined;E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999||hasPersp(E.crop);hold(false);if(!E.c0&&Z.W)cropReady();edPanel();edLoad(true);firstTime('crop')}}
+// 整张图载入以后才知道尺寸：这时才能画框，并认出已有的框是什么比例。之前点的比例先记着
+function cropReady(){E.cz=true;const c=E.crop,o=Z.W/Z.H,r=c.w*Z.W/(c.h*Z.H),is=x=>Math.abs(r/x-1)<.01,k=RAT().map(x=>x[0]).filter(x=>/:/.test(x));
+ E.ratio=is(o)?'orig':k.find(x=>is(ratioOf(x)))||k.map(flipR).find(x=>is(ratioOf(x)))||'free';
+ if(E.ratio==='free')E.cauto=false;
+ const q=E.rq;E.rq='';if(q)setRatio(vert()?flipR(q):q)}
 function cropDone(silent){const c=E.crop;if(c&&Math.abs(c.angle)<.01&&c.w>.999&&c.h>.999&&!hasPersp(c))E.crop=null;E.tool='tone';
  if(JSON.stringify(E.crop)!==JSON.stringify(E.c0)){commit();E.dirty=true;saveSoon()}if(!silent){edPanel();edLoad(true)}else cropDraw()}
 function cropCancel(){E.crop=E.c0;E.tool='tone';edPanel();edLoad(true)}
-function cropFull(){E.cauto=true;E.crop={x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.ai=null;edPanel()}
+function cropFull(){E.cauto=true;E.ratio='orig';E.vert=undefined;E.rq='';E.crop={x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.ai=null;edPanel()}
 // 透视：公式和 geometry.py 的 _persp 完全一样。src：画布 → 原图；out：原图 → 画布（都以中心为原点）
 function persp(c,W,H){const a=(c.angle||0)*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a),L=Math.max(W,H),kv=.006*(c.pv||0),kh=.006*(c.ph||0),sx=1/Math.hypot(1,kh),sy=1/Math.hypot(1,kv);let z=1;
  if(kv||kh)for(const i of [-.5,.5])for(const j of [-.5,.5]){const qx=i*W/L/sx,qy=j*H/L/sy,d=1-(kh*qx+kv*qy);z=Math.max(z,Math.abs(qx/d)/(.5*W/L),Math.abs(qy/d)/(.5*H/L))}
@@ -1478,13 +1485,13 @@ function cbest(c){let best=null;const go=(cx,cy)=>{let lo=0,hi=1;for(let i=0;i<1
  go(.5,.5);for(let step=.08;step>.004;step/=3){const o=best||{cx:.5,cy:.5},r=step===.08?5:3;for(let i=-r;i<=r;i++)for(let j=-r;j<=r;j++)go(o.cx+i*step,o.cy+j*step)}
  return best?Object.assign({},c,{w:c.w*best.k,h:c.h*best.k,x:best.cx-c.w*best.k/2,y:best.cy-c.h*best.k/2}):cfit(c)}
 function cfull(){const rn=ratioN();return rn?{w:rn>=1?1:rn,h:rn>=1?1/rn:1}:{w:1,h:1}}
-function setPersp(patch){const o=E.crop,c=Object.assign({},E.cbase||o,{angle:o.angle,pv:o.pv||0,ph:o.ph||0},patch);for(const k of ['pv','ph'])if(!c[k])delete c[k];
+function setPersp(patch){if(!E.cz)return;const o=E.crop,c=Object.assign({},E.cbase||o,{angle:o.angle,pv:o.pv||0,ph:o.ph||0},patch);for(const k of ['pv','ph'])if(!c[k])delete c[k];
  E.crop=E.cauto?cbest(Object.assign(c,{x:0,y:0},cfull())):cfit(c);cropDraw();const p=$('#pvv');if(p){p.textContent=Math.round(c.pv||0);$('#phv').textContent=Math.round(c.ph||0)}}
-async function cropUpright(){const m=$('#upmsg'),e=E,id=E.id,c0=E.crop;m.textContent=t("正在找竖直的线…");const r=await api('/api/crop/upright',{shot:id});
+async function cropUpright(){if(!E.cz)return;const m=$('#upmsg'),e=E,id=E.id,c0=E.crop;m.textContent=t("正在找竖直的线…");const r=await api('/api/crop/upright',{shot:id});
  if(E!==e||E.tool!=='crop')return;if(E.crop!==c0){$('#upmsg').textContent='';return}const ok=!r.error&&r.angle!=null,flat=ok&&!r.angle&&!r.pv;
  if(ok&&!flat)setPersp({angle:r.angle,pv:r.pv});edPanel();
  $('#upmsg').textContent=flat?t("看起来已经是正的。"):ok?t("已经扶正。觉得上面太重，可以把「竖直」往 0 拖回一点。"):r.error||t("这张照片上不可用（{n}）。",{n:r.why})}
-function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop;b.style.display=on?'block':'none';
+function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop&&E.cz;b.style.display=on?'block':'none';
  const rot=!on?'':hasPersp(E.crop)?persp(E.crop,Z.W,Z.H).css():E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
  if(!on)return;const c=E.crop;Object.assign(b.style,{left:c.x*100+'%',top:c.y*100+'%',width:c.w*100+'%',height:c.h*100+'%'});
  const a=$('#angv');if(a)a.textContent=(c.angle>0?'+':'')+(+c.angle).toFixed(1)+'°'}
@@ -1497,10 +1504,11 @@ function cfit(c){if(cvalid(c))return c;for(const center of [0,1]){const cx=cente
  if(lo>.05)return Object.assign({},c,{w:c.w*lo,h:c.h*lo,x:cx-c.w*lo/2,y:cy-c.h*lo/2})}return Object.assign({},c,{x:.25,y:.25,w:.5,h:.5})}
 function ratioPx(){const k=E.ratio;if(k==='free')return 0;if(k==='orig'){const r=Z.W/Z.H;return vert()===(r<1)?r:1/r}const [a,b]=k.split(':').map(Number);return a/b}
 function ratioN(){const r=ratioPx();return r?r*Z.H/Z.W:0}
-function setRatio(k){if(!/:/.test(k)||k==='1:1')E.vert=vert();E.ratio=k;E.cauto=true;const rn=ratioN();if(hasPersp(E.crop)){setPersp({});E.cbase=cp(E.crop)}else if(rn){const c=E.crop,w=rn>=1?1:rn,h=rn>=1?1/rn:1,cx=c.x+c.w/2,cy=c.y+c.h/2;
+function setRatio(k){if(!E.cz){E.rq=ratioOf(k)<1?flipR(k):k;edPanel();return}
+ if(!/:/.test(k)||k==='1:1')E.vert=vert();E.ratio=k;E.cauto=true;const rn=ratioN();if(hasPersp(E.crop)){setPersp({});E.cbase=cp(E.crop)}else if(rn){const c=E.crop,w=rn>=1?1:rn,h=rn>=1?1/rn:1,cx=c.x+c.w/2,cy=c.y+c.h/2;
   E.crop=cfit(Object.assign({},c,{w,h,x:Math.min(Math.max(cx-w/2,0),1-w),y:Math.min(Math.max(cy-h/2,0),1-h)}));E.cbase=cp(E.crop)}
  edPanel()}
-function setAngle(v){v=Math.max(-15,Math.min(15,+v||0));if(hasPersp(E.crop))return setPersp({angle:v});E.crop=cfit(Object.assign({},E.cbase||E.crop,{angle:v}));cropDraw()}
+function setAngle(v){if(!E.cz)return;v=Math.max(-15,Math.min(15,+v||0));if(hasPersp(E.crop))return setPersp({angle:v});E.crop=cfit(Object.assign({},E.cbase||E.crop,{angle:v}));cropDraw()}
 function npt(e){const r=$('#stage').getBoundingClientRect();return {x:(e.clientX-r.left-Z.x)/Z.s/Z.W,y:(e.clientY-r.top-Z.y)/Z.s/Z.H}}
 function cropDrag(e,h){if(e.button!==0)return;e.preventDefault();e.stopPropagation();const p0=npt(e),b0=cp(E.crop);
  const e0=E,on=()=>E===e0&&E.tool==='crop';
@@ -1523,7 +1531,7 @@ function cropPanel(){const c=E.crop||{angle:0};
   <p style="display:flex;gap:6px;align-items:center"><button class="ai primary" onclick="cropAI()" title="${t("先自动拉直，再按你学到的构图习惯给出裁法")}">${t("{ai}按你的习惯裁剪",{ai:ICON.ai})}</button><span class="q" ${action(t("按你的习惯裁剪说明"))} onclick="event.stopPropagation();helpM('aicrop')">?</span></p>
   ${E.ai?aiBox(E.ai):''}</section>
  <section><h3>${t("方向")}</h3><div class="seg"><button onclick="rotate(-1)" title="${t("向左转 90°（Ctrl+[）")}">${t("↺ 向左转")}</button><button onclick="rotate(1)" title="${t("向右转 90°（Ctrl+]）")}">${t("↻ 向右转")}</button></div></section>
-  <section><h3>${t("比例")}<span class="grow"></span><span class="seg" role="group" aria-label="${t("横或竖")}">${[[false,t("横")],[true,t("竖")]].map(([v,n])=>{const on=canTurn()&&vert()===v;return `<button class="${on?'on':''}" ${pressed(on)} ${canTurn()?'':'disabled'} onclick="turnRatio(${v})">${n}</button>`}).join('')}</span></h3><div class="seg ratio">${RAT().map(([k,n])=>{const on=E.ratio===k||E.ratio===flipR(k);return `<button class="${on?'on':''}" ${pressed(on)} onclick="setRatio('${k}'==='1:1'||!vert()?'${k}':flipR('${k}'))">${n}</button>`}).join('')}</div></section>
+  <section><h3>${t("比例")}<span class="grow"></span><span class="seg" role="group" aria-label="${t("横或竖")}">${[[false,t("横")],[true,t("竖")]].map(([v,n])=>{const on=canTurn()&&vert()===v;return `<button class="${on?'on':''}" ${pressed(on)} ${canTurn()?'':'disabled'} onclick="turnRatio(${v})">${n}</button>`}).join('')}</span></h3><div class="seg ratio">${RAT().map(([k,n])=>{const on=E.cz?E.ratio===k||E.ratio===flipR(k):E.rq===k;return `<button class="${on?'on':''}" ${pressed(on)} onclick="setRatio('${k}'==='1:1'||!vert()?'${k}':flipR('${k}'))">${n}</button>`}).join('')}</div></section>
  <section><h3>${t("角度")}<span class="grow"></span><button onclick="cropLevel()">${t("自动拉直")}</button><output id="angv" class="small"></output><button class="hico" title="${t("角度归零")}" aria-label="${t("角度归零")}" onclick="setAngle(0);edPanel()">${ICON.reset}</button></h3>
   <div class="sl"><input type="range" aria-keyshortcuts="Delete" min="-15" max="15" step="0.1" value="${c.angle}" aria-label="${t("拉直角度")}" style="--track:linear-gradient(90deg,var(--line),var(--line))" oninput="setAngle(this.value)" ondblclick="setAngle(0);this.value=0"></div>
   <p class="mut small" id="lvmsg"></p></section>
@@ -1535,13 +1543,13 @@ function aiBox(a){if(a.loading)return `<p class="mut small">${t("正在看这张
  if(!a.learned)return `<p class="small">${lvText(a.angle,a.why)}</p><p class="mut small">${t("还没学到你的构图习惯，所以这次只做了拉直，不替你决定怎么裁。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。")}</p><p><button onclick="quizStart()">${t("去做构图小测")}</button></p>`;
  return `<p class="small">${t("{n}按你的习惯给了 {m} 种裁法：",{n:lvText(a.angle,a.why),m:a.crops.length})}</p><div class="seg">${a.crops.map((c,i)=>`<button class="${a.k===i?'on':''}" ${pressed(a.k===i)} aria-label="${t("裁法 {n}",{n:'ABCDE'[i]})}" onclick="aiPick(${i})">${'ABCDE'[i]}</button>`).join('')}</div>
  <p class="mut small">${a.describe.map(esc).join(t("；"))}</p>`}
-async function cropAI(){firstTime('aicrop');const rp=ratioPx(),id=E.id,c0=E.crop,ai=E.ai={loading:true};edPanel();
+async function cropAI(){firstTime('aicrop');if(!E.cz)return;const rp=ratioPx(),id=E.id,c0=E.crop,ai=E.ai={loading:true};edPanel();
  const r=await api(`/api/crop/suggest?id=${id}`+((E.ratio!=='orig'||vert()!==Z.H>Z.W)&&rp?`&aspect=${rp}`:''));
  if(!E||E.ai!==ai)return;
  if(r.error||E.crop!==c0||E.tool!=='crop'){E.ai=null;if(E.tool==='crop')edPanel();if(r.error)toast(r.error);return}
  E.ai=r;
  if(r.learned&&r.crops.length){aiPick(0);return}
- if(r.angle){E.cbase={x:0,y:0,w:1,h:1,angle:0};setAngle(r.angle)}edPanel()}
+ if(r.angle)setAngle(r.angle);edPanel()}
 async function refreshCropText(level){
  // 只取新语言的说明，不重新套用建议，也不改变正在拖动的裁剪框。
  const current=editCurrent(),ai=E.ai,lang=LANG;
@@ -1550,7 +1558,7 @@ async function refreshCropText(level){
  if(ai&&!ai.loading){ai.why=r.why;ai.describe=r.describe;edPanel()}
  if(level)$('#lvmsg').textContent=lvText(r.angle,r.why)}
 function aiPick(i){const c=cp(E.ai.crops[i]);delete c.label;E.crop=c;E.cauto=false;E.cbase=cp(c);E.ai.k=i;edPanel()}
-async function cropLevel(){$('#lvmsg').textContent=t("正在找水平线…");const id=E.id,c0=E.crop,r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
+async function cropLevel(){if(!E.cz)return;$('#lvmsg').textContent=t("正在找水平线…");const id=E.id,c0=E.crop,r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
  if(r.error||E.crop!==c0){$('#lvmsg').textContent=r.error||'';return}
  if(r.angle){E.cbase=E.cbase||cp(E.crop);setAngle(r.angle)}edPanel();$('#lvmsg').textContent=lvText(r.angle,r.why)}
 // ---- 键盘 ----

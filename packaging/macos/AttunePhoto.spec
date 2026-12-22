@@ -46,7 +46,7 @@ app = BUNDLE(
         "CFBundleDisplayName": "同调 Attune Photo",
         "CFBundleName": "Attune Photo",
         "CFBundleShortVersionString": attune.__version__,
-        "LSMinimumSystemVersion": "12.0",
+        "LSMinimumSystemVersion": "14.0",
         "NSHighResolutionCapable": True,
         "NSDesktopFolderUsageDescription": usage,
         "NSDocumentsFolderUsageDescription": usage,

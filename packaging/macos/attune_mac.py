@@ -125,8 +125,7 @@ def run(cfg, self_test=False):
                 srv.shutdown()
                 worker.join()
     finally:
-        for job in app.jobs.values():
-            job.thread.join()
+        common.wait_jobs(app)
         app.cat.close()
 
 

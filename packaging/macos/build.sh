@@ -19,6 +19,11 @@ for f in "$APP"/Contents/Resources/LICENSE "$APP"/Contents/Resources/THIRD_PARTY
 done
 if find "$APP" -name '*.onnx' | grep -q .; then echo "model files must not be bundled"; exit 1; fi
 
+# 随附的库不能要求比 AttunePhoto.spec 里写的更新的 macOS，否则旧一点的系统打不开
+NEED="$(find "$APP" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/MacOS/*' \) -print0 | { xargs -0 -n1 otool -l 2>/dev/null || true; } | awk '$1=="minos"{print $2}' | sort -V | tail -1)"
+echo "highest macOS version needed by bundled libraries: $NEED"
+[ -n "$NEED" ] && [ "${NEED%%.*}" -le 14 ] || { echo "bundled libraries need macOS $NEED"; exit 1; }
+
 # 没有 Apple 开发者证书：整个 .app 做一次临时签名（Apple 芯片上不签名的程序根本不能运行）
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

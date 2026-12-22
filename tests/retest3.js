@@ -220,14 +220,14 @@ function cases() {
     async crop_snapshot_history_pagehide() {
       await cropAndSave();
       const original = JSON.stringify(E.crop);
-      setT('contrast',.2); key('r'); setAngle(4);
+      setT('contrast',.2); key('r'); Z.W=900; Z.H=600; cropReady(); setAngle(4);
       assert.equal(JSON.stringify(JSON.parse(snap()).crop), original);
       pagehide();
       const r = take(saveUrl);
       assert.ok(r.keepalive); assert.equal(r.body.tweak.contrast,.2);
       assert.equal(JSON.stringify(r.body.crop),original);
       r.reply({ok:true}); key('Escape'); assert.equal(JSON.stringify(E.crop),original);
-      key('r'); setAngle(4); key('Enter'); undo(); assert.equal(JSON.stringify(E.crop),original);
+      key('r'); cropReady(); setAngle(4); key('Enter'); undo(); assert.equal(JSON.stringify(E.crop),original);
       redo(); assert.equal(E.crop.angle,4);
     },
     async rotation_waits_for_save_and_reopens_crop() {

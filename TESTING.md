@@ -15,7 +15,7 @@
 
 卸载：在 Windows「设置 → 应用」里卸载。软件的数据（学到的偏好、缓存）在 `%LOCALAPPDATA%\AttunePhoto`，卸载后想彻底清掉可以手动删这个文件夹。**你的原片任何时候都不会被修改、移动或删除。**
 
-## Mac 测试版（Apple 芯片：M1 及以后，macOS 12 及以上）
+## Mac 测试版（Apple 芯片：M1 及以后，macOS 14 及以上）
 
 开发者没有 Mac，这个版本**还没有在真正的 Mac 上打开过**。能不能打开、能不能读到照片，就是最想知道的；打不开也请截图告诉我们。Intel 芯片的 Mac 用不了。
 
@@ -27,6 +27,7 @@
 3. 正常情况下，同调会打开自己的窗口。如果它开在了浏览器里（Chrome、Edge 或 Safari），也能照常用，但请告诉我们。
 4. 第一次导入照片时，macOS 可能问「是否允许访问桌面 / 文稿 / 下载 / 移动硬盘里的文件」，请点允许。
 5. Mac 版目前只用 CPU，不用显卡加速；M 系列芯片的 CPU 本身就快，选片分析和 AI 降噪会比有显卡的 Windows 电脑慢一些。
+6. 快捷键请用 Control，不是 Command，例如撤销是 Control+Z。
 
 卸载：把「应用程序」里的 AttunePhoto 拖到废纸篓。数据在 `~/Library/Application Support/AttunePhoto`，想彻底清掉可以手动删。
 

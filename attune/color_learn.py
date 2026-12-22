@@ -191,16 +191,16 @@ def _with_deleted(projects):
 def before_new_tone(data: Path, profiles: Path, projects) -> set[int]:
     """「本色」换高光处理之前就调过、导出过的照片，继续用以前的算法。升级后第一次打开时记一次。"""
     from .exportfiles import write_text
-    from .prefs import Profile
+    from .prefs import Profile, list_profiles
     path = data / "old_tone.json"
     try:
         return {int(i) for i in json.loads(path.read_text("utf-8"))["shots"]}
     except (OSError, ValueError, KeyError, TypeError):
         pass
     events = []
-    for d in profiles.iterdir() if profiles.is_dir() else ():
-        if (d / "events.jsonl").exists():
-            events += Profile(profiles, d.name).read_events()
+    # 用档案自己记的名字打开：文件夹名里空格和标点换成了下划线，按它找会另建一个空档案
+    for name in list_profiles(profiles) if profiles.is_dir() else ():
+        events += Profile(profiles, name).read_events()
     out = touched(_with_deleted(projects), events)
     try:
         write_text(path.with_suffix(".tmp"), path, json.dumps(dict(shots=sorted(out))))

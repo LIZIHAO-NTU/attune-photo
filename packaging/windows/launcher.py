@@ -433,6 +433,13 @@ class DesktopServer(_Server):
         super().shutdown()
 
 
+def wait_jobs(app):
+    """等后台任务做完。导出做完会自动开始学习，所以等到没有新任务为止。"""
+    while busy := [job for job in list(app.jobs.values()) if job.thread.is_alive()]:
+        for job in busy:
+            job.thread.join()
+
+
 def run(cfg, self_test=False):
     from attune.server import App
 
@@ -453,8 +460,7 @@ def run(cfg, self_test=False):
                 srv.shutdown()
                 worker.join()
     finally:
-        for job in app.jobs.values():
-            job.thread.join()
+        wait_jobs(app)
         app.cat.close()
 
 
