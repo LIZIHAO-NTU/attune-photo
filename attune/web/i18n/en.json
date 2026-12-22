@@ -1163,5 +1163,11 @@
   "显示实验功能": "Show experimental features",
   "这些功能还在打磨，效果不一定好，但欢迎试一试，有任何问题或想法都可以点「反馈」告诉我们。目前包括：全景、HDR、HDR 全景、景深合成、去掉走动的人、慢门效果，去污点里的「内容填充」。": "These features are still being polished and may not always work well, but you're welcome to try them. Tell us about any problem or idea with Feedback. Currently: panorama, HDR, HDR panorama, focus stacking, removing moving people, long-exposure effect, and Content fill in spot removal.",
   "几张合成一张：全景、HDR、景深合成（实验功能）": "Merge several photos into one: panorama, HDR, focus stacking (experimental)",
-  "按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西（实验功能）": "Rebuild from the surrounding texture: bigger things like passers-by, bins, poles (experimental)"
+  "按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西（实验功能）": "Rebuild from the surrounding texture: bigger things like passers-by, bins, poles (experimental)",
+  "✓ 镜头校正": "✓ Lens corrected",
+  "畸变、暗角、色差已按这支镜头自己的参数校正": "Distortion, vignetting and chromatic aberration are corrected with this lens's own parameters",
+  "未做镜头校正": "No lens correction",
+  "这张 RAW 里读不到镜头的校正参数（不是尼康 Z 相机拍的，或者是手动 / 转接镜头），畸变和暗角保持原样": "This RAW has no lens correction parameters (not shot on a Nikon Z camera, or a manual / adapted lens), so distortion and vignetting are left as they are",
+  "相机已校正镜头": "Corrected in camera",
+  "JPG 在相机里已经做过镜头校正，这里不再重复做": "The camera already corrected the lens in this JPG, so it isn't done again"
 }

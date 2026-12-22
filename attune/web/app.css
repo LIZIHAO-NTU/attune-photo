@@ -213,3 +213,5 @@ html:lang(en) .sbar button{flex:none;white-space:nowrap}
 
 #mb>.mx{position:sticky;top:0;float:right;z-index:2;margin:-10px -14px 4px 12px;width:30px;height:30px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--btn);color:var(--fg);cursor:pointer;font-size:14px;line-height:1}
 #mb>.mx:hover{filter:brightness(1.25)}
+
+.histo .ex{flex-wrap:wrap}.histo .ex .lens{flex-basis:100%;font-size:11px;cursor:help}.histo .ex .lens.none{color:var(--near)}

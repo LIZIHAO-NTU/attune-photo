@@ -1022,6 +1022,26 @@ class App:
             fixed += 1
         return dict(fixed=fixed, still=still)
 
+    def lens_state(self, sid: int) -> str:
+        """调整页显示用：ok = 按镜头参数校正了；none = RAW 里读不到参数（别的品牌、手动 / 转接镜头），保持原样；
+        camera = 只有 JPG，相机已经校正过；missing = 原片不在。每张只读一次文件头。"""
+        cache = self.__dict__.setdefault("_lens_states", {})
+        if sid in cache:
+            return cache[sid]
+        r = self._shot_files(sid)
+        if r is None or self.missing(sid):
+            return "missing"
+        if r["raw"] and os.path.exists(r["raw"]):
+            from .lens import read
+            try:
+                state = "ok" if read(r["raw"]) is not None else "none"
+            except Exception:
+                state = "none"
+        else:
+            state = "camera"
+        cache[sid] = state
+        return state
+
     def missing(self, sid: int) -> bool:
         """这张的原片（JPG 和 RAW）都读不到了。"""
         r = self._shot_files(sid)
@@ -1299,6 +1319,8 @@ def make_handler(app: App):
                 if u.path == "/api/feedback":
                     from . import feedback
                     return self._json(dict(info=feedback.info(app, i18n.language.get()), github=feedback.GITHUB, email=feedback.EMAIL))
+                if u.path == "/api/lens":
+                    return self._json(dict(state=app.lens_state(int(q["id"][0]))))
                 if u.path == "/api/mask/kinds":
                     return self._json(app.finder.kinds())
                 if u.path == "/api/mask/sample":
