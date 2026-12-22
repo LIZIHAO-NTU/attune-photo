@@ -1111,5 +1111,6 @@
   "会先把每个位置合成一张 HDR，再拼成全景。每个位置的张数和档位要一样。比单独做 HDR、全景慢，照片多时每张会读小一点。": "Each position is merged into an HDR first, then stitched. Every position needs the same number of frames and the same steps. Slower than HDR or panorama alone; with many photos each frame is read a little smaller.",
   "HDR 全景要选 4 到 {n} 张照片（每个位置一组包围曝光）": "An HDR panorama needs 4 to {n} photos (a bracket set at each position)",
   "分不出每个位置的包围曝光。每个位置要拍同样几档（比如 -2、0、+2），按顺序拍完一个位置再转下一个。": "Can't tell the bracket sets apart. Shoot the same steps at each position (e.g. -2, 0, +2) and finish one position before turning to the next.",
-  "{w} × {h} 像素，{n} 个位置都拼上了。已经加进这个项目并选上。": "{w} × {h} pixels, all {n} positions stitched. Added to this project and selected."
+  "{w} × {h} 像素，{n} 个位置都拼上了。已经加进这个项目并选上。": "{w} × {h} pixels, all {n} positions stitched. Added to this project and selected.",
+  "双击改名字": "Double-click to rename"
 }
