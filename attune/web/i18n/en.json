@@ -740,7 +740,6 @@
   "rating 必须在 -1..5": "Rating must be between -1 and 5",
   "无法确定本机用户数据目录。": "Can’t find the local data folder.",
   "数据目录不能位于同调安装目录内。请将程序和数据分开放置。": "Keep the data folder outside the Attune Photo installation folder.",
-  "未找到可选的 SigLIP 模型（约 817 MB）。仍可导入照片和调色。\n\n如需分析画面，请把模型文件放到以下位置，然后重启同调。\n{path}\n\n同调不会自动下载模型。": "The optional SigLIP model (about 817 MB) is missing. You can still import and edit photos.\n\nFor image analysis, put the model here and restart Attune Photo.\n{path}\n\nAttune Photo won’t download it automatically.",
   "同调已在运行，请切回已打开的窗口。如果刚刚关窗，请等后台任务结束后再试。": "Attune Photo is already running. Switch to the open window. If you just closed it, wait for background tasks to finish and try again.",
   "无法打开 Edge 或默认浏览器。请检查浏览器设置。": "Can’t open Edge or your default browser. Check your browser settings.",
   "浏览器没有连上同调。请检查本机浏览器设置后重试。": "The browser couldn’t connect to Attune Photo. Check your browser settings and try again.",
@@ -1213,5 +1212,18 @@
   "下载中": "Downloading",
   "降噪中": "Denoising",
   "已取消": "Cancelled",
-  "确定": "OK"
+  "确定": "OK",
+  "自动选片需要画面分析模型": "Automatic culling needs the image analysis model",
+  "分组、推荐、学你的选片口味，都要先「看懂」画面。这个模型约 {mb} MB，只下载一次，不放在安装包里。": "Grouping, picks and learning your taste all start with understanding the image. The model is about {mb} MB, downloaded once, and isn't part of the installer.",
+  "模型是谷歌开源的 SigLIP（Apache-2.0），从同调的 GitHub 发布页下载；只在你点下载时联网。下载后照片仍然只在你的电脑上分析。没有它也能导入、手动选片和调色。": "The model is Google's open-source SigLIP (Apache-2.0), downloaded from Attune Photo's GitHub releases. The app only goes online when you click Download, and your photos are still analyzed only on your computer. Without it you can still import, cull by hand and edit.",
+  "下载后会顺便分析已经导入的 {n} 张照片，补上推荐（你已经选上的照片保留）。": "After downloading, the {n} photos you've already imported will be analyzed and get picks (photos you've already selected stay selected).",
+  "下载（约 {mb} MB）": "Download (about {mb} MB)",
+  "正在准备…": "Getting ready…",
+  "已取消。下次可以在选片页接着做。": "Cancelled. You can continue later from the culling page.",
+  "没有成功，请稍后再试。": "That didn't work. Please try again later.",
+  "模型已就绪，已为 {n} 个项目补上推荐。": "The model is ready. Picks were added to {n} projects.",
+  "模型已就绪，以后导入的照片会自动推荐。": "The model is ready. Photos you import from now on will get automatic picks.",
+  "这个项目还没有自动推荐：需要先下载画面分析模型，或者分析一下这些照片。": "This project has no automatic picks yet: download the image analysis model or analyze these photos first.",
+  "开始自动推荐": "Start automatic picks",
+  "分析照片时出错了。": "Something went wrong while analyzing the photos."
 }

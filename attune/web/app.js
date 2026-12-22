@@ -235,7 +235,7 @@ function fbSend(way){const [title,...rest]=fbText().split('\n\n'),body=enc(rest.
  window.open(way==='email'?`mailto:${FB.email}?subject=${enc(title)}&body=${body}`:`https://github.com/${FB.github}/issues/new?title=${enc(title)}&body=${body}`,'_blank','noopener')}
 let HOME=null, HQ='';
 async function home(){PAGE='home';NJ=null;route('');
- HOME=await api('/api/projects'); if(!HOME.experience){askExp();}
+ HOME=await api('/api/projects'); if(!HOME.experience){askExp();}else visionAsk();
  renderHome()}
 function renderHome(){
  const d=HOME;
@@ -362,7 +362,7 @@ const EXP=()=>!!(P&&P.settings&&P.settings.experimental);
 async function setExperimental(on){const r=await api('/api/settings',{experimental:on});if(P&&P.settings)P.settings.experimental=!!(r&&r.experimental)}
 function askExp(){showM(`<h2>${t("你以前修过图吗？")}</h2><p class="mut">${t("我们会按你的经验决定要不要主动弹出说明。随时可以在设置里改。")}</p>
  <p><button onclick="setExp('beginner')">${t("完全新手")}</button> <button onclick="setExp('app')">${t("用过手机修图 App")}</button> <button onclick="setExp('expert')">${t("有经验（Lightroom 等）")}</button></p>`)}
-async function setExp(v){const current=dialog;await api('/api/settings',{experience:v});if(dialog===current)closeM()}
+async function setExp(v){const current=dialog;await api('/api/settings',{experience:v});if(dialog===current){closeM();if(PAGE==='home')visionAsk()}}
 async function ren(id,old){const n=prompt(t("项目名称"),old);if(n){await api('/api/rename',{id,name:n});home()}}
 async function openP(id,current){if(current&&!current())return;
  const p=await api('/api/project?id='+encodeURIComponent(id));if(current&&!current())return;
@@ -390,6 +390,7 @@ function render(){
  <span class="q" title="${t("这些标签是什么意思？")}" ${action(t("选片标签说明"))} onclick="event.stopPropagation();helpM('status')">?</span><span class="grow"></span>
  ${verTabs()}
  ${EXP()?`<button onclick="mergeMenu()" title="${t("几张合成一张：全景、HDR、景深合成（实验功能）")}">${t("合成…")}</button>`:''}<button onclick="impOpen(P.id)" title="${t("把更多照片放进这个项目，例如同一次出门的另一张卡")}">${t("＋ 导入")}</button><button onclick="reviewOpen()" title="${t("这次拍摄的客观小结，想看再点")}">${t("拍摄复盘")}</button><button onclick="nineOpen()">${t("九图")}</button><button onclick="quizStart()">${t("构图小测")}</button><button onclick="learn()">${t("用我的增删更新偏好")}</button><span class="q" ${action(t("选片快捷键"))} onclick="event.stopPropagation();helpM('keys')">⌨</span></div></header>`;
+ if(P.auto_cull===false)h+=`<p class="warnbar" role="status">${t("这个项目还没有自动推荐：需要先下载画面分析模型，或者分析一下这些照片。")} <button onclick="visionOpen()">${t("开始自动推荐")}</button></p>`;
  if(P.missing)h+=`<p class="warnbar" role="status">${t("这个项目有 {n} 张找不到原片：移动硬盘可能没插上，或者文件被移走了。缩略图能看、能选片，调整和导出要等原片回来。",{n:P.missing})} <button onclick="relink()">${t("硬盘换了盘符？自动找回")}</button></p>`;
  let k=0;
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
@@ -608,6 +609,22 @@ function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.
  x.globalCompositeOperation='source-over'}
 // ---- 面板 ----
 // 镜头校正做没做：每张问一次，记在这里（edBar 很常调用）
+// ---- 画面分析模型（选片的核心）：不在安装包里，第一次问一次，点了才下载；下载后给已导入的项目补上推荐 ----
+function visionBody(v){return `<h2>${t("自动选片需要画面分析模型")}</h2>
+ <p>${t("分组、推荐、学你的选片口味，都要先「看懂」画面。这个模型约 {mb} MB，只下载一次，不放在安装包里。",{mb:v.mb})}</p>
+ <p class="mut small">${t("模型是谷歌开源的 SigLIP（Apache-2.0），从同调的 GitHub 发布页下载；只在你点下载时联网。下载后照片仍然只在你的电脑上分析。没有它也能导入、手动选片和调色。")}</p>
+ ${v.waiting?`<p class="mut small">${t("下载后会顺便分析已经导入的 {n} 张照片，补上推荐（你已经选上的照片保留）。",{n:v.photos})}</p>`:''}
+ <p><button class="primary" onclick="visionStart()">${t("下载（约 {mb} MB）",{mb:v.mb})}</button> <button onclick="closeM()">${t("以后再说")}</button></p>`}
+async function visionAsk(){if(localStorage.getItem('vision_asked'))return;const v=await api('/api/vision');if(v.ready||dialog)return;
+ localStorage.setItem('vision_asked','1');showM(visionBody(v))}
+async function visionOpen(){const v=await api('/api/vision');if(v.ready)return visionStart();showM(visionBody(v))}
+async function visionStart(){const r=await api('/api/vision/start',{});if(r.error)return toast(r.error);
+ if(!dialog)showM('');
+ const st=await aiWatch(r.job,s=>s.stage_label||t("正在准备…"));closeM();
+ if(st.status==='cancelled')return toast(t("已取消。下次可以在选片页接着做。"));
+ if(st.status!=='done')return toast(st.error||t("没有成功，请稍后再试。"));
+ toast(st.projects?t("模型已就绪，已为 {n} 个项目补上推荐。",{n:st.projects}):t("模型已就绪，以后导入的照片会自动推荐。"));
+ if(PAGE==='cull'&&P){P=await api('/api/project?id='+encodeURIComponent(P.id));render()}else if(PAGE==='home')home()}
 // ---- AI 降噪：像 Camera Raw 一样单独开一个窗口；算的时候锁住其他操作，显示进度、剩余时间，可以取消 ----
 const AIS={};let AILOCK=false,AIJOB=null;
 function aiRow(){if(!E)return '';const id=E.id,s=AIS[id];
@@ -629,7 +646,7 @@ function aiBody(s,k){const sec=s.gpu?t("大约 5 秒"):t("大约 30 秒（这台
 async function aiOpen(){if(!E)return;const id=E.id,s=await api('/api/aidn?id='+id);AIS[id]=s;
  if(!s.supported)return toast(t("AI 降噪只支持 RAW 照片。"));
  showM(aiBody(s,Math.round((OPS().ai_denoise||.7)*100)),'#aik')}
-function aiProgress(title,st){const pct=st.total?Math.round(st.done/st.total*100):0;
+function aiProgress(title,st){if(typeof title==='function')title=title(st);const pct=st.total?Math.round(st.done/st.total*100):0;
  const left=st.eta!=null?t("还剩约 {s} 秒",{s:Math.max(1,Math.round(st.eta))}):t("正在估计剩余时间…");
  renderM(`<div style="min-width:min(360px,80vw)"><h2>${title}</h2><progress max="100" value="${pct}" style="width:100%"></progress><p class="mut small">${pct}% · ${left}</p><p><button onclick="aiCancel()">${t("取消")}</button></p></div>`,'.mut + p button');
  $('#mb .mx').hidden=true}

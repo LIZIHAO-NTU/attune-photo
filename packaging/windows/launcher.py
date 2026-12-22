@@ -54,16 +54,6 @@ def notify(message):
     ctypes.windll.user32.MessageBoxW(None, message, desktop_text("同调 Attune Photo"), 0x40)
 
 
-def explain_model(cfg):
-    seen = cfg.data / "model-notice-seen"
-    if cfg.model or seen.exists():
-        return
-    path = cfg.data / MODEL
-    path.parent.mkdir(exist_ok=True)
-    notify(desktop_text("未找到可选的 SigLIP 模型（约 817 MB）。仍可导入照片和调色。\n\n如需分析画面，请把模型文件放到以下位置，然后重启同调。\n{path}\n\n同调不会自动下载模型。", data=cfg.data, path=path))
-    seen.touch()
-
-
 def launch():
     import msvcrt
 
@@ -76,7 +66,6 @@ def launch():
         except PermissionError:
             notify(desktop_text("同调已在运行，请切回已打开的窗口。如果刚刚关窗，请等后台任务结束后再试。", data=cfg.data))
             return
-        explain_model(cfg)
         run(cfg)
 
 

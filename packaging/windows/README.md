@@ -29,7 +29,7 @@
 
 ### 可选模型
 
-安装包不含约 817 MB 的 SigLIP 权重。首次找不到模型时，同调会创建 models 文件夹并提示一次完整路径。无模型也能启动、导入和调色，导入时跳过模型特征提取。需要画面特征时，把用仓库 `tools/export_siglip.py` 导出的半精度模型放在 `%LOCALAPPDATA%\AttunePhoto\models\siglip.onnx`，再重启同调。也可用 `PHOTOASSIST_MODEL` 指定完整文件路径。环境变量优先于数据目录中 config.json 的 model 设置，指定文件不存在时尝试上述默认文件。
+安装包不含 SigLIP 画面分析模型（int8 版约 427 MB）。第一次打开时软件里会问一次，用户点「下载」后从本仓库 GitHub 发布页 `models-1` 下载到 `%LOCALAPPDATA%\AttunePhoto\models\siglip.onnx` 并核对 SHA-256；之前没有模型时导入的项目，下载后自动补上推荐。无模型也能启动、导入、手动选片和调色。模型文件由 `tools/export_siglip.py` 导出后做 int8 量化。也可用 `PHOTOASSIST_MODEL` 指定完整文件路径。环境变量优先于数据目录中 config.json 的 model 设置，指定文件不存在时尝试上述默认文件。
 
 ### 推理库
 

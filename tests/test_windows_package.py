@@ -21,18 +21,17 @@ launcher = _load("launcher")
 bundle = _load("bundle")
 
 
-def test_windows_model_notice_and_data(tmp):
+def test_windows_model_path_and_data(tmp):
     env = dict(LOCALAPPDATA=str(tmp), PHOTOASSIST_DATA=str(tmp / "ignored"),
                PHOTOASSIST_MODEL="", PHOTOASSIST_ACCEL=str(tmp))
     with patch.dict(os.environ, env), patch.object(launcher, "notify") as notify:
         cfg = launcher.desktop_config()
         assert cfg.data == tmp / "AttunePhoto" and cfg.model is None
         assert cfg.cpu and cfg.accel is None
-        path = cfg.data / "models/siglip.onnx"
-        launcher.explain_model(cfg)
-        launcher.explain_model(launcher.desktop_config())
-        assert notify.call_count == 1 and str(path) in notify.call_args.args[0]
+        path = cfg.data / "models/siglip.onnx"         # 模型不在安装包里：软件里点「下载」后放到这里
+        assert notify.call_count == 0                 # 不再在桌面弹窗，改在软件里问
         assert not path.exists() and not (tmp / "ignored").exists()
+        path.parent.mkdir(parents=True)
         path.touch()
         assert launcher.desktop_config().model == path
         with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(tmp / "app.exe")):

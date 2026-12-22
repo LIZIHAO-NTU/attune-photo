@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .download import Cancelled  # noqa: F401（测试和任务里用 A.Cancelled）
 from .jobs import Job
 
 MODEL = "rawdenoise-okeinla"
@@ -36,10 +37,6 @@ CACHE_MAX = 3 << 30             # 降噪后的马赛克缓存最多占 3 GB，�
 _DATA: Path | None = None
 _RUN_LOCK = threading.Lock()    # 一次只算一张：模型和整张马赛克都占内存
 _SESSIONS: dict = {}
-
-
-class Cancelled(Exception):
-    pass
 
 
 def use(data: Path) -> None:
@@ -72,42 +69,9 @@ def gpu() -> bool:
 
 
 def download(progress=None, cancel=None, fetch=None) -> Path:
-    """下载模型到数据目录 models 里；边下边算 SHA-256，对不上就删掉报错。
-    fetch(url) -> 可迭代的字节块，测试时可以换掉。"""
-    dst = model_path()
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    part = dst.with_suffix(".part")
-    if fetch is None:
-        def fetch(url):
-            import urllib.request
-            req = urllib.request.Request(url, headers={"User-Agent": "AttunePhoto"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                while True:
-                    b = r.read(1 << 20)
-                    if not b:
-                        return
-                    yield b
-    h = hashlib.sha256()
-    done = 0
-    try:
-        with open(part, "wb") as f:
-            for b in fetch(URL):
-                if cancel and cancel():
-                    raise Cancelled()
-                done += len(b)
-                if done > SIZE * 1.1:
-                    raise ValueError("download larger than expected")
-                h.update(b)
-                f.write(b)
-                if progress:
-                    progress(done, SIZE)
-        if h.hexdigest() != SHA256:
-            raise ValueError("model checksum mismatch")
-        os.replace(part, dst)
-    finally:
-        if part.exists():
-            part.unlink()
-    return dst
+    """下载模型到数据目录 models 里；边下边核对 SHA-256，对不上就删掉报错。"""
+    from .download import fetch_file
+    return fetch_file(URL, model_path(), SIZE, SHA256, progress, cancel, fetch)
 
 
 def _session():

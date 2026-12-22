@@ -10,7 +10,7 @@ Attune Photo's own code is licensed under GPL-3.0. The components below keep the
 | OpenCV (opencv-python) | 图像处理 / image processing | Apache-2.0 |
 | ONNX Runtime | 运行模型 / model inference | MIT |
 | rawpy | 读取 RAW 的接口 / RAW bindings | MIT |
-| SigLIP so400m patch14-384（Google） | 图像特征模型，由我们转换成 ONNX、半精度 / image features, converted by us to half-precision ONNX | Apache-2.0 |
+| SigLIP so400m patch14-384（Google；不随安装包，用户点击后从本仓库的 GitHub 发布页下载 / not bundled; downloaded from this repository's GitHub releases when the user asks） | 图像特征模型，由我们转换成 ONNX 并做 int8 量化 / image features, converted by us to ONNX and quantized to int8 | Apache-2.0 |
 | LibRaw（随 rawpy 附带 / bundled with rawpy） | 解码 RAW / RAW decoding | LGPL-2.1 或 CDDL-1.0 / LGPL-2.1 or CDDL-1.0 |
 | pillow-heif | 读取 HEIC / HEIF（苹果手机照片） / HEIC / HEIF decoding | BSD-3-Clause |
 | Lensfun 镜头数据库（不随安装包，用户点击后从 lensfun.github.io 下载 / not bundled; downloaded from lensfun.github.io when the user asks） | 别的品牌镜头的校正数据 / lens correction data for other brands | CC BY-SA 3.0 |

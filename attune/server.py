@@ -433,6 +433,7 @@ class App:
         # 原片读不到的张数（移动硬盘没插）：只查这个项目里的文件在不在，不扫别处
         missing = sum(1 for s in meta.values() if not any(s[k] and os.path.exists(s[k]) for k in ("jpg", "raw")))
         return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items, missing=missing,
+                    auto_cull=rec.get("auto_cull") is not False,
                     selected=rec.get("selected", []), settings=self.profile.settings,
                     profile=self.profile.name,
                     versions=V.summaries(rec),
@@ -1083,6 +1084,20 @@ class App:
         return dict(model=A.ready(), mb=round(A.SIZE / 2 ** 20), gpu=A.gpu(), raw=bool(raw),
                     supported=bool(raw and cache[raw]), done=bool(raw and A.cached(raw)))
 
+    def vision_state(self) -> dict:
+        from . import vision_model as V
+        recs = V.waiting(self)
+        return dict(ready=V.ready(self.cfg), mb=round(V.SIZE / 2 ** 20), waiting=len(recs),
+                    photos=sum(len(r["shots"]) for r in recs))
+
+    def start_vision(self) -> str:
+        """没有模型就先下载；有了就只给还没推荐的项目补上推荐。"""
+        from . import vision_model as V
+        with self._jobs_lock:
+            if any(type(j).__name__ == "VisionJob" and j.finished_at is None for j in self.jobs.values()):
+                raise ValueError(t("上一个还没做完，请稍等。"))
+        return self._start_job(V.VisionJob(self, download=not V.ready(self.cfg)))
+
     def start_ai(self, kind: str, sid: int | None = None) -> str:
         from . import ai_denoise as A
         path = None
@@ -1379,6 +1394,8 @@ def make_handler(app: App):
                     return self._json(dict(state=app.lens_state(int(q["id"][0]))))
                 if u.path == "/api/aidn":
                     return self._json(app.ai_state(int(q["id"][0])))
+                if u.path == "/api/vision":
+                    return self._json(app.vision_state())
                 if u.path == "/api/mask/kinds":
                     return self._json(app.finder.kinds())
                 if u.path == "/api/mask/sample":
@@ -1709,9 +1726,14 @@ def make_handler(app: App):
                         return self._json(dict(job=app.start_ai(kind, b.get("id"))))
                     except ValueError as e:
                         return self._json(dict(error=str(e)))
+                if u.path == "/api/vision/start":
+                    try:
+                        return self._json(dict(job=app.start_vision()))
+                    except ValueError as e:
+                        return self._json(dict(error=str(e)))
                 if u.path == "/api/aidn/cancel":
                     job = app.get_job(str(b.get("job")))
-                    if type(job).__name__ == "AiJob":
+                    if type(job).__name__ in ("AiJob", "VisionJob"):
                         job.cancel()
                     return self._json({"ok": True})
                 if u.path == "/api/lensdb/download":
