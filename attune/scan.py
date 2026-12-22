@@ -82,6 +82,9 @@ def _read_photo(path: Path, paired: bool = False):
     try:
         return imageio.scan_exif(path, paired), None
     except UnidentifiedImageError:
+        if path.suffix.lower() in (".heic", ".heif"):
+            # 苹果手机默认的格式；解码器要另外装（还没装）。告诉用户怎么绕过去
+            return None, source("HEIC（苹果手机的照片格式）暂时读不了。可以在手机「设置 › 相机 › 格式」里选「兼容性最佳」拍 JPG，或者传到电脑时让它自动转成 JPG。")
         return None, source("不是能识别的图片")
     except Exception:
         if path.suffix.lower() in RAW_EXT:

@@ -19,3 +19,13 @@ def test_write_errors_are_explained():
     assert "拔" in write_error(FileNotFoundError(errno.ENOENT, "nope"))
     other = write_error(RuntimeError("boom"))
     assert "boom" in other
+
+def test_heic_without_decoder_says_how_to_get_around_it(tmp=None):
+    import tempfile
+    from pathlib import Path
+    from attune import scan
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "IMG_0001.HEIC"
+        p.write_bytes(b"\x00\x00\x00\x18ftypheic" + b"0" * 100)
+        row, why = scan._read_photo(p)
+        assert row is None and "HEIC" in why and "JPG" in why
