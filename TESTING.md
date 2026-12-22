@@ -8,7 +8,7 @@
 
 ## 安装
 
-1. 下载 `AttunePhoto-0.2.0-win-x64-setup.exe`（约 65 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0) 下载），双击安装。支持 Windows 10 / 11；苹果电脑看下面的「Mac 测试版」。
+1. 下载 `AttunePhoto-0.2.1-win-x64-setup.exe`（约 65 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1) 下载），双击安装。支持 Windows 10 / 11；苹果电脑看下面的「Mac 测试版」。
 2. 安装包还没有做数字签名，Windows 可能弹出「Windows 已保护你的电脑」：点 **更多信息 → 仍要运行**。个别杀毒软件可能误报，选择允许即可。
 3. 装好后从开始菜单打开「同调 Attune Photo」。第一次打开会让你选界面语言，然后提示下载**画面分析模型**（约 427 MB，自动选片要用它）。请点「下载」，下载一次就好。
 4. 装过 0.1 的话，先退出同调，再直接安装新版，项目和学到的偏好都会保留。
@@ -19,7 +19,7 @@
 
 开发者没有 Mac，这个版本**还没有在真正的 Mac 上打开过**。能不能打开、能不能读到照片，就是最想知道的；打不开也请截图告诉我们。Intel 芯片的 Mac 用不了。
 
-1. 下载最新的 `AttunePhoto-…-mac-arm64.dmg`（约 76 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载），双击打开，把「AttunePhoto」拖进「应用程序」文件夹。
+1. 下载最新的 `AttunePhoto-…-mac-arm64.dmg`（约 95 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载），双击打开，把「AttunePhoto」拖进「应用程序」文件夹。
 2. 还没有苹果的开发者签名，第一次打开会被拦下（提示「无法验证开发者」或「已损坏」）：
    - 先双击打开一次，看到提示点「完成」或「取消」；
    - 打开「系统设置 → 隐私与安全性」，拉到最下面，点「仍要打开」，输入开机密码确认；
@@ -27,7 +27,7 @@
 3. 正常情况下，同调会打开自己的窗口。如果它开在了浏览器里（Chrome、Edge 或 Safari），也能照常用，但请告诉我们。
 4. 第一次导入照片时，macOS 可能问「是否允许访问桌面 / 文稿 / 下载 / 移动硬盘里的文件」，请点允许。
 5. Mac 版目前只用 CPU，不用显卡加速；M 系列芯片的 CPU 本身就快，选片分析和 AI 降噪会比有显卡的 Windows 电脑慢一些。
-6. 快捷键请用 Control，不是 Command，例如撤销是 Control+Z。
+6. 快捷键用 Command，例如撤销是 ⌘Z。麻烦试一下 ⌘Z 和 ⌘A 有没有反应：没反应的话告诉我们，先用 Control+Z 或页面上的按钮。
 
 卸载：把「应用程序」里的 AttunePhoto 拖到废纸篓。数据在 `~/Library/Application Support/AttunePhoto`，想彻底清掉可以手动删。
 

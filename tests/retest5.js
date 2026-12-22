@@ -9,7 +9,7 @@ const files = [...html.matchAll(/<script src="\/web\/(\w+\.js)"/g)].map(m => m[1
 const sources = files.map(f => read('web/' + f));
 const en = JSON.parse(read('web/i18n/en.json'));
 
-function page() {
+function page(platform = 'Win32') {
   const nodes = new Map(), storage = new Map(), timers = new Map(), requests = [];
   const events = {}, win = {}, images = [];
   function el(key) {
@@ -37,7 +37,7 @@ function page() {
     createElement(tag) {return Object.assign(el(tag + nodes.size), {tagName: tag.toUpperCase()});},
     addEventListener(k, f, capture) {(events[k] ??= [])[capture ? 'unshift' : 'push'](f);}, removeEventListener() {}};
   const ctx = vm.createContext({
-    en, navigator: {language: 'zh-CN'}, assert, requests, timers, images, events, win, document: doc, innerWidth: 1200, innerHeight: 800,
+    en, navigator: {language: 'zh-CN', platform}, assert, requests, timers, images, events, win, document: doc, innerWidth: 1200, innerHeight: 800,
     URLSearchParams, location: {hash: '', search: ''}, history: {replaceState() {}}, matchMedia: () => ({matches: false}),
     localStorage: {getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v))},
     addEventListener(k, f) {(win[k] ??= new Set()).add(f);}, removeEventListener(k, f) {win[k]?.delete(f);},
@@ -189,6 +189,22 @@ function cases() {
       key('Enter'); const b=await saved(()=>edSave(true));
       assert.equal(b.shot,2); assert.ok(b.crop.h>0,'保存的框为 '+JSON.stringify(b.crop));
       checkShape(b.crop,1);
+    },
+    async mac_command_keys() {
+      await edit();
+      assert.equal(t('撤销（Ctrl+Z）'),'撤销（⌘+Z）'); assert.equal(t('历史记录（Ctrl+H）'),'历史记录（⌘+Y）');
+      LANG='en'; messages=en; const help=HELP.editkeys(); assert.doesNotMatch(help,/Ctrl/); assert.match(help,/⌘\+Shift\+Z\|?<|⌘\+Shift\+Z/);
+      setT('exposure',.3); commit(); assert.equal(E.hist.length,2);
+      key('z',{metaKey:true}); assert.equal(E.t.exposure||0,0);
+      key('y',{metaKey:true}); assert.equal(E.t.exposure||0,0,'⌘Y 是历史记录，不是重做');
+      closeM(); key('z',{metaKey:true,shiftKey:true}); assert.equal(E.t.exposure,.3);
+      key('z',{ctrlKey:true}); assert.equal(E.t.exposure||0,0,'Control 也能用');
+      // 窗口转来的键：在打字时按文字处理，不动照片
+      const sent=[],ran=[]; document.execCommand=c=>ran.push(c); globalThis.KeyboardEvent=class {constructor(type,o){Object.assign(this,o)}};
+      document.activeElement={matches:()=>true,dispatchEvent:e=>sent.push(e)};
+      attuneCmd('z',false); attuneCmd('z',true); attuneCmd('a',false); assert.equal(ran.join(),'undo,redo,selectAll'); assert.equal(sent.length,0);
+      document.activeElement.matches=()=>false; attuneCmd('a',false);
+      assert.ok(sent[0].metaKey && sent[0].key==='a' && !sent[0].shiftKey);
     },
     async crop_reset_then_drag() {
       await edit(); key('r'); ratio('1:1'); ratio('重置裁剪');
@@ -383,7 +399,7 @@ function cases() {
   for (const name of Object.keys(page())) {
     now = name;
     let problem;
-    try {await page()[name]();} catch (e) {problem = e;}
+    try {await page(name.startsWith('mac_') ? 'MacIntel' : undefined)[name]();} catch (e) {problem = e;}
     await new Promise(setImmediate);
     if (problem || unhandled.length) {
       failed++;

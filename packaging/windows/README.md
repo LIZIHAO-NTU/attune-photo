@@ -19,6 +19,10 @@
 - `dist\windows\AttunePhoto\AttunePhoto.exe` 是程序入口。直接分发时要复制整个 AttunePhoto 文件夹，保留 `_internal`。
 - `dist\windows\AttunePhoto-<版本>-win-x64-setup.exe` 是单个安装包。版本号来自 `attune.__version__`。
 
+## 在 GitHub 上构建和发布
+
+推送 `v0.2.1` 这样的标签（要和 `attune.__version__` 一致），`.github/workflows/windows.yml` 会用 `requirements.txt` 里的固定版本跑测试、打包、安装一遍并自检，都通过才发布成预发布版本，说明取自 `packaging/release-notes.md`。Mac 版推送 `v0.2.1-mac1` 这样的标签。
+
 ## 安装与使用
 
 安装程序只为当前用户安装，无需管理员权限。程序在 `%LOCALAPPDATA%\Programs\AttunePhoto`，开始菜单有快捷方式，可另外创建桌面快捷方式。目录库、偏好、缩略图和窗口的浏览器资料在 `%LOCALAPPDATA%\AttunePhoto`。升级和卸载保留这个数据目录。

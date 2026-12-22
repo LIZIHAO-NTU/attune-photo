@@ -9,7 +9,7 @@
 It helps you pick the best few out of the hundreds of shots from one outing, grades them to look the way the scene looked to you, and gradually learns **your own** taste from what you keep, remove and tweak. It never gives photos a universal "beauty score" and never decides for you what looks good.
 
 > **Current version: 0.2 beta (Windows 10 / 11)**
-> Download: [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0) · How to test and send feedback: [tester guide](TESTING.md) (Chinese)
+> Download: [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1) · How to test and send feedback: [tester guide](TESTING.md) (Chinese)
 > This is an early version built by one person, so rough edges are certain. Please tell us about them.
 
 ## Three steps: Cull → Edit → Export
@@ -48,7 +48,7 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 
 ## Install
 
-1. Download `AttunePhoto-0.2.0-win-x64-setup.exe` (about 65 MB) from the [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0) and run it.
+1. Download `AttunePhoto-0.2.1-win-x64-setup.exe` (about 65 MB) from the [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1) and run it.
 2. It isn't code-signed yet, so Windows may say it protected your PC: click "More info → Run anyway".
 3. On first launch, choose the interface language, then click "Download" for the image analysis model (about 427 MB, needed for automatic culling; downloaded once).
 

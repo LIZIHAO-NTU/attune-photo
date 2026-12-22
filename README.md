@@ -9,7 +9,7 @@
 它帮你从一次出门拍的几百张里挑出最好的几张，调成「像你当时看到的样子」，并且从你每一次的增删和微调里，慢慢学会**你自己的**口味。它不给照片打统一的「美学分」，也不替你决定什么叫好看。
 
 > **当前版本：0.2 测试版（Windows 10 / 11）**
-> 下载：[发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0) · 怎么测、怎么反馈：[测试说明](TESTING.md)
+> 下载：[发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1) · 怎么测、怎么反馈：[测试说明](TESTING.md)
 > 这是一个人手搓的早期版本，一定有不完善的地方，欢迎直接告诉我们。
 
 ## 三步：选片 → 修图 → 导出
@@ -48,7 +48,7 @@
 
 ## 安装
 
-1. 在[发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.0)下载 `AttunePhoto-0.2.0-win-x64-setup.exe`（约 65 MB），双击安装。
+1. 在[发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1)下载 `AttunePhoto-0.2.1-win-x64-setup.exe`（约 65 MB），双击安装。
 2. 还没有代码签名，Windows 可能提示「已保护你的电脑」：点「更多信息 → 仍要运行」。
 3. 第一次打开时选界面语言，然后点「下载」画面分析模型（约 427 MB，自动选片要用它；只下载一次）。
 

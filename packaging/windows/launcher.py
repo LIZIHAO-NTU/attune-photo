@@ -311,8 +311,9 @@ class Frame:
         return "max" if zoomed else "normal"
 
 
-def native_window(url, data, gui=None, app=None):
-    """真正的桌面窗口：能拿到拖进来的照片和文件夹的完整路径。窗口关掉后返回 True；组件用不了返回 False。"""
+def native_window(url, data, gui=None, app=None, setup=None):
+    """真正的桌面窗口：能拿到拖进来的照片和文件夹的完整路径。窗口关掉后返回 True；组件用不了返回 False。
+    setup：窗口建好、显示之前要做的事（macOS 接快捷键）。"""
     try:
         import webview
         from webview.dom import DOMEventHandler
@@ -348,6 +349,8 @@ def native_window(url, data, gui=None, app=None):
         window.events.loaded += on_loaded
         window.expose(title_color, win)
         CloseChoice(data, app).attach(window)
+        if setup:
+            setup(window)
         storage = Path(data) / "WebView"
         storage.mkdir(parents=True, exist_ok=True)
         # 不用无痕模式：界面要记住配色、第一次的提示等

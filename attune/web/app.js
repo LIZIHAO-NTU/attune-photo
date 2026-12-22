@@ -4,10 +4,13 @@ document.documentElement.dataset.theme=localStorage.getItem('theme')||(matchMedi
 const $=s=>document.querySelector(s); let P=null, filter='all', focusIdx=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let LANG='zh', messages={}, languages={zh:'中文',en:'English'}, builtinStyles=new Set();
+// Mac 上快捷键用 Command。⌘H 是系统的「隐藏窗口」，历史记录换成 ⌘Y，重做只用 ⌘Shift+Z
+const MAC=/^Mac/.test(globalThis.navigator?.platform||'');
+const keyNames=s=>MAC?s.replace(/(Ctrl\+Shift\+Z).{1,4}Ctrl\+Y/g,'$1').replace(/Ctrl\+H/g,'Ctrl+Y').replace(/Ctrl/g,'⌘'):s;
 function t(key,values={}){
  const text=Object.hasOwn(messages,key)?messages[key]:key;
  if(typeof text!=='string')return text;
- return text.replace(/\[s:(\w+)\]/g,(_,k)=>Number(values[k])===1?'':'s')
+ return keyNames(text).replace(/\[s:(\w+)\]/g,(_,k)=>Number(values[k])===1?'':'s')
   .replace(/{(\w+)}/g,(token,k)=>Object.hasOwn(values,k)?String(values[k]):token)}
 function applyLanguage(data){
  LANG=data.language||LANG;messages=data.messages||{};languages=data.languages||languages;if(document.body)document.body.dataset.drop=t("松开就导入这些照片");
@@ -1167,7 +1170,7 @@ function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';con
  +toneSections()
  +sec('效果',t("效果"),rows('效果'))
  +sec('同步',t("同步"),`<div class="syncb"><button onclick="lookSync()" ${others?'':'disabled'} title="${t("把这张的风格、强度和所有滑块同步到勾选的照片（裁剪不同步）")}">${others?t("同步到勾选的 {others} 张",{others}):t("在下方勾选要同步的照片")}</button>
-  <button onclick="clipOpen()" title="Ctrl+Shift+C">${t("复制调整")}</button> <button onclick="clipPaste()" title="Ctrl+Shift+V">${t("粘贴")}</button></div>
+  <button onclick="clipOpen()" title="${keyNames('Ctrl+Shift+C')}">${t("复制调整")}</button> <button onclick="clipPaste()" title="${keyNames('Ctrl+Shift+V')}">${t("粘贴")}</button></div>
   <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad" ${E.so.lad?'checked':''} onchange="E.so.lad=this.checked"> ${t("按每张适配（实验）")}</label></p>${E.m.length?`<p><label class="mut small" title="${t("天空、主体等会在每张照片上重新识别；画笔和渐变按同样的位置复制")}"><input type="checkbox" id="lmk" ${E.so.lmk?'checked':''} onchange="E.so.lmk=this.checked"> ${t("连同蒙版（{n} 个）",{n:E.m.length})}</label></p>`:''}${E.d.length?`<p><label class="mut small" title="${t("污点位置一样，干净的来源在每张照片上重新找")}"><input type="checkbox" id="lhl" ${E.so.lhl?'checked':''} onchange="E.so.lhl=this.checked"> ${t("连同去污点（{n} 处）",{n:E.d.length})}</label></p>`:''}`,QH('sync')+(lookList().length>1?`<button class="hend" onclick="event.stopPropagation();msAll(${!others})">${others?t("清除"):t("全选")}</button>`:''))}
 function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
  +sec('白平衡与色彩',t("白平衡与色彩"),rows('白平衡与色彩'),(E.tool==='mask'?'':`<button id="wbp" class="hico${E.pick?' on':''}" ${pressed(!!E.pick)} aria-label="${t("白平衡吸管")}" title="${t("白平衡吸管：点一下，再点照片里本该是白色或灰色的地方（白墙、灰色路面、云）")}" onclick="event.stopPropagation();wbPick(event.detail===0)">${ICON.drop}</button>`)+QH('wb'))
@@ -1304,7 +1307,7 @@ function curveKey(key,dx,dy,step){
  else if(key==='Enter'){
   const left=Math.min(i,pts.length-2),x=(pts[left][0]+pts[left+1][0])/2;
   if(pts.length<12&&pts[left+1][0]-pts[left][0]>=.02){i=left+1;pts.splice(i,0,[x,curveFn(pts)(x)]);change=true}}
- else if(key==='Delete'){if(i>0&&i<pts.length-1){pts.splice(i,1);i--;change=true}}
+ else if(key==='Delete'||MAC&&key==='Backspace'){if(i>0&&i<pts.length-1){pts.splice(i,1);i--;change=true}}
  else if(dx||dy){curveMove(pts,i,pts[i][0]+dx*step,pts[i][1]-dy*step);change=true}
  else return false;
  E.curvePoint=i;
@@ -1582,12 +1585,16 @@ function editorControlKey(e){
   else return false}
  else return false;
  e.preventDefault();return true}
+// Mac 窗口会先拿走 ⌘Z、⌘A 这些键，由 attune_mac.py 转到这里：在打字就按文字处理，否则当成按在页面上
+window.attuneCmd=(key,shift)=>{const el=document.activeElement||document.body,text=el.matches('textarea,[contenteditable],input:not([type=range],[type=checkbox],[type=radio],[type=color])');
+ if(text){const c={z:shift?'redo':'undo',a:'selectAll'}[key];if(c)document.execCommand(c);return}
+ el.dispatchEvent(new KeyboardEvent('keydown',{key,metaKey:true,shiftKey:shift,bubbles:true,cancelable:true}))};
 function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=='range'&&t.type!=='checkbox'&&t.type!=='radio')||tag==='TEXTAREA'||tag==='SELECT';if(typing)return;
  const k=e.key;
  if(TAT&&k==='Escape'){tatToggle(false);return}
  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&(k==='a'||k==='A')){e.preventDefault();msAll(true);return}
  if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='Z')){e.preventDefault();e.shiftKey?redo():undo();return}
- if((e.ctrlKey||e.metaKey)&&(k==='h'||k==='H')){e.preventDefault();histOpen();return}
+ if((e.ctrlKey||e.metaKey)&&(k==='h'||k==='H')||MAC&&e.metaKey&&(k==='y'||k==='Y')){e.preventDefault();histOpen();return}
  if((e.ctrlKey||e.metaKey)&&(k==='y'||k==='Y')){e.preventDefault();redo();return}
  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='c'||k==='C')){e.preventDefault();clipOpen();return}
  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='v'||k==='V')){e.preventDefault();clipPaste();return}
@@ -1798,7 +1805,7 @@ function controlKey(e){
   const next=buttons[k==='Home'?0:k==='End'?buttons.length-1:(i+(k==='ArrowLeft'?-1:1)+buttons.length)%buttons.length];
   e.preventDefault();focusEl(next);if(next!==radio)next.click();return true}
  if((k==='F2'&&t.matches('[aria-keyshortcuts="F2"]'))||
-    (k==='Delete'&&t.matches('input[type="range"][ondblclick]'))){
+    ((k==='Delete'||MAC&&k==='Backspace')&&t.matches('input[type="range"][ondblclick]'))){
   e.preventDefault();if(!e.repeat)t.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true}
  if(k!=='Enter'&&k!==' ')return false;
  if(t.matches('#bhold')){

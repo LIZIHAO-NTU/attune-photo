@@ -1,0 +1,15 @@
+# Pinned versions for the Windows installer (Python 3.11). ASCII only: pip reads this file in the system code page.
+# Use onnxruntime-directml and do not install onnxruntime next to it.
+numpy==2.4.6
+pillow==13.0.0
+pillow_heif==1.9.0
+opencv-python==4.14.0.94
+rawpy==0.28.0
+onnxruntime-directml==1.24.4
+packaging==26.4
+protobuf==7.37.1
+pywebview==6.2.1
+pythonnet==3.2.1
+clr_loader==0.3.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

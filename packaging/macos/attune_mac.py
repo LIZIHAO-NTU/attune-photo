@@ -4,6 +4,7 @@
 和 Windows 版共用本机服务、窗口长连接和退出逻辑（packaging/windows/launcher.py），这里只放 macOS 自己的部分：
 数据目录、系统语言、单实例锁、提示框、打开窗口、证书和自检。
 """
+import json
 import os
 import subprocess
 import sys
@@ -105,6 +106,68 @@ def open_window(url, data):
         raise RuntimeError(desktop_text("无法打开 Edge 或默认浏览器。请检查浏览器设置。"))
 
 
+def page_key(char, command, shift, control, option):
+    """要转给页面的 Command 组合键，返回 (键, 是否按着 Shift)；其他键照常交给系统。"""
+    key = (char or "").lower()
+    if not command or control or option:
+        return None
+    if key in ("z", "[", "]") or key in ("a", "y") and not shift or key in ("c", "v") and shift:
+        return key, bool(shift)
+    return None
+
+
+def command_keys(window):
+    """窗口组件和系统菜单会先拿走 ⌘Z、⌘A 等键，页面收不到。在它们之前接住，交给页面。接不上时按钮照样能用。"""
+    try:
+        import AppKit
+
+        def on_key(event):
+            try:
+                flags = event.modifierFlags()
+                hit = page_key(event.charactersIgnoringModifiers(), flags & (1 << 20), flags & (1 << 17),
+                               flags & (1 << 18), flags & (1 << 19))
+            except Exception:
+                return event
+            if not hit:
+                return event
+            # 在界面线程里等页面回话会卡死，另开一个线程
+            script = f"window.attuneCmd && window.attuneCmd({json.dumps(hit[0])}, {json.dumps(hit[1])})"
+            threading.Thread(target=_tell, args=(window, script), daemon=True).start()
+            return None
+
+        window.attune_keys = on_key, AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(1 << 10, on_key)
+    except Exception:
+        return None
+    return on_key
+
+
+def _tell(window, script):
+    try:
+        window.evaluate_js(script)
+    except Exception:
+        pass                                    # 窗口正在关
+
+
+def check_command_keys():
+    """在真正的 macOS 上确认能接住 ⌘Z，普通按键不受影响。"""
+    import AppKit
+    from types import SimpleNamespace
+
+    got, done = [], threading.Event()
+    window = SimpleNamespace(evaluate_js=lambda script: (got.append(script), done.set()))
+    on_key = command_keys(window)
+    if not on_key or window.attune_keys[1] is None:
+        raise RuntimeError("cannot watch Command keys")
+
+    def press(char, flags):
+        return AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+            10, (0, 0), flags, 0, 0, None, char, char, False, 6)
+    plain = press("z", 0)
+    if on_key(plain) is not plain or on_key(press("z", 1 << 20)) is not None or not done.wait(5) or '"z"' not in got[0]:
+        raise RuntimeError("Command keys are not passed to the page")
+    AppKit.NSEvent.removeMonitor_(window.attune_keys[1])
+
+
 def run(cfg, self_test=False):
     from attune.server import App
 
@@ -116,9 +179,10 @@ def run(cfg, self_test=False):
             try:
                 if self_test:
                     check_runtime(srv.server_port)
+                    check_command_keys()
                 else:
                     url = f"http://127.0.0.1:{srv.server_port}/"
-                    if not common.native_window(url, cfg.data, "cocoa", app):
+                    if not common.native_window(url, cfg.data, "cocoa", app, command_keys):
                         open_window(url, cfg.data)
                         srv.wait_for_close()
             finally:
