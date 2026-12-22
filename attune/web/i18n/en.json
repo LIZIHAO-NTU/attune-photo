@@ -1112,5 +1112,12 @@
   "HDR 全景要选 4 到 {n} 张照片（每个位置一组包围曝光）": "An HDR panorama needs 4 to {n} photos (a bracket set at each position)",
   "分不出每个位置的包围曝光。每个位置要拍同样几档（比如 -2、0、+2），按顺序拍完一个位置再转下一个。": "Can't tell the bracket sets apart. Shoot the same steps at each position (e.g. -2, 0, +2) and finish one position before turning to the next.",
   "{w} × {h} 像素，{n} 个位置都拼上了。已经加进这个项目并选上。": "{w} × {h} pixels, all {n} positions stitched. Added to this project and selected.",
-  "双击改名字": "Double-click to rename"
+  "双击改名字": "Double-click to rename",
+  "修法": "Method",
+  "搬一块": "Heal",
+  "内容填充": "Content fill",
+  "从旁边找一块干净的搬过来：灰尘、小杂物": "Copy a clean patch from nearby: dust and small specks",
+  "按四周的纹理重新织出来：路人、垃圾桶、电线杆这类大一点的东西": "Rebuild from the surrounding texture: bigger things like passers-by, bins, poles",
+  "草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线会接不上。大一点的地方要算几秒。": "Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up. Larger areas take a few seconds.",
+  "「内容填充」用来去掉大一点的东西（草地上的路人、海边的垃圾桶）：用很多小块按四周的纹理重新拼出来，和 Photoshop 早年的「内容识别填充」是同一种方法，不是 AI 生成。草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线接不上。": "Content fill is for bigger things (a person on a lawn, a bin on the beach): it rebuilds the area from many small patches that match the surrounding texture, the same method as Photoshop's original Content-Aware Fill, not AI generation. Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up."
 }

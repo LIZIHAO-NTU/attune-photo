@@ -11,6 +11,12 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import threading
+import zlib
+from collections import OrderedDict
+
 import cv2
 import numpy as np
 
@@ -29,7 +35,9 @@ def clean(spots) -> list[dict]:
             continue
         p = [round(_num(v, -0.2, 1.2, 0.0), 5) for v in p[:len(p) // 2 * 2][:2 * MAX_POINTS]]
         d = dict(id=str(s.get("id") or f"s{i}")[:12], p=p, r=round(_num(s.get("r"), 0.0008, 0.12, 0.01), 5))
-        if all(isinstance(s.get(k), (int, float)) for k in ("dx", "dy")):
+        if s.get("m") == "fill":                 # 内容填充：不从一个地方搬，按周围纹理重建（fill.py）
+            d["m"] = "fill"
+        elif all(isinstance(s.get(k), (int, float)) for k in ("dx", "dy")):
             d.update(dx=round(_num(s["dx"], -1, 1, 0.0), 5), dy=round(_num(s["dy"], -1, 1, 0.0), 5))
         out.append(d)
     return out
@@ -135,14 +143,14 @@ def _fill(diff, known, r):
 
 def resolve(x: np.ndarray, spots: list[dict]) -> list[dict]:
     """给还没有来源的污点找来源。"""
-    if all("dx" in s for s in spots):
+    if all("dx" in s or s.get("m") == "fill" for s in spots):
         return spots
     H, W = x.shape[:2]
     k = WORK / max(H, W)
     work = cv2.resize(x, (round(W * k), round(H * k)), interpolation=cv2.INTER_AREA) if k < 1 else x
     out = []
     for i, s in enumerate(spots):
-        if "dx" not in s:
+        if "dx" not in s and s.get("m") != "fill":
             dx, dy = find_source(work, s, [q for j, q in enumerate(spots) if j != i])
             s = dict(s, dx=round(dx, 5), dy=round(dy, 5))
         out.append(s)
@@ -162,6 +170,9 @@ def apply(x: np.ndarray, spots: list[dict]) -> np.ndarray:
         if x1 > x0 and y1 > y0:
             dirty[y0:y1, x0:x1] |= _cover(s, H, W, x0, y0, x1, y1, grow=0.08) >= 0.02
     for s in spots:
+        if s.get("m") == "fill":
+            _fill_spot(out, s, dirty)
+            continue
         _, r, x0, y0, x1, y1 = _box(s, H, W, 1.7)
         if x1 - x0 < 3 or y1 - y0 < 3:
             continue
@@ -174,6 +185,41 @@ def apply(x: np.ndarray, spots: list[dict]) -> np.ndarray:
         new = src + _fill(dst - src, known, r) if known.sum() > 8 else src
         out[y0:y1, x0:x1] = np.clip(dst + a[..., None] * (new - dst), 0, 1)
     return out
+
+_FILLS: OrderedDict = OrderedDict()
+_FILL_LOCK = threading.Lock()
+
+
+def _fill_spot(out: np.ndarray, s: dict, dirty: np.ndarray):
+    """内容填充一处：在它周围一块窗口里按纹理重建，再用软边混回去。结果按内容缓存，拖别的滑块不用重算。"""
+    from .fill import inpaint
+    H, W = out.shape[:2]
+    p, r, x0, y0, x1, y1 = _box(s, H, W, 1.0 + SOFT + 0.1)
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return
+    m = max(1.5 * max(x1 - x0, y1 - y0), 0.06 * max(H, W), 24)     # 四周留够大的地方找纹理
+    X0, Y0 = max(0, int(x0 - m)), max(0, int(y0 - m))
+    X1, Y1 = min(W, int(x1 + m)), min(H, int(y1 + m))
+    win = out[Y0:Y1, X0:X1]
+    a = _cover(s, H, W, X0, Y0, X1, Y1)
+    hole = a >= 0.02
+    avoid = dirty[Y0:Y1, X0:X1] & ~hole          # 别的污点不能当来源
+    key = hashlib.sha1(json.dumps([s["p"], s["r"], out.shape]).encode() + np.ascontiguousarray(win[::7, ::7]).tobytes()).hexdigest()
+    with _FILL_LOCK:
+        res = _FILLS.get(key)
+        if res is not None:
+            _FILLS.move_to_end(key)
+    if res is None:
+        try:
+            res = inpaint(win, hole, avoid, seed=zlib.crc32(s["id"].encode()))
+        except ValueError:                       # 四周没有能用的地方（窗口几乎都被盖住）
+            return
+        with _FILL_LOCK:
+            _FILLS[key] = res
+            while len(_FILLS) > 12:
+                _FILLS.popitem(last=False)
+    out[Y0:Y1, X0:X1] = np.clip(win + a[..., None] * (res - win), 0, 1)
+
 
 def find_dust(x: np.ndarray, limit: int = 60) -> list[dict]:
     """在平滑的地方（天空、水面、墙）找比四周暗的小圆点。只是建议，由用户检查。"""
