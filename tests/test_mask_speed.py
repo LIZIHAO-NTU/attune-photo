@@ -41,3 +41,33 @@ def test_cropped_mask_matches_whole_image_math():
     want = np.clip(x + a * (apply_ops(x.copy(), ms[0]["ops"]) - x), 0, 1)
     got = apply(x.copy(), ms, x, None, None)
     assert np.abs(got - want).max() < 2e-3
+
+def test_server_reuses_masked_image_while_global_sliders_move():
+    import json
+    import urllib.parse
+    from unittest.mock import patch
+    from PIL import Image
+    from test_api import _TestEmbedder, _server, _wait
+    with _server() as (request, root):
+        src = root / "卡"
+        src.mkdir()
+        exif = Image.Exif()
+        exif[0x8769] = {36867: "2026:01:02 10:00:00"}
+        Image.fromarray(np.rint(_img() * 255).astype(np.uint8)).save(src / "a.jpg", exif=exif, quality=95)
+        with patch("attune.importer._embedder", return_value=_TestEmbedder()):
+            pid = _wait(request, request("/api/import", {"folder": str(src)})["job"])["project"]
+        sid = request("/api/project?id=" + pid)["items"][0]["id"]
+
+        def draft(ev):
+            return request("/api/mask/draft", {"shot": sid, "masks": [dict(id="m1", ops={"exposure": ev}, parts=[
+                dict(kind="radial", cx=0.4, cy=0.4, rx=0.2, ry=0.15, soft=0.5)])]})["token"]
+
+        def look(tok, ev):
+            t = urllib.parse.quote(json.dumps({"exposure": ev}))
+            return request(f"/look/{sid}?style=%E6%9C%AC%E8%89%B2&s=1&w=600&m={tok}&t={t}", mime="image/jpeg")
+
+        a = draft(0.8)
+        first = look(a, 0.3)                       # 第一次：现算
+        look(a, 0.0)
+        assert look(a, 0.3) == first               # 拖回来：用留着的蒙版结果，和现算的一样
+        assert look(draft(-0.8), 0.3) != first     # 蒙版改了：重新算

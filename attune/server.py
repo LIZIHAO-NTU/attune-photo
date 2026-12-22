@@ -112,6 +112,9 @@ def _safe_name(name: str) -> str:
     return _safe(name)
 
 
+MASK_CACHE_PX = 3_000_000      # 只缓存预览大小的蒙版结果
+
+
 def _trim(cache: dict, count: int, size):
     """缓存只留最近几张，加起来不超过约 600 MB。最新的一张总会留着。"""
     total = sum(map(size, cache.values()))
@@ -157,6 +160,7 @@ class App:
         self._noise_cache = {}
         self._drafts = {}
         self._heal_cache = {}
+        self._mask_cache = {}
         self._finder = None
 
     # ---------- 档案 / 风格 ----------
@@ -776,6 +780,24 @@ class App:
             _trim(self._heal_cache, 4, lambda v: v[1].nbytes)
         return y
 
+    def _masked(self, sid, size, full, x, masks, crop):
+        """蒙版在整体风格和滑块之前做，所以拖整体滑块时这一步的结果不变：留着最近几张，不用每次重算。
+        只认同一个 full 对象（上游降噪、去污点、换照片都会给新的对象），不会拿错。"""
+        from . import masks as M
+        if x.shape[0] * x.shape[1] > MASK_CACHE_PX:
+            return M.apply(x, masks, full, crop, self.finder)
+        key = (sid, size, json.dumps(crop, sort_keys=True), json.dumps(masks, sort_keys=True), id(self.finder))
+        with _CACHE_LOCK:
+            hit = self._mask_cache.get(key)
+        if hit is not None and hit[0] is full:
+            return hit[1]
+        y = M.apply(x, masks, full, crop, self.finder)
+        with _CACHE_LOCK:
+            self._mask_cache.pop(key, None)
+            self._mask_cache[key] = (full, y)
+            _trim(self._mask_cache, 4, lambda v: v[1].nbytes)
+        return y
+
     def mask_draft(self, masks, spots=None, shot: int | None = None) -> dict:
         """界面把蒙版放在这里换一个短编号，预览地址里只带编号（笔触太长，放不进地址）。"""
         import hashlib
@@ -851,7 +873,7 @@ class App:
         full = self.healed(sid, size, spots, noise)
         x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
         if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
-            x = M.apply(x, masks, full, crop, self.finder)
+            x = self._masked(sid, size, full, x, masks, crop)
         if style and style != "本色":
             x = apply(x, self.find_style(style), strength)
         if tweak:
