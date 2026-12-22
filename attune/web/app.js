@@ -521,12 +521,21 @@ function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2
 function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image();
  const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
  im.onload=()=>{const ei=$('#eimg');
-  if(E&&E.id===id&&ei){
+  if(E&&E.id===id&&ei){$('#edmiss')?.remove();for(const x of [ei,$('#oimg')])if(x)x.style.visibility='';
    if(refit||!Z.W||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
    ei.src=u;Z.nat=im.naturalWidth;Z.hi=false;hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
- im.onerror=()=>{if(E)E.mj='';next()};im.src=u}
+ im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
+  let r={};try{r=await (await fetch(u)).json()}catch{}
+  if(E&&E.id===id&&r.missing)edMissing(r.error)};im.src=u}
+// 原片读不到：画面清空、说清楚，别让上一张的画面留着（会以为在调这一张）
+function edMissing(msg){const st=$('#stage');if(!st)return;for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
+ let m=$('#edmiss');if(!m){m=document.createElement('div');m.id='edmiss';m.setAttribute('role','status');st.appendChild(m)}m.textContent=msg;
+ const p=$('#panel');if(p){p.style.removeProperty('--sheet');p.dataset.sheet=''}}
+// 缩略图读不到（原片不在、也没有缓存）：换成占位图，不显示破图标
+const MISS_IMG='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2"><rect width="3" height="2" fill="#555"/><text x="1.5" y="1.32" font-size="1" text-anchor="middle" fill="#bbb" font-family="sans-serif">?</text></svg>');
+document.addEventListener('error',e=>{const im=e.target;if(im.tagName==='IMG'&&/\/thumb\//.test(im.src)&&!im.dataset.miss){im.dataset.miss=1;im.src=MISS_IMG;im.title=t("原片找不到了（移动硬盘没插上，或者文件被移走了）")}},true);
 // 风格按钮上的小图：大图出来以后再取，换照片、改裁剪、增减风格时更新
 function styleSheet(){const p=$('#panel');if(!p||!E||!window.STY)return;
  const id=E.id,u=`/styles/${id}?n=${STY.length}-${enc(STY[STY.length-1].name)}${rv(id)}`+(E.crop?'&c='+enc(JSON.stringify(E.crop)):'');

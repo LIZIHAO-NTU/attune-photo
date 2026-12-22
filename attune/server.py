@@ -919,6 +919,11 @@ class App:
                 "SELECT jpg, raw, jpg_size, jpg_mtime_ns, raw_size, raw_mtime_ns FROM shots WHERE id=?", (sid,)
             ).fetchone()
 
+    def missing(self, sid: int) -> bool:
+        """这张的原片（JPG 和 RAW）都读不到了。"""
+        r = self._shot_files(sid)
+        return r is not None and not any(p and os.path.exists(p) for p in (r["jpg"], r["raw"]))
+
     def path_of(self, sid: int) -> str:
         r = self._shot_files(sid)
         return r["jpg"] or r["raw"]
@@ -953,7 +958,25 @@ class App:
         row = self._shot_files(sid)
         from . import orient
         stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
-        return self._cached_jpeg(f"{sid}_{size}", (*stamp, orient.get(stamp[0])), lambda: load_preview(stamp[0], size), 85)
+        try:
+            return self._cached_jpeg(f"{sid}_{size}", (*stamp, orient.get(stamp[0])), lambda: load_preview(stamp[0], size), 85)
+        except OSError:
+            # 原片读不到（移动硬盘没插）：用缓存里这张别的尺寸缩一下，选片还能接着做
+            old = self._any_cached(sid)
+            if old is None:
+                raise FileNotFoundError(stamp[0])
+            im = Image.open(io.BytesIO(old))
+            im.thumbnail((size, size))
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, "JPEG", quality=85)
+            return buf.getvalue()
+
+    def _any_cached(self, sid: int) -> bytes | None:
+        best = None
+        for p in self.thumbs.glob(f"{sid}_*.jpg"):
+            if p.name.split("_")[1].isdigit() and (best is None or p.stat().st_size > best.stat().st_size):
+                best = p
+        return _read_cached_jpeg(best) if best else None
 
     def rotate(self, sid: int, quarter: int) -> dict:
         """补转 90°（quarter：+1 顺时针，-1 逆时针）。所有项目、所有版本里这张的蒙版、去污点、裁剪跟着转。"""
@@ -1142,6 +1165,10 @@ def make_handler(app: App):
                     if not job or not getattr(job, "preview", None):
                         return self._json({"error": "not found"}, 404)
                     return self._send(200, job.preview, "image/jpeg")
+                if u.path.startswith(("/styles/", "/look/", "/mask/", "/orig/")) and app.missing(int(u.path.split("/")[2])):
+                    # 原片读不到（移动硬盘没插、文件被挪走）：说清楚，不要底层的「Input/output error」
+                    return self._json({"error": t("找不到这张的原片：可能是移动硬盘没插上，或者文件被移动、改了名。插上硬盘后再点一下这张就好。"),
+                                       "missing": True}, 404)
                 if u.path.startswith("/styles/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
