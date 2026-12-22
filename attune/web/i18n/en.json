@@ -1098,5 +1098,18 @@
   "一直站着不动的人去不掉；人多到某个地方一直有人挡着，也去不干净。手持可以，软件会对齐。": "People who never move stay; a spot that is always blocked by someone can't be cleared. Handheld is fine; the frames are aligned.",
   "连拍几张叠在一起取平均，效果像长时间曝光：流水和海浪变成丝绸一样，云和人流变得柔和。不用带减光镜。": "Averaging a burst looks like a long exposure: water and waves turn silky, clouds and crowds soften. No ND filter needed.",
   "张数越多越顺滑（十张以上比较明显）；快门本身太快、间隔太长时，会看出一张张叠加的痕迹。": "More frames give a smoother result (ten or more shows clearly); with very fast shutter speeds or long gaps you can see the separate frames.",
-  "要选 2 到 {n} 张照片": "Choose 2 to {n} photos"
+  "要选 2 到 {n} 张照片": "Choose 2 to {n} photos",
+  "HDR 全景": "HDR panorama",
+  "HDR 全景说明": "About HDR panoramas",
+  "正在找像是转着相机拍的几组包围曝光…": "Looking for bracket sets shot while turning the camera…",
+  "这些像是一组 HDR 全景：": "These look like an HDR panorama:",
+  "这个项目里没有自动认出来的 HDR 全景（要连着两组以上、张数一样的包围曝光）。可以在下面自己勾。": "No HDR panorama found automatically (needs two or more consecutive bracket sets of the same size). You can tick photos below.",
+  "HDR 全景拼好了": "HDR panorama done",
+  "正在合成 HDR 全景…": "Merging HDR panorama…",
+  "每个位置拍一组包围曝光，转着拍几个位置：先各自合成 HDR，再拼成全景": "A bracket set at each position while turning: each set becomes an HDR, then they are stitched",
+  "日出日落、室内带窗户的大场景：一张装不下宽度，也装不下明暗。每个位置用包围曝光拍一组（比如 -2、0、+2），拍完一个位置再转到下一个，相邻位置重叠三成左右。": "Sunrises, sunsets, wide interiors with windows: too wide and too contrasty for one frame. Shoot a bracket set at each position (e.g. -2, 0, +2), finish one position before turning to the next, and overlap neighbours by about a third.",
+  "会先把每个位置合成一张 HDR，再拼成全景。每个位置的张数和档位要一样。比单独做 HDR、全景慢，照片多时每张会读小一点。": "Each position is merged into an HDR first, then stitched. Every position needs the same number of frames and the same steps. Slower than HDR or panorama alone; with many photos each frame is read a little smaller.",
+  "HDR 全景要选 4 到 {n} 张照片（每个位置一组包围曝光）": "An HDR panorama needs 4 to {n} photos (a bracket set at each position)",
+  "分不出每个位置的包围曝光。每个位置要拍同样几档（比如 -2、0、+2），按顺序拍完一个位置再转下一个。": "Can't tell the bracket sets apart. Shoot the same steps at each position (e.g. -2, 0, +2) and finish one position before turning to the next.",
+  "{w} × {h} 像素，{n} 个位置都拼上了。已经加进这个项目并选上。": "{w} × {h} pixels, all {n} positions stitched. Added to this project and selected."
 }

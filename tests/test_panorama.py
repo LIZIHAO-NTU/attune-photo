@@ -85,3 +85,13 @@ def test_panorama_job_adds_a_16bit_photo_to_the_project():
         assert request("/api/pano/suggest", {"project": pid})["runs"] == runs     # 合成出来的那张不混进建议
         bad = request("/api/pano", {"project": pid, "ids": [runs[0][0]]}, status=400)
         assert "2" in bad["error"]
+
+
+def test_blown_out_sky_stays_white_across_seams():
+    """过曝的天空跨过接缝时，融合不能溢出成黑 / 黄的斑。"""
+    x = _scene()
+    x[:180] = 1.0                                       # 上面一大片过曝
+    pano, used = P.stitch(_frames(x))
+    assert used == 3
+    top = pano[20:150, 40:-40]
+    assert top.min() > 0.9

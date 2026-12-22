@@ -201,6 +201,90 @@ def suggest(app, pid: str) -> list[list[int]]:
     return out
 
 
+def suggest_pano(app, pid: str) -> list[list[int]]:
+    """转着相机、每个位置拍一组包围曝光：一段连着拍的照片（间隔不到 20 秒）能整齐分成两组以上，每组对得上。"""
+    from .benshe import is_merged
+    from .imageio import load_preview
+    ids = app.projects.get(pid)["shots"]
+    if not ids:
+        return []
+    with app.cat.lock:
+        rows = [dict(r) for r in app.cat.db.execute(
+            f"SELECT id, shot_time AS time, focal, exposure, fnum, iso, model, width, height, jpg, raw FROM shots "
+            f"WHERE id IN ({','.join(map(str, ids))}) ORDER BY shot_time, subsec, stem")]
+    rows = [r for r in rows if not is_merged(r["jpg"] or r["raw"] or "")]
+    spans, cur = [], []
+    for r in rows:
+        if cur:
+            a, b = _time(cur[-1].get("time")), _time(r.get("time"))
+            if not (a and b and 0 <= (b - a).total_seconds() <= 20 and all(cur[-1].get(k) == r.get(k) for k in ("focal", "model"))):
+                spans.append(cur)
+                cur = []
+        cur.append(r)
+    spans.append(cur)
+    out = []
+    for sp in spans:
+        if len(sp) < 4 or len({_wide(r) for r in sp}) > 1:
+            continue
+        groups = brackets(sp)
+        if not groups:
+            continue
+        g = groups[0]
+        try:
+            a = [np.asarray(load_preview(r["jpg"] or r["raw"], 900), np.float32) / 255 for r in (g[0], g[-1])]
+        except Exception:
+            continue
+        ga, gb = (max(float(np.median(x)), 1e-3) for x in a)
+        if shift(_gray8(a[0], ga)[0], _gray8(a[1], gb)[0]) is not None:
+            out.append([r["id"] for r in sp])
+    return out
+
+
+def align(lin: list[np.ndarray], drop_bad: bool = False) -> tuple[list[np.ndarray], list[int]]:
+    """几张线性图对到亮度居中的那张上（平移、转动、轻微缩放）。返回 (对齐后的图, 用上的序号)。
+
+    drop_bad：对不上的丢掉继续；否则直接报错。"""
+    if len({x.shape for x in lin}) > 1:
+        raise ValueError(t("这几张照片尺寸不一样，没法合成。"))
+    means = [max(float(np.median(x.mean(-1))), 1e-4) for x in lin]
+    ri = int(np.argsort(means)[len(means) // 2])
+    ref8, s = _gray8(lin[ri], means[ri])
+    h, w = lin[0].shape[:2]
+    keep, out = [], []
+    for i, x in enumerate(lin):
+        if i != ri:
+            M = shift(ref8, _gray8(x, means[i])[0])
+            if M is None:
+                if drop_bad:
+                    continue
+                raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
+            M = M.copy()
+            M[:, 2] /= s
+            if abs(M[0, 2]) + abs(M[1, 2]) > 0.3 or abs(M[1, 0]) > 1e-4 or abs(M[0, 0] - 1) > 1e-4:   # 平移、转动或缩放（对焦呼吸）
+                x = cv2.warpAffine(x, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        keep.append(i)
+        out.append(x)
+    if len(keep) < 2:
+        raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
+    return out, keep
+
+
+def brackets(rows) -> list[list[dict]]:
+    """HDR 全景：把按时间排好的照片分成一组组包围曝光（每个机位一组）。分不整齐返回 []。"""
+    ids = {r["id"]: r for r in rows}
+    groups = [[ids[i] for i in g] for g in candidates(rows)]
+    if len(groups) < 2 or sum(map(len, groups)) != len(rows) or len({len(g) for g in groups}) > 1:
+        # 相邻两组首尾曝光可能正好差一档以上被连成一组：按「几种曝光」切成等长几段再试
+        evs = sorted({round(_ev(r), 1) for r in rows if _ev(r) is not None})
+        k = len(evs)
+        if k < 2 or len(rows) % k or len(rows) // k < 2:
+            return []
+        groups = [rows[i:i + k] for i in range(0, len(rows), k)]
+        if any(len({round(_ev(r), 1) for r in g}) != k for g in groups):
+            return []
+    return groups
+
+
 class HdrJob(Job):
     """读出几张 → 对齐 → 合并 → 压高光 → 存成 16 位 TIFF → 放进项目并选上。原片不动。
 
@@ -253,33 +337,10 @@ class HdrJob(Job):
                 x, _ = decode_linear(r["raw"] or r["jpg"], size)
                 lin.append(x)
                 self.state.update(done=self.state["done"] + 1)
-            if len({x.shape for x in lin}) > 1:
-                raise ValueError(t("这几张照片尺寸不一样，没法合成。"))
             evs = [_ev(r) for r in self.rows]
             gains = [2 ** e for e in evs] if all(e is not None for e in evs) else None
             self.state.update(stage=source("对齐"))
-            means = [max(float(np.median(x.mean(-1))), 1e-4) for x in lin]
-            ri = int(np.argsort(means)[len(means) // 2])
-            ref8, s = _gray8(lin[ri], means[ri])
-            h, w = lin[0].shape[:2]
-            keep = []
-            for i, x in enumerate(lin):
-                if i == ri:
-                    keep.append(i)
-                    continue
-                M = shift(ref8, _gray8(x, means[i])[0])
-                if M is None:
-                    if self.drop_bad:
-                        continue
-                    raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
-                keep.append(i)
-                M = M.copy()
-                M[:, 2] /= s
-                if abs(M[0, 2]) + abs(M[1, 2]) > 0.3 or abs(M[1, 0]) > 1e-4 or abs(M[0, 0] - 1) > 1e-4:   # 平移、转动或缩放（对焦呼吸）
-                    lin[i] = cv2.warpAffine(x, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-            if len(keep) < 2:
-                raise ValueError(t("有几张画面对不上（可能动了相机或拍的不是同一个地方），没法合成。"))
-            lin = [lin[i] for i in keep]
+            lin, keep = align(lin, self.drop_bad)
             gains = [gains[i] for i in keep] if gains else None
             self.state.update(stage=source("合并"), done=self.state["done"] + 1)
             out = self.combine(lin, gains)

@@ -124,6 +124,9 @@ _MESSAGES = {
 MAX_PIXELS = 60e6   # 合成后最多约六千万像素，再大普通电脑内存吃不消
 
 
+ONE = 16383          # 融合时 1.0 对应的整数
+
+
 def stitch(images: list[np.ndarray], crop: bool = True, progress=lambda: None) -> tuple[np.ndarray, int]:
     """images：同样大小方向的 sRGB 浮点图（0..1）。返回 (拼好的 sRGB 浮点图, 用上了几张)。
 
@@ -132,24 +135,58 @@ def stitch(images: list[np.ndarray], crop: bool = True, progress=lambda: None) -
     if len(images) < 2:
         raise StitchError(t("至少要两张照片才能合成全景"))
     H, W = images[0].shape[:2]
-    st = cv2.Stitcher_create(cv2.Stitcher_PANORAMA)
-    st.setWaveCorrection(True)               # 把弯曲的地平线拉直
     to8 = [cv2.cvtColor(np.rint(np.clip(x, 0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2BGR) for x in images]
     try:
-        return _stitch(st, images, to8, H, W, crop, progress)
+        return _stitch(images, to8, H, W, crop, progress)
     except cv2.error as e:                   # OpenCV 内部出错：多半是对齐结果离谱，变形时越界
         raise StitchError(t(_MESSAGES[2])) from e
 
 
-def _stitch(st, images, to8, H, W, crop, progress):
-    code = st.estimateTransform(to8)
+def _register(to8, H, W):
+    """每张照片的相机朝向。和 OpenCV 一键拼接的步骤一样，但用 SIFT 找特征点：
+    它默认的 ORB 只有 500 个点，雾天、远景、低反差的画面常常一对都匹配不上（实测 0 对，SIFT 有 650 对）。"""
+    ws = min(1.0, float(np.sqrt(0.6e6 / (H * W))))
+    sift = cv2.SIFT_create(4000)
+    work = [cv2.resize(x, None, fx=ws, fy=ws, interpolation=cv2.INTER_AREA) if ws < 1 else x for x in to8]
+    idx = list(range(len(work)))
+    for _ in range(3):                       # 去掉连不上的照片后，剩下的重新算一遍
+        feats = []
+        for k, i in enumerate(idx):
+            f = cv2.detail.computeImageFeatures2(sift, work[i])
+            f.img_idx = k
+            feats.append(f)
+        matcher = cv2.detail_BestOf2NearestMatcher(False, 0.65)
+        pairs = matcher.apply2(feats)
+        matcher.collectGarbage()
+        for p in pairs:
+            # OpenCV 把置信度超过 3 的当成「同一张拍了两次」直接清零；SIFT 匹配很干净时常常超过 3，拉回来
+            if p.src_img_idx != p.dst_img_idx and p.confidence == 0 and p.num_inliers >= 30:
+                p.confidence = 2.9
+        keep = [int(i) for i in np.ravel(cv2.detail.leaveBiggestComponent(feats, pairs, 1.0))]
+        if len(keep) < 2:
+            raise StitchError(t(_MESSAGES[1]))
+        if len(keep) == len(idx):
+            break
+        idx = [idx[k] for k in keep]
+    ok, cams = cv2.detail_HomographyBasedEstimator().apply(feats, pairs, None)
+    if not ok:
+        raise StitchError(t(_MESSAGES[3]))
+    for c in cams:
+        c.R = c.R.astype(np.float32)
+    adj = cv2.detail_BundleAdjusterRay()
+    adj.setConfThresh(1.0)
+    ok, cams = adj.apply(feats, pairs, cams)
+    if not ok:
+        raise StitchError(t(_MESSAGES[3]))
+    rs = cv2.detail.waveCorrect([np.copy(c.R) for c in cams], cv2.detail.WAVE_CORRECT_HORIZ)     # 把弯曲的地平线拉直
+    for c, r in zip(cams, rs):
+        c.R = r
+    return idx, cams, ws
+
+
+def _stitch(images, to8, H, W, crop, progress):
+    idx, cams, ws = _register(to8, H, W)
     progress()
-    if code != cv2.Stitcher_OK:
-        raise StitchError(t(_MESSAGES.get(code, _MESSAGES[2])))
-    idx = [int(i) for i in np.ravel(st.component())]
-    if len(idx) < 2:
-        raise StitchError(t(_MESSAGES[1]))
-    cams, ws = st.cameras(), st.workScale()
 
     def scaled(k):                           # 相机参数是按对齐时的小图算的，换算到别的尺寸
         out = []
@@ -197,11 +234,12 @@ def _stitch(st, images, to8, H, W, crop, progress):
         del im
         seam = cv2.resize(cv2.dilate(seams[n], None), (m.shape[1], m.shape[0]), interpolation=cv2.INTER_LINEAR)
         m = cv2.bitwise_and(seam, m)
-        blender.feed(np.rint(np.clip(w, 0, 1) * 32767).astype(np.int16), m, c)
+        # 只用到一半的范围：多层融合在亮边附近会冲过头，满量程时会溢出变成黑 / 黄色的斑（过曝的天空最容易）
+        blender.feed(np.rint(np.clip(w, 0, 1) * ONE).astype(np.int16), m, c)
         del w
         progress()
     pano, pmask = blender.blend(None, None)
-    x = np.clip(np.asarray(pano, np.float32) / 32767, 0, 1)
+    x = np.clip(np.asarray(pano, np.float32) / ONE, 0, 1)
     x = cv2.cvtColor(x, cv2.COLOR_BGR2RGB)
     x[np.asarray(pmask) == 0] = 0
     if crop:
@@ -306,6 +344,13 @@ def store_merged(app, pid: str, img: np.ndarray, prefix: str, first: dict, n: in
 
 class PanoJob(Job):
     """读出几张照片 → 拼接 → 存成 16 位 TIFF → 放进项目并选上。原片不动。"""
+    prefix, tag, max_frames = "pano", "panorama", MAX_FRAMES
+
+    def limit(self):
+        return t("全景要选 2 到 {n} 张照片", n=MAX_FRAMES)
+
+    def check(self):
+        pass
 
     def __init__(self, app, pid: str, ids):
         import time
@@ -314,8 +359,8 @@ class PanoJob(Job):
         from .server import job_app
         self.app = job_app(app)
         ids = list(dict.fromkeys(int(i) for i in ids))
-        if not 2 <= len(ids) <= MAX_FRAMES:
-            raise ValueError(t("全景要选 2 到 {n} 张照片", n=MAX_FRAMES))
+        if not 2 <= len(ids) <= self.max_frames:
+            raise ValueError(self.limit())
         require_shots(self.app.projects.get(pid), ids)
         with self.app.cat.lock:
             rows = {r["id"]: dict(r) for r in self.app.cat.db.execute(
@@ -323,6 +368,7 @@ class PanoJob(Job):
         self.rows = sorted(rows.values(), key=lambda r: (r["shot_time"] or "", r["subsec"] or "", r["stem"]))
         if len({_wide(r) for r in self.rows}) > 1:
             raise ValueError(t("横拍和竖拍的照片混在一起，没法拼。全景要用同一个方向拍的几张。"))
+        self.check()
         self.pid = pid
         self.state = dict(stage=source("排队中"), done=0, total=len(ids) + 3, project=pid, error=None,
                           started=time.time())
@@ -333,18 +379,24 @@ class PanoJob(Job):
         with HEAVY:
             self._work()
 
+    def load(self) -> list:
+        """每个机位一张线性图。"""
+        from .benshe import decode_linear
+        size = 6000 if len(self.rows) <= 5 else 4200        # 张数多时每张小一点，免得内存不够
+        out = []
+        for r in self.rows:
+            out.append(decode_linear(r["raw"] or r["jpg"], size)[0])
+            self.state.update(done=self.state["done"] + 1)
+        return out
+
     def _work(self):
-        from .benshe import decode_linear, linear_to_srgb
+        from .benshe import linear_to_srgb
         from .i18n import source
         try:
             n = len(self.rows)
-            size = 6000 if n <= 5 else 4200        # 张数多时每张小一点，免得内存不够
             self.state.update(stage=source("读取照片"))
-            lin = []
-            for r in self.rows:
-                x, _ = decode_linear(r["raw"] or r["jpg"], size)
-                lin.append(x)
-                self.state.update(done=self.state["done"] + 1)
+            lin = self.load()
+            units = len(lin)                      # HDR 全景：每个位置算一张
             # 几张一起缩到不过曝，高光细节留着，之后「本色」会自动把亮度调回来
             top = max(float(np.percentile(x.max(-1), 99.9)) for x in lin)
             k = np.float32(min(1.0, 1 / max(top, 1e-6)))
@@ -354,12 +406,43 @@ class PanoJob(Job):
             pano, used = stitch(imgs, progress=lambda: self.state.update(done=min(self.state["total"] - 1, self.state["done"] + 1)))
             del imgs
             self.state.update(stage=source("放进项目"))
-            sid, path = store_merged(self.app, self.pid, pano, "pano", self.rows[0], n, "panorama")
+            sid, path = store_merged(self.app, self.pid, pano, self.prefix, self.rows[0], n, self.tag)
             h, w = pano.shape[:2]
-            self.state.update(stage=source("完成"), shot=sid, used=used, n=n, width=w, height=h, file=path.name,
+            self.state.update(stage=source("完成"), shot=sid, used=used, n=units, width=w, height=h, file=path.name,
                               done=self.state["total"])
         except Exception as e:
             from . import feedback
             if not isinstance(e, StitchError):
                 feedback.note(e, "panorama")
             self.state.update(stage=source("出错"), error=str(e))
+
+
+class HdrPanoJob(PanoJob):
+    """每个机位一组包围曝光：先各自合成 HDR，再拼全景（Lightroom 的「HDR 全景」）。"""
+    prefix, tag, max_frames = "hdrpano", "hdr_panorama", 45
+
+    def limit(self):
+        return t("HDR 全景要选 4 到 {n} 张照片（每个位置一组包围曝光）", n=self.max_frames)
+
+    def check(self):
+        from .hdr import brackets
+        rows = [dict(r, time=r["shot_time"]) for r in self.rows]
+        self.groups = brackets(rows)
+        if not self.groups:
+            raise ValueError(t("分不出每个位置的包围曝光。每个位置要拍同样几档（比如 -2、0、+2），按顺序拍完一个位置再转下一个。"))
+
+    def load(self) -> list:
+        from .benshe import decode_linear
+        from .hdr import _ev, align, fit, merge
+        size = 4800 if len(self.groups) <= 4 else 3600
+        out = []
+        for g in self.groups:
+            lin = [decode_linear(r["raw"] or r["jpg"], size)[0] for r in g]
+            self.state.update(done=self.state["done"] + len(g))
+            evs = [_ev(r) for r in g]
+            gains = [2 ** e for e in evs] if all(e is not None for e in evs) else None
+            lin, keep = align(lin)
+            hdr, _ = merge(lin, [gains[i] for i in keep] if gains else None)
+            del lin
+            out.append(fit(hdr))
+        return out

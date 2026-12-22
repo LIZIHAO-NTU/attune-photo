@@ -94,3 +94,15 @@ def test_big_merges_wait_for_each_other():
     a.thread.join(2), b.thread.join(2)
     assert [k for k, _ in order] == ["start", "end", "start", "end"]
     assert not threading.active_count() > 50
+
+
+def test_brackets_split_an_hdr_panorama_by_position():
+    rows, k = [], 0
+    for pos in range(3):
+        for e in (1 / 400, 1 / 100, 1 / 25):              # -2、0、+2 档，转到下一个位置再拍一组
+            rows.append(dict(id=k, time=f"2025-01-01 10:00:{k:02d}", focal=24, model="Z 30", fnum=8, iso=100, exposure=e))
+            k += 1
+    g = H.brackets(rows)
+    assert [[r["id"] for r in x] for x in g] == [[0, 1, 2], [3, 4, 5], [6, 7, 8]]
+    assert H.brackets(rows[:-1]) == []                      # 最后一个位置少一张：分不整齐
+    assert H.brackets(rows[:3]) == []                       # 只有一个位置：不是全景

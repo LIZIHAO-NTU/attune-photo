@@ -314,4 +314,4 @@ def median_bias(bs: list[Bias]) -> Bias:
 def is_merged(p) -> bool:
     """软件自己合成、存在数据目录 merged 里的照片（全景、HDR）。"""
     p = Path(p)
-    return p.parent.name == "merged" and p.stem.startswith(("pano_", "hdr_", "stack_", "mean_", "median_")) and p.suffix.lower() in (".tif", ".tiff")
+    return p.parent.name == "merged" and p.stem.startswith(("pano_", "hdr_", "stack_", "mean_", "median_", "hdrpano_")) and p.suffix.lower() in (".tif", ".tiff")

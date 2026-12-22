@@ -253,6 +253,10 @@ class App:
         from .stack import AverageJob
         return self._start_job(AverageJob(self, pid, ids, median))
 
+    def start_hdrpano(self, pid: str, ids) -> str:
+        from .panorama import HdrPanoJob
+        return self._start_job(HdrPanoJob(self, pid, ids))
+
     def start_stack(self, pid: str, ids) -> str:
         from .stack import StackJob
         return self._start_job(StackJob(self, pid, ids))
@@ -1371,6 +1375,14 @@ def make_handler(app: App):
                         return self._json({"job": app.start_stack(b["project"], b.get("ids") or [])})
                     except (ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 400)
+                if u.path == "/api/hdrpano":
+                    try:
+                        return self._json({"job": app.start_hdrpano(b["project"], b.get("ids") or [])})
+                    except (ValueError, KeyError) as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/hdrpano/suggest":
+                    from .hdr import suggest_pano
+                    return self._json({"runs": suggest_pano(app, b["project"])})
                 if u.path in ("/api/mean", "/api/median"):
                     try:
                         return self._json({"job": app.start_average(b["project"], b.get("ids") or [], u.path == "/api/median")})
