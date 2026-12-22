@@ -12,6 +12,7 @@ A bug-fix update to 0.2.0. If you installed 0.2.0, please update.
 - Keyboard shortcuts keep working after you switch filters or remove the last photo in the list.
 - Plugging a drive back in and choosing **Find them** reloads the photo.
 - Upgrading from 0.1 no longer adds an empty user when a user name contains spaces.
+- Starting a new preference slot no longer fails when the app is in Chinese and Windows is in English.
 - Closing the app just as an export finishes no longer shows an error.
 
 ### Install

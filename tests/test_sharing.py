@@ -54,6 +54,20 @@ def test_save_style_never_overwrites(tmp):
     assert next(s for s in load_styles(p) if s.name == "lut").lut.shape == (2, 2, 2, 3)
 
 
+def test_new_slot_on_english_windows(tmp):
+    """英文系统的 strftime 遇到中文会报错，新建档位不能把中文交给它。"""
+    import time
+    from unittest.mock import patch
+    real = time.strftime
+
+    def english(fmt, *args):
+        fmt.encode("ascii")
+        return real(fmt, *args)
+
+    with patch.object(time, "strftime", english):
+        assert Profile(tmp, "小明").new_slot() == "新的开始" + real("%Y-%m-%d")
+
+
 def test_rename_and_delete_slot(tmp):
     me = Profile(tmp / "profiles", "小明")
     (me.slot_dir() / "benshe_scene.npz").write_bytes(b"model")

@@ -328,7 +328,8 @@ class Profile:
         with self.lock:
             self.require_writable()
             self.slot_dir()  # 原档位即使还没学过，也要保留
-            n = _available(self.dir / "slots", name or time.strftime(t("新的开始%Y-%m-%d")))
+            # 日期单独算：英文系统的 strftime 不认格式里的中文，会直接报错
+            n = _available(self.dir / "slots", name or t("新的开始%Y-%m-%d").replace("%Y-%m-%d", time.strftime("%Y-%m-%d")))
             self.slot_dir(n)
             self.update_settings(active_style=n)
             self.log("settings", active_style=n)
