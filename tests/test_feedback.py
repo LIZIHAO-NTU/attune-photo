@@ -15,6 +15,7 @@ def test_info_has_no_private_details():
         request("/look/999999999", status=500)
         info = request("/api/feedback")["info"]
     assert "Attune Photo" in info and "FileNotFoundError" in info and "TypeError @ catalog.py:" in info
+    assert "GB RAM" in info and "photos: " in info and "formats: .jpg" in info and "ai denoise: no" in info
     for private in (str(root), root.name, "秘密", "测试", pid, "photo0"):
         assert private not in info
 

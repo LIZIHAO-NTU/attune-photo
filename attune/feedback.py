@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import __version__
 
-GITHUB = "LIZIHAO-NTU/attune-photo"   # 仓库公开之前，只有开发者自己能打开这个链接
+GITHUB = "LIZIHAO-NTU/attune-photo"   # 公开仓库，测试者在这里提 Issue
 EMAIL = "zihao027@e.ntu.edu.sg"      # 开发者指定的收反馈邮箱（2026-12-22）
 
 RECENT: deque = deque(maxlen=12)
@@ -41,6 +41,56 @@ def info(app, language: str) -> str:
     if sys.platform == "win32" and sys.getwindowsversion().build >= 22000:
         release = "11"               # Windows 11 自报的还是 10
     lines = [f"Attune Photo {__version__} ({'app' if getattr(sys, 'frozen', False) else 'source'}, {language})",
-             f"{platform.system()} {release} {platform.version()} {platform.machine()}, {os.cpu_count()} CPU",
-             f"onnxruntime: {gpu}; culling model: {'yes' if model else 'no'}"]
+             f"{platform.system()} {release} {platform.version()} {platform.machine()}, {os.cpu_count()} CPU, {_ram()}",
+             f"onnxruntime: {gpu}; culling model: {'yes' if model else 'no'}; {_addons()}"]
+    lines += _library(app)
     return "\n".join(lines + [f"error: {x}" for x in RECENT])
+
+
+def _ram() -> str:
+    """内存大小（GB）。大图、合成出问题时最常见的原因是内存不够。"""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class M(ctypes.Structure):
+                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in
+                            ("total", "avail", "pt", "pa", "vt", "va", "ve")]
+            m = M()
+            m.len = ctypes.sizeof(M)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return f"{m.total / 2 ** 30:.0f} GB RAM ({m.avail / 2 ** 30:.0f} GB free)"
+        return f"{os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2 ** 30:.0f} GB RAM"
+    except Exception:
+        return "RAM ?"
+
+
+def _addons() -> str:
+    """点了才下载的东西有没有下载。"""
+    out = []
+    try:
+        from . import lensdb
+        out.append(f"lensfun: {'yes' if lensdb.available() else 'no'}")
+    except Exception:
+        pass
+    try:
+        from . import ai_denoise
+        out.append(f"ai denoise: {'yes' if ai_denoise.ready() else 'no'}")
+    except Exception:
+        pass
+    return "; ".join(out)
+
+
+def _library(app) -> list[str]:
+    """照片库里有哪些相机、哪些格式、多少张。只有相机型号和扩展名，没有文件名和路径。
+    别的品牌、别的格式最容易出问题，开发者看这一行就知道要找什么样的照片来复现。"""
+    try:
+        with app.cat.lock:
+            rows = app.cat.db.execute("SELECT model, jpg, raw FROM shots").fetchall()
+    except Exception:
+        return []
+    from collections import Counter
+    cams = Counter((r[0] or "?").strip()[:40] for r in rows)
+    ext = Counter(Path(r[2] or r[1] or "").suffix.lower() or "?" for r in rows)
+    top = lambda c: ", ".join(f"{k} x{v}" for k, v in c.most_common(6))
+    return [f"photos: {len(rows)}; formats: {top(ext)}", f"cameras: {top(cams)}"] if rows else ["photos: 0"]

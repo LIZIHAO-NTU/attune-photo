@@ -4,7 +4,7 @@
 
 # Attune Photo (同调) · An AI editing assistant that learns your taste
 
-> The Attune Photo name still needs a trademark search before the public release. **Early development (v0.0.x)**. The app isn't ready for general use yet.
+> The Attune Photo name still needs a trademark search before the public release. **0.1 beta** (Windows). Testers welcome: see the [testing guide](TESTING.md) (in Chinese).
 
 Attune Photo is an open-source tool for culling and color grading that runs entirely on your computer. It learns what you like to keep and how you like to edit, without judging photos against a universal beauty score.
 

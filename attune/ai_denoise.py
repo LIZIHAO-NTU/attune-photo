@@ -342,3 +342,5 @@ class AiJob(Job):
                                    else t("AI 降噪没有成功。")) + f"（{type(e).__name__}）"
             import logging
             logging.getLogger(__name__).exception("ai denoise %s failed", self.kind)
+            from .feedback import note
+            note(e, "ai " + self.kind)
