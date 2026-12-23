@@ -153,11 +153,12 @@ class Params:
     sat: float = 1.0         # 饱和度倍数
     pref: float = 0.0        # ev 里有多少来自用户偏好：高光处要减弱
     legacy: bool = False     # 用以前的高光处理（那时已经调好的照片，颜色不能变）
+    clip: bool = False       # 超出屏幕的颜色照以前那样直接截掉（同上，0.2.2 及以前调好的照片）
 
     def __add__(self, b: "Bias") -> "Params":
         return Params(self.ev + b.ev, self.temp + b.temp, self.tint + b.tint,
                       float(np.clip(self.compress + b.compress, 0, 1)) if b.compress else self.compress, self.contrast * b.contrast, self.sat * b.sat,
-                      self.pref + b.ev, self.legacy)
+                      self.pref + b.ev, self.legacy, self.clip)
 
 
 @dataclass
@@ -234,6 +235,31 @@ PREF_FLOOR = 0.4         # 偏好的曝光在最亮处只剩四成
 NIGHT_COMPRESS = 0.5     # 夜景压高光的力度
 
 
+# 灯牌、霓虹灯：整体不算亮，但红、蓝、紫单独一个通道已经超出屏幕，直接截掉会糊成一块纯色，颜色也会跑偏。
+# 改成慢慢收住：四成按通道收（保持鲜艳），四分之一整体压暗，其余变浅。白的地方（三个通道一样亮）不受影响。
+GLOW_FROM = 0.8
+
+
+def _glow(o):
+    """o：线性 RGB，原地改。只动最亮的通道超过 GLOW_FROM 的像素。"""
+    at = o.max(-1) > GLOW_FROM
+    if not at.any():
+        return
+    v = o[at]
+    m, g = v.max(-1), np.clip(luminance(v), 0, 1)
+    k = np.minimum(np.maximum(GLOW_FROM, g), 0.999)
+    hit = m > k
+    v, m, g, k = v[hit], m[hit][:, None], g[hit][:, None], k[hit][:, None]
+
+    def soft(a):
+        return np.where(a > k, k + (1 - k) * (1 - np.exp(-np.maximum(a - k, 0) / (1 - k))), a)
+
+    f = soft(m)
+    pale = g + (v - g) * np.clip((f - g) / np.maximum(m - g, 1e-6), 0, 1)
+    at[at] = hit
+    o[at] = 0.4 * soft(v) + 0.25 * v * (f / m) + 0.35 * pale
+
+
 def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     """线性 RGB -> sRGB [0,1]。
 
@@ -299,13 +325,15 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
         if p.sat != 1:
             g = luminance(o)[..., None]
             o = g + (o - g) * p.sat
+        if new and not p.clip:
+            _glow(o)
         out[r] = linear_to_srgb(o)
 
     by_rows(third, h)
     return out
 
 
-def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False,
+def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False, clip: bool = False,
                   auto: dict | None = None, jpg_auto: bool = False, **kw) -> tuple[np.ndarray, Params, bool]:
     """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
     auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。
@@ -314,7 +342,7 @@ def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool
     if not raw and not jpg_auto:
         return linear_to_srgb(x), Params(), raw
     p = analyze(x, raw)
-    p.legacy = legacy
+    p.legacy, p.clip = legacy, clip
     if bias is not None:
         p = p + bias.clamp(raw)
     out = render(x, p, raw)

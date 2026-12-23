@@ -190,7 +190,7 @@ def _with_deleted(projects):
 
 def before_new_tone(data: Path, profiles: Path, projects, name: str = "old_tone.json") -> set[int]:
     """「本色」换算法之前就调过、导出过的照片，继续用以前的算法。升级后第一次打开时记一次。
-    old_tone.json：换高光处理；old_jpg.json：JPG 改成默认保持原样。"""
+    old_tone.json：换高光处理；old_jpg.json：JPG 改成默认保持原样；old_glow.json：灯牌的颜色不再直接截掉。"""
     from .exportfiles import write_text
     from .prefs import Profile, list_profiles
     path = data / name
@@ -336,7 +336,7 @@ class ColorLearnJob(Job):
         fixed, bias = pinned(prof, slot, sid)
         if not fixed and self.current is not None and sid in self.E:
             bias = self.current.predict(self.E[sid])
-        seen = replace(p, legacy=self.app.old_tone(sid))       # 用户当时看到的样子
+        seen = replace(p, legacy=self.app.old_tone(sid), clip=self.app.old_glow(sid))       # 用户当时看到的样子
         final = render(x, seen + bias.clamp(raw) if bias else seen, raw)
         if tweak:
             final = apply_ops(final, tweak)

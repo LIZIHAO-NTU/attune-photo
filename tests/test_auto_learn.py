@@ -289,6 +289,33 @@ def test_highlights_reach_white_and_midtones_stay():
     assert np.array_equal(render(jpg, q, False), render(jpg, replace(q, legacy=True), False))
 
 
+def test_bright_signs_keep_shape_and_color():
+    """灯牌：超出屏幕的红、蓝、紫要看得出深浅，颜色不跑偏；白的、普通的颜色和以前调好的照片不变。"""
+    from dataclasses import replace
+    from attune.benshe import MID, render
+    p = Params(sat=1.15)
+    ramp = np.linspace(0.6, 2.0, 64, dtype=np.float32)
+    for color in ((1, .05, .05), (.05, .1, 1), (1, .1, 1)):
+        x = np.tile(ramp[None, :, None] * np.array(color, np.float32), (16, 1, 1))
+        x[:4] = 0                                                             # 夜景里总有黑的地方
+        new, old = render(x, p)[8], render(x, replace(p, clip=True))[8]
+        assert (old.max(-1) > .9999).mean() > .6                                # 以前：几乎一整块截成纯色
+        assert (new.max(-1) > .9999).mean() < (old.max(-1) > .9999).mean()
+        assert np.all(np.diff(new.sum(-1)) > 0) and np.ptp(new.sum(-1)) > 1.1 * np.ptp(old.sum(-1))   # 现在：越亮越浅，深浅分得更开
+    grey = np.repeat(np.tile(np.geomspace(MID / 64, 8, 512, dtype=np.float32), (32, 1))[..., None], 3, 2)
+    calm = np.tile(np.linspace(.01, .3, 512, dtype=np.float32)[None, :, None] * np.array((1, .8, .6), np.float32), (32, 1, 1))
+    assert np.abs(render(grey, p) - render(grey, replace(p, clip=True))).max() < .004
+    assert np.array_equal(render(calm, p), render(calm, replace(p, clip=True)))
+    with _server() as (request, root):
+        pid = _import(request, root)
+        a, b = [i["id"] for i in request("/api/project?id=" + pid)["items"]][:2]
+        request("/api/look/choose", {"project": pid, "shot": a, "style": "本色", "ops": {"exposure": 0.2}})
+        (root / "old_glow.json").unlink()
+        app = App(Config(root, cpu=True), "测试")
+        assert app.old_glow(a) and not app.old_glow(b)
+        app.cat.close()
+
+
 def test_upgrade_keeps_finished_photos_on_the_old_look():
     with _server() as (request, root):
         pid = _import(request, root)

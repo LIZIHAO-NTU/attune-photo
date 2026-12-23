@@ -25,7 +25,7 @@ def auto_ops(x: np.ndarray, done: np.ndarray, p, raw: bool) -> dict:
     from .benshe import Params, render
     from .styles import apply_ops
     k = max(1, round(max(x.shape[:2]) / 500))
-    plain = render(np.ascontiguousarray(x[::k, ::k]), Params(sat=1.15 if raw else 1.0, legacy=p.legacy), raw).reshape(-1, 3)
+    plain = render(np.ascontiguousarray(x[::k, ::k]), Params(sat=1.15 if raw else 1.0, legacy=p.legacy, clip=p.clip), raw).reshape(-1, 3)
     h, w = SAMPLE
     at = np.random.default_rng(0).choice(len(plain), h * w, replace=len(plain) < h * w)
     base, goal = done[::k, ::k].reshape(-1, 3)[at].reshape(h, w, 3).astype(np.float32), _lab(plain[at].reshape(h, w, 3))

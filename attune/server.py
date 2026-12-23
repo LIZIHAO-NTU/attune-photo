@@ -174,6 +174,7 @@ class App:
         from .color_learn import before_new_tone
         self._old_tone = before_new_tone(cfg.data, cfg.profiles, self.projects)
         self._old_jpg = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_jpg.json")
+        self._old_glow = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_glow.json")
         self.jobs = {}
         self._jobs_lock = threading.Lock()
         from . import orient
@@ -204,6 +205,9 @@ class App:
 
     def old_tone(self, sid: int) -> bool:
         return int(sid) in self._old_tone
+
+    def old_glow(self, sid: int) -> bool:
+        return int(sid) in self._old_glow
 
     def keeps_original(self, s) -> bool:
         """默认保持原样的照片：没有 RAW，也不是自己合成的全景、HDR，改规则之前也没调过、导出过。"""
@@ -861,7 +865,7 @@ class App:
             if cached is not None and not auto_only:
                 return cached
         from .benshe import develop, develop_float
-        kw["legacy"] = self.old_tone(sid)
+        kw["legacy"], kw["clip"] = self.old_tone(sid), self.old_glow(sid)
         if int(sid) in self._old_jpg:
             kw["jpg_auto"] = True
         if emb is not None and not fixed:
