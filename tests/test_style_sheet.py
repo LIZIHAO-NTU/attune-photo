@@ -13,6 +13,7 @@ def test_sheet_has_one_cell_per_button_in_order():
     app = App.__new__(App)
     app.base_render = lambda sid, size: base
     app.style_list = lambda: [(s, False) for s in BUILTIN]
+    app.people_in = lambda sid: None
     keep = base.copy()
     im = np.asarray(Image.open(io.BytesIO(app.style_sheet(1))).convert("RGB"), np.float32) / 255
     assert im.shape == (112 * (len(BUILTIN) + 1), 168, 3)
@@ -27,5 +28,6 @@ def test_sheet_of_tall_and_cropped_photo():
     app = App.__new__(App)
     app.base_render = lambda sid, size: np.full((900, 300, 3), 0.5, np.float32)
     app.style_list = lambda: []
+    app.people_in = lambda sid: None
     for c in (None, dict(x=0.2, y=0.2, w=0.3, h=0.1, angle=0)):
         assert Image.open(io.BytesIO(app.style_sheet(1, c))).size == (168, 112)

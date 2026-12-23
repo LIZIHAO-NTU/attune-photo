@@ -187,6 +187,9 @@ def _no_memory(e: Exception) -> bool:
     return isinstance(e, MemoryError) or "Insufficient memory" in str(e)      # OpenCV 报的是它自己的错误
 
 
+WEBP_MAX = 16383                 # WebP 格式本身的上限
+
+
 def write_error(e: Exception) -> str:
     """写文件出错时说人话：为什么、怎么办。认不出的原样给出。"""
     import errno
@@ -244,6 +247,7 @@ class ExportJob(Job):
         self.failed = []             # 读不出来、跳过的照片
         self.kept = 0                # 真的导出了几张
         self.lost = []               # 有蒙版没识别出来的照片
+        self.noisy = []              # 开了 AI 降噪却没降成的照片（模型删了、磁盘满了）
         self.on_done = None          # 导出成功后做的事（学习偏好）
         super().__init__()
 
@@ -278,11 +282,12 @@ class ExportJob(Job):
         protect = not tweak.pop("protect_off", 0)
         # AI 降噪：没算过的这里现算（慢，但导出的一定是降过噪的）
         kw = dict(ai=noise[2], ai_compute=True) if len(noise) > 2 else {}
-        from .benshe import is_merged
-        if row["raw"] or is_merged(row["jpg"]):      # 全程用浮点数算，写文件时才变成 8 位
+        if row["raw"] or Path(row["jpg"]).suffix.lower() in (".tif", ".tiff"):      # 全程用浮点数算，写文件时才变成 8 位
             x = app.base_render(sid, need, cache=False, raw16=True, **kw)
         else:
             x = app.base_render(sid, need, cache=False, **kw)
+        if kw and self._not_denoised(row["raw"]):
+            self.noisy.append(row["stem"])
         aspect = x.shape[1] / x.shape[0]
         if any(noise[:2]):
             x = denoise(x, *noise[:2])
@@ -311,6 +316,11 @@ class ExportJob(Job):
             x = apply_ops(x, tweak)
         x = self._resize(x)
         return self._output_sharpen(x), aspect
+
+    @staticmethod
+    def _not_denoised(raw) -> bool:
+        from . import ai_denoise
+        return bool(raw) and ai_denoise.cached(raw) is None and ai_denoise.supported_path(raw)
 
     def _resize(self, x):
         h, w = x.shape[:2]
@@ -452,6 +462,10 @@ class ExportJob(Job):
                     self.check_cancel()                # 等它渲染的时候点了取消
                     name = self._name(k, r, ov, rec)
                     rate = self.xmp and self.originals == "none"
+                    if self.fmt == "webp" and max(x.shape[:2]) > WEBP_MAX:      # 只跳过这一张，别的照常
+                        self.failed.append(r["stem"])
+                        self.state.update(done=k + 1, webp_wide=True)
+                        continue
                     try:
                         with _reserve(self.out_dir, name, [ext], rate) as (photos, side):
                             outfmt.save(x, photos[0], self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
@@ -495,10 +509,13 @@ class ExportJob(Job):
             if self.failed and not self.kept:
                 if memory:
                     raise MemoryError()
+                if self.state.get("webp_wide"):
+                    raise ValueError(t("WebP 的长边最多 16383 像素。换成 JPEG，或者选小一点的尺寸。"))
                 raise ValueError(t("这些照片都读不出来，请确认原片所在的磁盘已连接"))
             self.state.update(failed=self.failed[:10], failed_total=len(self.failed), saved=self.kept,
                               low_memory=memory)
-            self.state.update(copied=copied, mask_lost=self.lost[:10], mask_lost_total=len(self.lost))
+            self.state.update(copied=copied, mask_lost=self.lost[:10], mask_lost_total=len(self.lost),
+                              noisy=self.noisy[:10], noisy_total=len(self.noisy))
             app.profile.log("export", project=self.pid, n=self.kept, fmt=self.fmt, originals=self.originals,
                             shots=[int(i) for i in sent])
             logged = True

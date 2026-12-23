@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import errno
 import time
 from contextlib import closing
 from pathlib import Path
@@ -49,6 +50,10 @@ def use(app, model: Path | None) -> None:
         importer._emb_cache.clear()
 
 
+def _disk_full(e) -> bool:
+    return isinstance(e, OSError) and (e.errno == errno.ENOSPC or getattr(e, "winerror", None) in (39, 112))
+
+
 class VisionJob(Job):
     """先下载 keys 里的模型（见 models.py），再给还没推荐的项目分析画面。
     download=True：只下载画面分析模型；False：模型已经有了，只分析。"""
@@ -79,7 +84,8 @@ class VisionJob(Job):
             if not self.keys or ("cull" in self.keys and "cull" not in self.state["failed"]):
                 self._analyze()
             if self.state["failed"]:
-                self.state.update(stage=source("出错"), error=t("模型没有下载成功，请检查网络后再试。"))
+                self.state.update(stage=source("出错"), error=t("磁盘空间不够了，模型没有下载成功。") if self.state.get("full")
+                                  else t("模型没有下载成功，请检查网络后再试。"))
             else:
                 self.state["stage"] = source("完成")
         except Cancelled:
@@ -118,6 +124,7 @@ class VisionJob(Job):
             except Exception as e:
                 note(e, "model " + key)
                 self.state["failed"].append(key)
+                self.state["full"] = _disk_full(e)
             before += size[key]
 
     def _analyze(self):

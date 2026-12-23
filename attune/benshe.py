@@ -123,11 +123,8 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
         try:
             ref = srgb_to_linear(np.asarray(load_preview(p, 512), np.float32) / 255)
             yr, yx = luminance(ref), luminance(cv2.resize(x, ref.shape[1::-1], interpolation=cv2.INTER_AREA))
-            m = (yr > 0.02) & (yr < 0.6) & (yx > 1e-4)
-            if m.sum() > 500:
-                # 相机 JPEG 有影调曲线，只在中间调比较，取中位数比值
-                white = float(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
-                x = x * np.float32(white)
+            white = _camera_gain(yr, yx)
+            x = x * np.float32(white)
         except Exception:
             pass
         if sharp:
@@ -148,9 +145,25 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
             from . import orient
             # 我们自己合成的全景 / HDR 存的是没套曲线的「场景亮度」，要像 RAW 一样完整显影；
             # 别处导出的 16 位 TIFF 已经调过色，只叠加调整
-            return orient.apply_array(srgb_to_linear(x), p), is_merged(p)
+            merged, lin = is_merged(p), None
+            if not merged:
+                from . import icc
+                with Image.open(p) as im:
+                    lin = icc.to_linear(x, im.info.get("icc_profile"))
+            return orient.apply_array(srgb_to_linear(x) if lin is None else lin, p), merged
     im = load_preview(p, size)                 # 已经按用户补转的方向转好
     return srgb_to_linear(np.asarray(im, np.float32) / 255), False
+
+
+def _camera_gain(yr: np.ndarray, yx: np.ndarray) -> float:
+    """RAW 要乘多少才和相机直出一样亮。yr：直出的亮度；yx：RAW 的亮度，同样大小。
+    相机的 JPEG 有影调曲线，只在中间调比较，取中位数比值。
+    满画面漆黑、只有一小块亮的（月亮、星空、远处的灯火），中间调的像素很少，也要照样对齐，不然整张会暗一档半。"""
+    for low in (0.02, 0.005):
+        m = (yr > low) & (yr < 0.6) & (yx > 1e-4)
+        if m.sum() > 60:
+            return float(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
+    return 1.0
 
 
 # ---------------------------------------------------------------- 参数

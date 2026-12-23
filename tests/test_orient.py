@@ -22,7 +22,15 @@ def test_points_turn_with_the_photo():
     assert (round(c["x"], 5), c["y"], c["w"], c["h"]) == (0.5, 0.1, 0.3, 0.5)
     back = orient.turn_edit(orient.turn_edit(orient.turn_edit(r, 1), 1), 1)
     assert back["crop"] == e["crop"] and back["masks"][0]["parts"][0]["x1"] == 1.0
-    assert orient.turn_edit(dict(crop=dict(x=0, y=0, w=1, h=0.5, angle=3)), 1)["crop"] is None
+    # 拉直、透视过的也一样：先裁再转，和先转再裁，画面相同
+    import cv2
+    from attune import geometry
+    big = cv2.resize(np.random.default_rng(0).random((12, 18, 3)).astype(np.float32), (300, 200), interpolation=cv2.INTER_LINEAR)
+    for c in (dict(x=.2, y=.25, w=.5, h=.4, angle=4), dict(x=.2, y=.25, w=.5, h=.4, angle=4, pv=12, ph=-5)):
+        for q in (1, 2, 3):
+            a = np.rot90(geometry.apply(big, c), -q)
+            b = geometry.apply(np.ascontiguousarray(np.rot90(big, -q)), orient.turn_edit(dict(crop=c), q)["crop"])
+            assert a.shape == b.shape and np.abs(a - b).max() < 0.02
 
 
 def test_rotate_turns_thumbnails_and_is_remembered():

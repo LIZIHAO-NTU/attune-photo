@@ -335,11 +335,11 @@ def compute(path, progress=None, cancel=None, run=None) -> Path:
 
 def apply(raw, path, strength: float, compute_missing: bool = False) -> bool:
     """把 raw 的马赛克换成「原图和降噪结果按 strength 混合」。没算过又不让算、不支持的相机返回 False，不改。"""
-    if strength <= 0 or not supported(raw) or not ready():
+    if strength <= 0 or not supported(raw):
         return False
-    p = cached(path)
+    p = cached(path)                       # 算过的照样用，哪怕模型后来删掉了
     if p is None:
-        if not compute_missing:
+        if not compute_missing or not ready():
             return False
         p = compute(path)
     try:

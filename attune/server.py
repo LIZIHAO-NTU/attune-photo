@@ -226,19 +226,24 @@ class App:
         from .styles import BUILTIN
         return [(s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
 
-    def style_sheet(self, sid: int, crop: dict | None = None) -> bytes:
+    def style_sheet(self, sid: int, crop: dict | None = None, protect: bool = True) -> bytes:
         """这张照片套上每个风格的小图，从上到下拼成一张，第一格是本色。给风格按钮当背景。"""
         import cv2
         from . import geometry as G
-        from .styles import apply
+        from . import people
         W, H = 168, 112
-        x = G.apply(self.base_render(sid, 1400), crop)
+        base = self.base_render(sid, 1400)
+        x = G.apply(base, crop)
+        a = people.alpha_for(self.people_in(sid), base, crop, x.shape) if protect else None
         h, w = x.shape[:2]
         k = max(W / w, H / h)
-        x = cv2.resize(x, (max(W, round(w * k)), max(H, round(h * k))), interpolation=cv2.INTER_AREA)
-        top, left = (x.shape[0] - H) // 2, (x.shape[1] - W) // 2
-        x = np.ascontiguousarray(x[top:top + H, left:left + W], np.float32)
-        cells = [x] + [apply(x.copy(), s, 1.0) for s, _ in self.style_list()]
+
+        def cell(v):
+            v = cv2.resize(v, (max(W, round(w * k)), max(H, round(h * k))), interpolation=cv2.INTER_AREA)
+            top, left = (v.shape[0] - H) // 2, (v.shape[1] - W) // 2
+            return np.ascontiguousarray(v[top:top + H, left:left + W], np.float32)
+        x, a = cell(x), None if a is None else cell(a)
+        cells = [x] + [people.apply(x.copy(), s, 1.0, a) for s, _ in self.style_list()]
         buf = io.BytesIO()
         Image.fromarray(np.rint(np.clip(np.concatenate(cells), 0, 1) * 255).astype(np.uint8)).save(buf, "JPEG", quality=88)
         return buf.getvalue()
@@ -865,7 +870,7 @@ class App:
                 cached = self._base_cache.get(key)
                 if auto_only and key in self._auto_ops:
                     return self._auto_ops[key]
-            if cached is not None and not auto_only:
+            if cached is not None and cache and not auto_only:     # 导出不用预览的：原片可能刚被别的软件改过
                 return cached
         from .benshe import develop, develop_float
         kw["legacy"], kw["clip"] = self.old_tone(sid), self.old_glow(sid)
@@ -1737,7 +1742,7 @@ def make_handler(app: App):
                 if u.path.startswith("/styles/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
-                    return self._send(200, app.style_sheet(int(u.path.split("/")[2]), c), "image/jpeg", no_cache=True)
+                    return self._send(200, app.style_sheet(int(u.path.split("/")[2]), c, "po" not in q), "image/jpeg", no_cache=True)
                 if u.path.startswith("/look/"):
                     from . import geometry as G
                     sid = int(u.path.split("/")[2])

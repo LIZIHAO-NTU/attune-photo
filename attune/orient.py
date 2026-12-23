@@ -131,11 +131,9 @@ def turn_edit(edit: dict, q: int) -> dict:
                      for s in e["heal"]]
     c = e.get("crop")
     if c:
-        if abs(c.get("angle", 0)) < 0.01 and not c.get("pv") and not c.get("ph"):
-            x, y, w, h = c["x"], c["y"], c["w"], c["h"]
-            for _ in range(q):
-                x, y, w, h = 1 - y - h, x, h, w
-            e["crop"] = dict(c, x=round(x, 5), y=round(y, 5), w=round(w, 5), h=round(h, 5))
-        else:
-            e["crop"] = None                          # 拉直、透视和 90° 叠在一起换算不准，清掉重裁
+        x, y, w, h, pv, ph = c["x"], c["y"], c["w"], c["h"], c.get("pv", 0), c.get("ph", 0)
+        for _ in range(q):                            # 拉直的角度不变；竖直、水平透视换过来
+            x, y, w, h, pv, ph = 1 - y - h, x, h, w, ph, -pv
+        e["crop"] = dict({k: v for k, v in c.items() if k not in ("pv", "ph")}, x=round(x, 5), y=round(y, 5),
+                         w=round(w, 5), h=round(h, 5), **{k: v for k, v in (("pv", pv), ("ph", ph)) if v})
     return e
