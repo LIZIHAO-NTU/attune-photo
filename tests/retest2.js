@@ -586,6 +586,18 @@ function cases() {
       key('r'); key('r'); assert.equal(E.tool, 'tone');
       key('?'); assert.ok(dialog); key('Escape'); assert.ok(!dialog);
     },
+    async a_new_mask_never_hides_the_photo() {
+      P = project(); render(); cards(); window.STY = styles; key('g'); await tick();
+      localStorage.setItem('movc', 4); MOVI = null;
+      assert.equal(movColor(), MOVC[0], '以前记下的黑白显示不再沿用');
+      E.tool = 'mask'; maskNew('brush'); E.mt = 'token';
+      while (movColor() !== 'bw') movNext();
+      assert.equal(+localStorage.getItem('movc'), 0);
+      maskOverlay(); assert.equal(E.mou, '', '一笔没涂，黑白显示不盖住照片');
+      curP().strokes.push({e: 0, r: .04, h: .4, f: 1, a: 0, p: [.5, .5]});
+      maskOverlay(); assert.ok(E.mou, '涂过以后照常显示');
+      maskNew('brush'); assert.equal(movColor(), MOVC[0], '新建选区回到红色');
+    },
     async numeric_export_size_and_fields() {
       await exporting();
       xSet('size', 2400);

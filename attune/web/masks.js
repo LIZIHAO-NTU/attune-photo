@@ -43,11 +43,16 @@ async function maskCheck(){const e=E,key=shapeOf();if(!e.m.length||!e.mt||e.mck=
  let r;try{r=await api('/api/mask/check',{shot:e.id,token:e.mt,t:noiseOps(e)})}catch{return}
  if(E!==e||!r.parts)return;e.mc={};for(const p of r.parts)e.mc[p.part]=p;if(e.tool==='mask'&&!MDRAG)edPanel()}
 // 选区叠加色：拍红墙、红花时红色看不清，可以换成绿、蓝、白（Shift+O），记在本机
+// 后三种会盖住照片，只在看当前选区时临时用：不记，新建选区时回到红色，不然一点画笔照片就没了
 // 选区显示方式；后三种：黑白（选中是白、其余黑），只看选中（其余盖黑 / 盖白：暗调、夜景用白底看得清）
 const MOVC=['#f03c32','#2ed06e','#3c8cff','#ffffff','bw','only','onlyw'];
 const MOVSW={bw:'linear-gradient(90deg,#000 50%,#fff 50%)',only:'linear-gradient(90deg,#000 50%,transparent 50%)',onlyw:'linear-gradient(90deg,#fff 50%,transparent 50%)'};
-function movColor(){return MOVC[(+localStorage.getItem('movc')||0)%MOVC.length]}
-function movNext(){localStorage.setItem('movc',((+localStorage.getItem('movc')||0)+1)%MOVC.length);const o=$('#mov');if(o)movStyle(o);if(E&&E.tool==='mask')edPanel()}
+const MOVN=4;let MOVI=null;
+function movIdx(){if(MOVI===null){const k=+localStorage.getItem('movc')||0;MOVI=k<MOVN?k:0}return MOVI}
+function movColor(){return MOVC[movIdx()]}
+function movNext(){MOVI=(movIdx()+1)%MOVC.length;localStorage.setItem('movc',MOVI<MOVN?MOVI:0);maskOverlay();if(E&&E.tool==='mask')edPanel()}
+// 还什么都没选：没涂过的画笔、没点过颜色的颜色范围
+const noPick=m=>m.parts.every(p=>isStroke(p)?!p.strokes.length:p.kind==='color'&&!p.colors.length)
 // 按显示方式设置选区层（和它下面的黑底）
 function movStyle(o,u){const c=movColor(),bw=c==='bw',only=c==='only'||c==='onlyw';let bk=$('#mbk');
  if(!bk){bk=document.createElement('div');bk.id='mbk';o.parentNode.insertBefore(bk,o)}
@@ -56,7 +61,7 @@ function movStyle(o,u){const c=movColor(),bw=c==='bw',only=c==='only'||c==='only
  const url=u||o.dataset.u;if(u)o.dataset.u=u;if(!url)return;
  o.style.maskImage=o.style.webkitMaskImage=only?`linear-gradient(#000,#000),url("${url}")`:`url("${url}")`;
  o.style.maskComposite=only?'exclude':'';o.style.webkitMaskComposite=only?'xor':''}
-function maskOverlay(){const o=$('#mov');if(!o||!E)return;const m=curM(),on=E.tool==='mask'&&E.ov&&m&&m.parts.length&&E.mt;
+function maskOverlay(){const o=$('#mov');if(!o||!E)return;const m=curM(),on=E.tool==='mask'&&E.ov&&m&&m.parts.length&&E.mt&&!(movIdx()>=MOVN&&noPick(m));
  maskHandles();if(!on){o.style.display='none';movStyle(o);E.mou='';return}
  const n=noiseOps(E),u=`/mask/${E.id}?m=${E.mt}&k=${enc(m.id)}`+(Object.keys(n).length?'&t='+enc(JSON.stringify(n)):'')+geoQ();if(E.mou===u){o.style.display='block';movStyle(o);mcanClear();return}
  E.mou=u;const im=new Image();im.onload=()=>{if(!E||E.mou!==u)return;o.style.display='block';movStyle(o,u);mcanClear()};im.src=u}
@@ -73,7 +78,7 @@ function maskDone(){commit();edPanel();changed()}
 function maskNew(kind,ops={},over={}){if(E.m.length>=20)return modal(`<p>${t("一张照片最多 20 个蒙版。")}</p>`);
  const p=Object.assign(newPart(kind),over),m={id:uid(),name:'',on:true,invert:false,amount:1,ops:{...ops},parts:[p]};
  E.m.push(m);E.mk=m.id;partPick(p,!Object.keys(ops).length);maskDone()}
-function partPick(p,fresh){E.mp=p.id;E.madd='';E.mdraw=fresh&&(p.kind==='linear'||p.kind==='radial')?p.id:'';BR.e=0;E.ov=fresh?true:E.ov}
+function partPick(p,fresh){E.mp=p.id;E.madd='';E.mdraw=fresh&&(p.kind==='linear'||p.kind==='radial')?p.id:'';BR.e=0;if(fresh){E.ov=true;if(movIdx()>=MOVN)MOVI=null}}
 function maskAdd(kind){const m=curM();if(!m)return maskNew(kind);if(m.parts.length>=20)return modal(`<p>${t("一个蒙版最多 20 个部分。")}</p>`);
  const p=newPart(kind,E.madd||'add');m.parts.push(p);partPick(p,true);maskDone()}
 function maskPick(id){E.mk=E.mk===id?'':id;const m=curM();E.mp=m&&m.parts.length?m.parts[m.parts.length-1].id:'';E.madd='';E.mdraw='';edPanel();maskAfter()}
