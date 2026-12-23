@@ -8,11 +8,33 @@
 
 It helps you pick the best few out of the hundreds of shots from one outing, grades them to look the way the scene looked to you, and gradually learns **your own** taste from what you keep, remove and tweak. It never gives photos a universal "beauty score" and never decides for you what looks good.
 
-> **Current version: 0.2 beta (Windows 10 / 11)**
-> Download: [release page](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1) · How to test and send feedback: [tester guide](TESTING.md) (Chinese)
+> **Current version: 0.2 beta**
+> Windows 10 / 11: [download](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1) · Mac (M1 or later, macOS 14 or later): [early test build](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.1-mac1), not yet tried on a real Mac
+> How to test and send feedback: [tester guide](TESTING.md) (Chinese)
 > This is an early version built by one person, so rough edges are certain. Please tell us about them.
 
+<img src="assets/screenshots/edit.en.jpg" alt="The Edit page with the default Faithful look, histogram and styles">
+
 ## Three steps: Cull → Edit → Export
+
+**Cull**
+- Pick a folder; bursts and similar scenes are grouped, with one pick per group and the reason for it.
+- Missed focus, camera shake and blown highlights are flagged, never deleted.
+- Every keep and remove is recorded, so the picks gradually move closer to your eye.
+
+**Edit**
+- The default "Faithful" look restores what you saw. It is not a filter, and what it changed is shown on the sliders, so you can carry on from there.
+- 14 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
+- RAW files leave the most room for editing. JPG and HEIC work too, but AI denoise, lens correction and learning your editing taste are RAW only for now.
+
+<img src="assets/screenshots/compare.en.jpg" alt="Side-by-side compare: straight from the camera on the left, the Vivid Landscape style on the right">
+
+**Export**
+- JPEG, 16-bit TIFF, PNG, WebP and AVIF, **never with location data**.
+- Originals and Lightroom-readable `.xmp` files can be copied alongside.
+
+<details>
+<summary><b>All features</b></summary>
 
 **Cull**
 - Pick a folder of photos, or drag photos into the window, to create a project; bursts and similar scenes are grouped.
@@ -23,7 +45,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 
 **Edit**
 - Default "Faithful" look: anchored to the camera's metering, it restores what you saw, recovers highlights and keeps night scenes dark. It is not a filter. What it changed is shown on the sliders, so you can carry on from there.
-- Once you have exported enough photos, the app asks whether Faithful should learn your editing taste. The result is used only if it gets closer to your own edits, and photos you have already edited do not change.
+- Once you have exported enough photos, the app asks whether Faithful should learn your editing taste (from RAW files only for now). The result is used only if it gets closer to your own edits, and photos you have already edited do not change.
 - 14 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
 - The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), defringe.
 - Masks: sky detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
@@ -38,12 +60,20 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 
 Also: nine-photo sets, shoot review, a composition quiz, separate profiles for each person on one computer, Chinese and English interface, film / dark / light themes. Spot removal, panorama, HDR, focus stacking and content fill are experimental and hidden by default; tick "Show experimental features" to try them.
 
+</details>
+
+## Testers we are looking for
+
+- People who shoot RAW on **Canon, Sony, Fujifilm, Panasonic** or other brands: the developer only has a Nikon, so nothing else has been tested.
+- People with a **modest computer**: a thin laptop, no dedicated graphics card, 8 GB of memory.
+- People with an **M-series Mac**: whether the app opens and can read your photos is what we most want to know.
+
 ## Principles
 
 1. **No beauty scores, only your taste.** It learns what you keep and how you grade, nothing more.
 2. **Originals are never touched.** Nothing is deleted, changed or moved, and nothing is exported into the originals folder.
 3. **Your photos stay on your computer.** No login, no uploads; no background scanning of your library, only the folders you import; GPS is never read.
-4. **The app never goes online by itself.** Large components (image analysis model about 427 MB, AI denoise model, lens database) are not in the installer; they download only when you click, and are checked against a checksum.
+4. **The app never goes online by itself.** Large components (image analysis model about 427 MB, AI denoise model, lens database) are not in the installer; they download only when you click. The two models are checked against a checksum; the lens database is checked to be readable.
 5. **A feature that doesn't work well is better left out.**
 
 ## Install
@@ -52,7 +82,9 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 2. It isn't code-signed yet, so Windows may say it protected your PC: click "More info → Run anyway".
 3. On first launch, choose the interface language, then click "Download" for the image analysis model (about 427 MB, needed for automatic culling; downloaded once).
 
-With a DirectX 12 graphics card the app uses the GPU automatically; otherwise it falls back to the CPU. Nothing to set up. To upgrade from 0.1, just install over it; your projects and learned preferences are kept. An early macOS test build (Apple silicon) is on the [releases page](https://github.com/LIZIHAO-NTU/attune-photo/releases).
+The model is hosted on GitHub too. If it won't download, ask the person who invited you for the offline Windows test package, which already includes it.
+
+With a DirectX 12 graphics card the app uses the GPU automatically; otherwise it falls back to the CPU. Nothing to set up. To upgrade from 0.1, just install over it; your projects and learned preferences are kept. For Mac installation, see the [tester guide](TESTING.md) (Chinese).
 
 ## Feedback
 
@@ -71,7 +103,7 @@ python tests/run.py                    # tests
 - Windows packaging: [packaging/windows/README.md](packaging/windows/README.md).
 - To contribute, please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-The repository does not and never will contain user photos or anything derived from them (thumbnails, features, labels, report images).
+Apart from the screenshots in this README (photos the author took and chose to make public), the repository does not and never will contain user photos or anything derived from them (thumbnails, features, labels, report images).
 
 ## Trademarks
 

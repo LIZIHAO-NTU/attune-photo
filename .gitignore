@@ -31,3 +31,5 @@ dist/
 
 # 例外：仓库自带、可以公开的测试素材（必须是程序生成或 CC0）
 !tests/assets/**
+# 例外：README 的界面截图，只用作者本人选定公开的照片
+!assets/screenshots/*.jpg
