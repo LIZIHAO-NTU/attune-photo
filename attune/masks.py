@@ -136,9 +136,9 @@ def paint(strokes, H: int, W: int, lab=None) -> np.ndarray:
             for i in range(max(1, len(seg) - 1)):
                 cv2.line(pw, tuple(seg[i, 0]), tuple(seg[i + 1, 0]), int(max(1, round(w[min(i, len(w) - 1)] * 255))), 1, cv2.LINE_8, 3)
             path[pw > 0] = 0
-            d, lab = cv2.distanceTransformWithLabels(path, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+            d, nearest = cv2.distanceTransformWithLabels(path, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
             near = pw[path == 0].astype(np.float32) / 255          # 零像素按行优先编号，从 1 开始
-            rr = r * near[lab - 1][pad:-pad, pad:-pad]
+            rr = r * near[nearest - 1][pad:-pad, pad:-pad]
             d = d[pad:-pad, pad:-pad]
             t = _smooth((rr - d) / np.maximum(1.0, rr * (1 - s["h"])))
         else:

@@ -147,11 +147,11 @@ def _old_basic(x, o):
         x = _along(x, f, even)
     if "curve" in o:                                               # [[x, y], ...] 0..1
         lut = curve_lut(o["curve"])
-        x = lut[np.clip(np.rint(np.clip(x, 0, 1) * 1023), 0, 1023).astype(np.int32)]
+        x = np.interp(np.clip(x, 0, 1) * 1023, np.arange(1024), lut)
     for ch, key in enumerate(("curve_r", "curve_g", "curve_b")):
         if key in o:
             lut = curve_lut(o[key])
-            x[..., ch] = lut[np.rint(np.clip(x[..., ch], 0, 1) * 1023).astype(np.int32)]
+            x[..., ch] = np.interp(np.clip(x[..., ch], 0, 1) * 1023, np.arange(1024), lut)
     np.clip(x, 0, 1, out=x)
     if "saturation" in o or "vibrance" in o:
         h, v, s = _hsv(x)[..., 0], o.get("vibrance", 0), _hsv(x)[..., 1]

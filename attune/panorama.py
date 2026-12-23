@@ -246,7 +246,7 @@ def _stitch(images, to8, H, W, crop, progress, fill=False):
     if crop and fill:
         x = fill_blank(x, have)
     elif crop:
-        x = crop_blank(x)
+        x = crop_blank(x, have)
     # 合理的全景至少比单张宽（或高）一些，面积也不会超过所有照片加起来太多；
     # 不是这样多半是对齐错了（例如其实是变焦、重新构图的几张），宁可说做不了，也不给一张扭曲的图
     h, w = x.shape[:2]
@@ -256,13 +256,13 @@ def _stitch(images, to8, H, W, crop, progress, fill=False):
     return x, len(idx)
 
 
-def crop_blank(x: np.ndarray) -> np.ndarray:
-    """裁掉四周没有画面的黑边（和 Lightroom 的「自动裁剪」一样）。"""
-    valid = (x.max(-1) > 1e-4).astype(np.uint8)
+def crop_blank(x: np.ndarray, have: np.ndarray | None = None) -> np.ndarray:
+    """裁掉四周没有画面的黑边（和 Lightroom 的「自动裁剪」一样）。have：哪里真的拍到了，纯黑的剪影不算空白。"""
+    valid = (x.max(-1) > 1e-4 if have is None else have).astype(np.float32)
     s = min(1.0, 600 / max(valid.shape))
     small = cv2.resize(valid, (max(1, round(valid.shape[1] * s)), max(1, round(valid.shape[0] * s))),
-                       interpolation=cv2.INTER_NEAREST)
-    small = cv2.erode(small, np.ones((3, 3), np.uint8))       # 边上一圈常有半透明的接缝，留点余量
+                       interpolation=cv2.INTER_AREA)          # 缩小前的每个像素都有画面才算有，一像素宽的黑边也不漏
+    small = cv2.erode((small > 0.999).astype(np.uint8), np.ones((3, 3), np.uint8))       # 边上一圈常有半透明的接缝，留点余量
     rx, ry, rw, rh = _inner_rect(small > 0)
     if rw * rh < 0.2 * small.size:
         return x
@@ -316,7 +316,7 @@ def fill_blank(x: np.ndarray, have: np.ndarray) -> np.ndarray:
     if not hole.any():
         return x
     if hole.mean() > FILL_MOST:
-        return crop_blank(x * have[..., None])
+        return crop_blank(x * have[..., None], have)
     h, w = hole.shape
     # 分块补：整张一起补要缩得很小才算得动，沿边的细条会缩没；分块后每块几乎不用缩。
     # 挨得近的碎块先连成一片，每片连同四周一圈来源一起算

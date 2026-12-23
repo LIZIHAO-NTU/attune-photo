@@ -24,6 +24,7 @@ def test_points_turn_with_the_photo():
     assert back["crop"] == e["crop"] and back["masks"][0]["parts"][0]["x1"] == 1.0
     # 拉直、透视过的也一样：先裁再转，和先转再裁，画面相同
     import cv2
+    import numpy as np
     from attune import geometry
     big = cv2.resize(np.random.default_rng(0).random((12, 18, 3)).astype(np.float32), (300, 200), interpolation=cv2.INTER_LINEAR)
     for c in (dict(x=.2, y=.25, w=.5, h=.4, angle=4), dict(x=.2, y=.25, w=.5, h=.4, angle=4, pv=12, ph=-5)):

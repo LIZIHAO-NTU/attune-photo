@@ -129,6 +129,16 @@ def merge(frames: list[np.ndarray], gains: list[float] | None = None) -> tuple[n
     ref_lin = frames[ref] / np.float32(g[ref])
     ref_y = cv2.GaussianBlur(ref_lin.mean(-1), (0, 0), 2)
     ref_ok = (frames[ref].max(-1) < CLIP * clip[ref]) & (frames[ref].max(-1) > 0.01 * clip[ref])
+    # 正常那张过曝、别的张却明明是暗的：反光、浪花、车灯动过了。只用正常那张，免得合成一个空心的圈。
+    # 要周围几个像素都暗才算，天边、屋檐差一两个像素没对齐的不算
+    lit = CLIP * clip[ref]
+    ref_hot, moved = frames[ref].max(-1) > lit, np.zeros(frames[0].shape[:2], np.uint8)
+    for i, x in enumerate(frames):
+        if i != ref:
+            y = x.max(-1)
+            y = np.where(y > CLIP * clip[i], np.float32(1e6), y / np.float32(g[i]))
+            moved |= (ref_hot & (cv2.dilate(y, np.ones((6 * small + 1,) * 2, np.uint8)) < 0.4 * lit / g[ref])).astype(np.uint8)
+    moved = cv2.dilate(moved, np.ones((8 * small + 1,) * 2, np.uint8)).astype(bool)
     for i, x in enumerate(frames):
         m = x.max(-1) / clip[i]
         # 快过曝的地方权重降到 0（往外扩一点，免得过曝边缘带颜色），太暗的地方也少用
@@ -144,6 +154,7 @@ def merge(frames: list[np.ndarray], gains: list[float] | None = None) -> tuple[n
             d = np.abs(np.log2((cv2.GaussianBlur(lin.mean(-1), (0, 0), 2) + 1e-4) / (ref_y + 1e-4)))
             ghost = cv2.dilate(((d > 0.5) & ref_ok).astype(np.uint8), np.ones((4 * small + 1,) * 2, np.uint8)).astype(bool)
             w[ghost] = 0
+        w[moved] = np.float32(g[i]) if i == ref else 0
         w = cv2.GaussianBlur(w, (0, 0), small)
         acc += lin * w[..., None]
         wsum += w

@@ -238,9 +238,23 @@ def _dehaze(x, amount: float):
         _by_rows(x, fog)
         return out
     t = 1 - 0.9 * amount * cv2.erode((small / np.maximum(A, 1e-3)).min(-1), np.ones((9, 9), np.uint8))
-    t = cv2.resize(cv2.GaussianBlur(t, (0, 0), 3), (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+    # 引导滤波：让雾的浓度跟着画面的边缘走，不然天空和山、树、船交界的地方会有一圈白边
+    def box(v):
+        return cv2.blur(v, (33, 33))
+    g = _luma(small).astype(np.float32)
+    t = t.astype(np.float32)
+    mg, mt = box(g), box(t)
+    a = (box(g * t) - mg * mt) / (box(g * g) - mg * mg + 1e-3)
+    b = mt - a * mg
+    a, b = (cv2.resize(box(v), (w, h), interpolation=cv2.INTER_LINEAR) for v in (a, b))
+    L = _luma_rows(x)
     out = np.empty_like(x)
-    _by_rows(x, lambda rows: np.clip((x[rows] - A) / np.maximum(t[rows], 0.25) + A, 0, 1, out=out[rows]))
+
+    def clear(rows):
+        k = np.clip(a[rows] * L[rows] + b[rows], 0.4, 1)[..., None]
+        np.clip((x[rows] - A) / k + A, 0, 1, out=out[rows])
+
+    _by_rows(x, clear)
     return out
 
 
@@ -550,7 +564,7 @@ def _curves(o):
     for ch, key in enumerate(("curve_r", "curve_g", "curve_b")):
         if key in o:
             lut = curve_lut(o[key])
-            channels[ch] = lut if base is None else lut[np.rint(base * 1023).astype(np.int32)]
+            channels[ch] = lut if base is None else np.interp(base * 1023, np.arange(1024), lut).astype(np.float32)
     if base is not None:
         if not channels:
             return {None: base}
@@ -640,9 +654,12 @@ def _basic(x, o, whole=None):
         np.clip(y, 0, 1, out=y)
         for ch, lut in curves.items():
             a = y if ch is None else y[..., ch]
-            a *= 1023
-            np.rint(a, out=a)
-            a[:] = lut[a.astype(np.int32)]
+            a *= 1023                        # 表项之间按比例取，不然平滑的天空会断成一级一级的
+            i = np.minimum(a.astype(np.int32), 1022)
+            a -= i
+            low = lut[i]
+            a *= lut[i + 1] - low
+            a += low
         if y is not block:
             block[:] = y
 
