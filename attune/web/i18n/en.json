@@ -1357,5 +1357,14 @@
   "粘贴调整": "Paste settings",
   "重置这张": "Reset this photo",
   "导出这张": "Export this one",
-  "不导出这张": "Don't export this one"
+  "不导出这张": "Don't export this one",
+  "里面有 RAW，也有 JPG，要导入哪些？": "There are both RAW and JPG files. What should we import?",
+  "导入哪些格式": "Formats to import",
+  "都导入": "Both",
+  "{n} 张，同名的 RAW 和 JPG 算一张": "{n} photos (a RAW and JPG with the same name count as one)",
+  "只导入 RAW": "RAW only",
+  "只导入 JPG": "JPG only",
+  "只导入 JPG 等图片": "JPG and other images only",
+  "正在看里面有哪些格式…": "Checking file formats…",
+  "{n} 张": "{n} photos"
 }

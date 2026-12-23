@@ -454,3 +454,4 @@ input.sw:disabled{opacity:.45;cursor:default}
 :lang(en) .roll .meta{width:clamp(190px,21vw,310px)}
 @media(max-width:700px){.pcols{grid-template-columns:1fr;gap:12px}.pcat{flex-direction:row}}
 #xpdel[hidden]{display:none}
+#impK:not(:empty){margin:16px 0 14px}

@@ -14,9 +14,9 @@ from pathlib import Path, PureWindowsPath
 from .i18n import source, t
 from .catalog import Catalog
 from .embed import Embedder, extract
-from .imageio import IMG_EXT
+from .imageio import IMG_EXT, JPG_EXT, RAW_EXT
 from .jobs import Cancelled, Job
-from .scan import scan
+from .scan import _shot_key, collect, scan
 
 _emb_lock = threading.Lock()
 _emb_cache: dict = {}
@@ -50,7 +50,11 @@ def check_folder(path: str) -> Path:
     return p
 
 
-def check_items(items) -> list[tuple[Path, frozenset | None]]:
+def _kind(p: Path) -> str:
+    return "raw" if p.suffix.lower() in RAW_EXT else "jpg"
+
+
+def check_items(items, kind: str | None = None) -> list[tuple[Path, frozenset | None]]:
     """拖进来的一批文件和文件夹 → 要扫描的单元：(文件夹, None) 扫整个文件夹；(文件夹, 文件名主干) 只扫这一层里这些照片。
 
     拖进来一张照片时，同一文件夹里同名的 RAW / XMP 也算同一次拍摄，一起导入。"""
@@ -64,6 +68,8 @@ def check_items(items) -> list[tuple[Path, frozenset | None]]:
         elif p.is_file():
             if p.suffix.lower() not in IMG_EXT | {".xmp"}:     # 同名的 .txt 不能把旁边的照片带进来
                 continue
+            if kind and _kind(p) != kind:                      # 只要 RAW（或只要 JPG）：没拖进来的同名文件不能被带进来
+                continue
             files.setdefault(p.parent, set()).add(p.stem.lower())
         else:
             raise ValueError(t("找不到这个文件：{name}", name=p.name))
@@ -76,14 +82,35 @@ def check_items(items) -> list[tuple[Path, frozenset | None]]:
     return units
 
 
+def formats(folder: str | None, items=None) -> dict:
+    """导入前看一眼里面有哪些格式：RAW 几张、其他图片几张、同名的合起来一共几张。只看文件名，不打开照片。"""
+    raw, jpg, other = set(), set(), False
+    if items:
+        check_items(items)
+    paths = [Path(x.strip().strip('"')).expanduser() for x in items] if items else [check_folder(folder or "")]
+    for p in paths:
+        if p.is_dir():
+            for k, v in collect(p).items():
+                if "raw" in v:
+                    raw.add(k)
+                if "jpg" in v:
+                    jpg.add(k)
+                    other = other or v["jpg"].suffix.lower() not in JPG_EXT
+        elif p.suffix.lower() in IMG_EXT:
+            (raw if _kind(p) == "raw" else jpg).add(_shot_key(p))
+            other = other or p.suffix.lower() not in RAW_EXT | JPG_EXT
+    return dict(raw=len(raw), jpg=len(jpg), all=len(raw | jpg), other=other)
+
+
 class ImportJob(Job):
     """后台导入任务。界面轮询 state 看进度。"""
 
     def __init__(self, app, folder: str | None = None, by_shoot_date: bool = False, into: str | None = None,
-                 items: list[str] | None = None, name: str | None = None):
+                 items: list[str] | None = None, name: str | None = None, kind: str | None = None):
         from .server import job_app
         self.app = job_app(app)
-        self.units = check_items(items) if items else [(check_folder(folder or ""), None)]
+        self.kind = kind if kind in ("raw", "jpg") else None      # 只导入 RAW / 只导入 JPG；None 都导入
+        self.units = check_items(items, self.kind) if items else [(check_folder(folder or ""), None)]
         self.folder = self.units[0][0]
         self.name = (name or "").strip()[:80] or None      # 用户填的项目名；不填就按导入日期命名
         self.by_shoot_date = by_shoot_date
@@ -100,6 +127,16 @@ class ImportJob(Job):
             name = path.name.encode("utf-8", "replace").decode("utf-8")
             skipped = [*skipped, dict(file=name, why=why)]
         self.state.update(skipped=skipped, skipped_total=self.state["skipped_total"] + 1)
+
+    def _not_there(self, cat, keys: list[str]) -> list[str]:
+        """同一张照片可能以「只要 RAW」「都要」两种方式记过两条。项目里已经有其中一条，就不再加另一条。"""
+        def rows(where, args):
+            return cat.db.execute(f"SELECT id, key, folder, stem FROM shots WHERE {where}", args).fetchall()
+
+        ids = json.dumps(self.app.projects.get(self.into).get("shots", []))
+        have = {(r["folder"], r["stem"].lower()): r["id"] for r in rows("id IN (SELECT value FROM json_each(?))", (ids,))}
+        return [r["key"] for r in rows("key IN (SELECT value FROM json_each(?))", (json.dumps(keys),))
+                if have.get((r["folder"], r["stem"].lower()), r["id"]) == r["id"]]
 
     def _check_there(self):
         """读到一半硬盘断开时，剩下的照片都会「读不出来」。这不是照片坏了，也不该留下一个残缺的项目。"""
@@ -119,9 +156,11 @@ class ImportJob(Job):
                 for root, stems in self.units:
                     only = (lambda p, s=stems: p.stem.lower() not in s) if stems else (lambda p: False)
                     scan(cat, root, "import", tag_of=lambda p, r=root: f"导入:{r}", log=lambda *a: None,
-                         skip=only, recursive=stems is None, on_skip=self._skip, readable_keys=keys,
+                         skip=only, recursive=stems is None, on_skip=self._skip, readable_keys=keys, kind=self.kind,
                          progress=lambda d, t: self.tick(done=d, total=t))
                 self._check_there()
+                if self.into:
+                    keys = self._not_there(cat, keys)
                 # 只选本次读得出的照片，目录里的旧记录可能已经读不出来。
                 where, args = "s.key IN (SELECT value FROM json_each(?))", (json.dumps(keys),)
                 if auto_cull and keys:

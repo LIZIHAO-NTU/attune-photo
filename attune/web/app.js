@@ -411,21 +411,32 @@ const UPICON=`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke
 const impBase=s=>s.replace(/[\\/]+$/,'').split(/[\\/]/).pop();
 function impFrame(){const what=IMPI?(IMPI.length===1?esc(impBase(IMPI[0])):t("{name} 等 {n} 项",{name:esc(impBase(IMPI[0])),n:IMPI.length})):IMPF?esc(impBase(IMPF)):'';
  return `${UPICON}<div class="what">${what?`<b>${what}</b>`:t("把照片或文件夹拖到这里")}</div>${IMPI?'':`<button id="impPick" onclick="impPick()">${IMPF?t("换一个…"):t("选择文件夹…")}</button>`}`}
+// 放进来以后马上看一眼格式：RAW 和 JPG 都有才问要哪种，只有一种就什么都不显示
+let IMPQ=null,IMPM=null;
+function impCheck(){IMPM=null;$('#impK').innerHTML='';if(!IMPI&&!IMPF){IMPQ=null;return}
+ const q=IMPQ=api('/api/import/check',IMPI?{items:IMPI}:{folder:IMPF}).then(r=>{if(IMPQ!==q)return;IMPQ=null;if(r.error||!r.raw||!r.jpg||!$('#impK'))return;IMPM=r;
+  const row=(v,n,s)=>`<label><input type="radio" name="impk" value="${v}" ${v?'':'checked'}><span class="ot"><b>${n}</b><small>${s}</small></span></label>`,k=n=>t("{n} 张",{n});
+  $('#impK').innerHTML=`<span class="fl">${t("里面有 RAW，也有 JPG，要导入哪些？")}</span><div class="opt" role="radiogroup" aria-label="${t("导入哪些格式")}">${row('',t("都导入"),r.all<r.raw+r.jpg?t("{n} 张，同名的 RAW 和 JPG 算一张",{n:r.all}):k(r.all))}${row('raw',t("只导入 RAW"),k(r.raw))}${row('jpg',r.other?t("只导入 JPG 等图片"):t("只导入 JPG"),k(r.jpg))}</div>`})}
 async function impOpen(into,items){const back=dialogOpener(),was=MODAL,page=PAGE,r=await api('/api/projects');if(MODAL!==was||PAGE!==page)return;if(r.error)return toast(r.error);const list=r.projects;IMPI=items&&items.length?items:null;IMPF='';
- DZ.imp={take:paths=>{IMPI=paths;IMPF='';$('#impF').innerHTML=impFrame()}};
+ IMPQ=IMPM=null;
+ DZ.imp={take:paths=>{IMPI=paths;IMPF='';$('#impF').innerHTML=impFrame();impCheck()}};
  showM(`<div class="dlg"><h2>${t("放进新的一卷")}</h2>
  <div class="reel"><div class="frame" id="impF" data-dz="imp">${impFrame()}</div></div>
+  <div id="impK"></div>
  <div class="g2"><label><span class="fl">${t("导入到")}</span><select id="impI" class="fi" onchange="$('#impNp').hidden=!!this.value"><option value="">${t("新项目")}</option>${list.map(p=>`<option value="${esc(p.id)}" ${p.id===into?'selected':''}>${esc(p.name)}${t("（{n} 张）",{n:p.n})}</option>`).join('')}</select></label>
  <label id="impNp" ${into?'hidden':''}><span class="fl">${t("项目名")}</span><input id="impN" class="fi" maxlength="80" placeholder="${esc(todayName())}"></label></div>
  <p id="impMsg" class="mut small"></p>
- <div class="mfoot"><button class="ghost" onclick="closeM()">${t("取消")}</button><button id="impB" class="primary" onclick="impGo()">${t("开始导入")}</button></div></div>`,IMPI?'#impN':'#impPick',back)}
+ <div class="mfoot"><button class="ghost" onclick="closeM()">${t("取消")}</button><button id="impB" class="primary" onclick="impGo()">${t("开始导入")}</button></div></div>`,IMPI?'#impN':'#impPick',back);if(IMPI)impCheck()}
 async function impPick(){const b=$('#impPick'),current=modalCurrent();b.disabled=true;
  const r=await api('/api/pickdir',{start:IMPF,purpose:'import'});if(!current())return;$('#impMsg').textContent='';
- if(r.error){b.disabled=false;$('#impMsg').textContent=r.error;return}if(r.path)IMPF=r.path;$('#impF').innerHTML=impFrame()}
+ if(r.error){b.disabled=false;$('#impMsg').textContent=r.error;return}if(r.path)IMPF=r.path;$('#impF').innerHTML=impFrame();if(r.path)impCheck()}
 async function impGo(){const current=modalCurrent(),into=$('#impI').value,name=into?'':(($('#impN')||{}).value||'').trim();
  const body=IMPI?{items:IMPI}:{folder:IMPF};
  if(!IMPI&&!body.folder){$('#impMsg').textContent=t("先选一个照片文件夹");return}
  const b=$('#impB');if(b.disabled)return;b.disabled=true;
+ // 还没看完格式就点了开始：等一下，两种都有就停下来让用户选
+ if(IMPQ){$('#impMsg').textContent=t("正在看里面有哪些格式…");while(IMPQ){await IMPQ;if(!current())return}$('#impMsg').textContent='';if(IMPM){b.disabled=false;$('#impK input').focus();return}}
+ const kind=IMPM?document.querySelector('#impK input:checked').value:'';if(kind)body.kind=kind;
  const r=await api('/api/import',Object.assign(body,{into,name}));
  if(!current())return r.job&&jobBg(r.job,t("导入完成"));
  if(r.error){b.disabled=false;$('#impMsg').textContent=r.error;return}

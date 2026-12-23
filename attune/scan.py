@@ -33,8 +33,11 @@ def _xmp_rating(p: Path) -> int | None:
         return None
 
 
-def collect(root: Path, skip=lambda p: False, recursive: bool = True) -> dict[str, dict]:
-    """把同一文件夹下同名的 JPG / RAW / XMP / ACR 合成一次拍摄。recursive=False 时只看这一层。"""
+def collect(root: Path, skip=lambda p: False, recursive: bool = True, kind: str | None = None) -> dict[str, dict]:
+    """把同一文件夹下同名的 JPG / RAW / XMP / ACR 合成一次拍摄。recursive=False 时只看这一层。
+
+    kind：只要 "raw" 或 "jpg"（RAW 以外的图片都算 jpg）。同名的另一种格式也在时，换一个键另记一条：
+    照片记录是各项目共用的，直接去掉其中一个文件，会让别的项目里那张也少了 RAW 或 JPG。"""
     shots: dict[str, dict] = defaultdict(dict)
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")] if recursive else []
@@ -57,7 +60,11 @@ def collect(root: Path, skip=lambda p: False, recursive: bool = True) -> dict[st
             elif ext == ".acr":
                 shots[k]["acr"] = p
     # 照片删掉后 Lightroom 常留下孤零零的 .xmp。它不是照片，不算「读不了」，不用告诉用户
-    return {k: v for k, v in shots.items() if "jpg" in v or "raw" in v}
+    if kind is None:
+        return {k: v for k, v in shots.items() if "jpg" in v or "raw" in v}
+    other = "jpg" if kind == "raw" else "raw"
+    return {f"{k}|{kind}" if other in v else k: {n: p for n, p in v.items() if n != other}
+            for k, v in shots.items() if kind in v}
 
 
 def _photo_stat(path: Path, allow_empty: bool = False):
@@ -90,14 +97,15 @@ def _read_photo(path: Path, paired: bool = False):
 
 def scan(cat: Catalog, root: str | Path, source: str, tag_of=None, skip=lambda p: False, workers: int = 8,
          log=print, *, on_skip=None, readable_keys: list[str] | None = None,
-         readable_ids: list[int] | None = None, progress=None, recursive: bool = True) -> int:
+         readable_ids: list[int] | None = None, progress=None, recursive: bool = True,
+         kind: str | None = None) -> int:
     root = Path(root)
-    shots = collect(root, skip, recursive)
+    shots = collect(root, skip, recursive, kind)
     known = cat.known()
     upgrade = []
 
     def known_entry(k, main):
-        if os.name != "nt" and k not in known:
+        if os.name != "nt" and k not in known and not (kind and k.endswith(f"|{kind}")):
             # 旧目录只在路径和文件名完全相符时换键，保留已有项目引用的照片编号。
             folder, stem = str(main.parent), main.stem
             legacy = f"{folder.lower()}|{stem.lower()}"

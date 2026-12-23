@@ -325,6 +325,20 @@ function cases() {
       await start.catch(() => {});
       assert.ok(!$('#impB').disabled && $('#impMsg').textContent, '导入按钮仍禁用，未显示错误');
     },
+    async import_asks_only_when_formats_are_mixed() {
+      const start = async paths => {const o = impOpen('', paths); take('/api/projects').reply({projects: []}); await o;};
+      await start(['/a']);
+      take('/api/import/check').reply({raw: 3, jpg: 0, all: 3, other: false}); await tick();
+      assert.equal($('#impK').innerHTML, '', '只有一种格式也问了');
+      let go = impGo(); await tick();
+      let req = take('/api/import'); assert.ok(!('kind' in req.body)); req.reply({error: '停'}, 400); await go;
+      // 还没看完就点了开始：等结果，两种都有就停下来让用户选
+      DZ.imp.take(['/b']); go = impGo(); await tick();
+      assert.ok(!requests.some(r => r.url === '/api/import')); assert.ok($('#impB').disabled);
+      take('/api/import/check').reply({raw: 3, jpg: 2, all: 4, other: false}); await go;
+      assert.ok(!$('#impB').disabled); assert.ok(!requests.some(r => r.url === '/api/import'));
+      assert.match($('#impK').innerHTML, /value="raw"/);
+    },
     async import_json_error_retry() {
       const opening = impOpen(); take('/api/projects').reply({projects: []}); await opening;
       IMPF = '/test';

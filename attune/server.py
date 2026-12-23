@@ -305,9 +305,9 @@ class App:
         return jid
 
     def start_import(self, folder: str | None, by_shoot_date: bool, into: str | None = None, items=None,
-                     name: str | None = None) -> str:
+                     name: str | None = None, kind: str | None = None) -> str:
         from .importer import ImportJob
-        return self._start_job(ImportJob(self, folder, by_shoot_date, into, items, name))
+        return self._start_job(ImportJob(self, folder, by_shoot_date, into, items, name, kind))
 
     def start_average(self, pid: str, ids, median: bool) -> str:
         from .stack import AverageJob
@@ -1941,14 +1941,17 @@ def make_handler(app: App):
                     return self._json({"ok": True})
                 if u.path == "/api/relink":
                     return self._json(app.relink(str(b["project"])))
-                if u.path == "/api/import":
+                if u.path in ("/api/import", "/api/import/check"):
                     try:
                         items = b.get("items")
                         if items is None and not isinstance(b.get("folder"), str):
                             raise ValueError(t("找不到这个文件夹"))
+                        if u.path == "/api/import/check":
+                            from .importer import formats
+                            return self._json(formats(b.get("folder"), items))
                         return self._json({"job": app.start_import(b.get("folder"), bool(b.get("by_shoot_date")),
                                                                    b.get("into") or None, items,
-                                                                   b.get("name") if isinstance(b.get("name"), str) else None)})
+                                                                   b.get("name") if isinstance(b.get("name"), str) else None, b.get("kind"))})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/rotate":
