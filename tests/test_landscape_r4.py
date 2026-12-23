@@ -440,8 +440,8 @@ def test_new_model_finds_the_sky_again():
 def test_skyglow_is_not_redone_for_other_sliders():
     from attune import astro
     x, done = _dusk(), []
-    real = astro._skyglow
-    with patch.object(astro, "_skyglow", lambda *a: done.append(1) or real(*a)):
+    real = astro._glow
+    with patch.object(astro, "_glow", lambda *a: done.append(1) or real(*a)):
         a = astro.skyglow(x, .5)
         keep = a.copy()
         a[:] = 0                                       # 后面的步骤会改
@@ -449,5 +449,7 @@ def test_skyglow_is_not_redone_for_other_sliders():
         y = x.copy()
         y[:300] *= .9
         assert not np.array_equal(astro.skyglow(y, .5), keep) and len(done) == 2
-        astro.skyglow(x, .6)
-        assert len(done) == 3
+        more = astro.skyglow(x, .6)                    # 只改强度：接着用，结果和从头算一样
+        assert len(done) == 2
+        astro._DONE.clear()
+        assert np.array_equal(astro.skyglow(x, .6), more)

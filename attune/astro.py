@@ -78,31 +78,35 @@ def background(lin: np.ndarray, where: np.ndarray | None = None) -> np.ndarray |
 
 
 def skyglow(x: np.ndarray, amount: float) -> np.ndarray:
-    """去光污染（见 _skyglow），记住最近两次：拖别的滑块时这一步没变，不用每帧重新找天空（一次要半秒多）。"""
-    if amount <= 0 or x.shape[0] * x.shape[1] > KEEP_PX:
-        return _skyglow(x, amount)
-    few = np.ascontiguousarray(x[::3, ::3])
-    key = (x.shape, x.dtype.str, zlib.crc32(few), zlib.adler32(few), round(float(amount), 4))
-    with _LOCK:
-        hit = key in _DONE
-        if hit:
-            _DONE.move_to_end(key)
-            y = _DONE[key]                # None = 没有可去的，原样
-    if not hit:
-        y = _skyglow(x, amount)
-        y = None if y is x else y
-        with _LOCK:
-            _DONE[key] = y
-            while len(_DONE) > 2:
-                _DONE.popitem(last=False)
-    return x if y is None else y.copy()                       # 后面的步骤会直接改这份图
-
-
-def _skyglow(x: np.ndarray, amount: float) -> np.ndarray:
-    """去光污染，amount 0..1。x 是 sRGB 0..1。返回新数组，不改输入。
-    只去掉天空里「不均匀的那部分」和偏色，天空整体亮度保持（中性灰底取天空背景亮度的中位数）。"""
+    """去光污染，amount 0..1。x 是 sRGB 0..1。不改输入；没有可去的就原样返回 x。
+    只去掉天空里「不均匀的那部分」和偏色，天空整体亮度保持（中性灰底取天空背景亮度的中位数）。
+    找天空、估背景要半秒多，预览大小的记住最近两张：拖这个或别的滑块时不用每帧重来。"""
     if amount <= 0:
         return x
+    if x.shape[0] * x.shape[1] > KEEP_PX:
+        got = _glow(x)
+    else:
+        few = np.ascontiguousarray(x[::3, ::3])
+        key = (x.shape, x.dtype.str, zlib.crc32(few), zlib.adler32(few))
+        with _LOCK:
+            hit = key in _DONE
+            if hit:
+                _DONE.move_to_end(key)
+                got = _DONE[key]
+        if not hit:
+            got = _glow(x)
+            with _LOCK:
+                _DONE[key] = got
+                while len(_DONE) > 2:
+                    _DONE.popitem(last=False)
+    if got is None:
+        return x
+    lin, glow = got
+    return linear_to_srgb(lin - amount * glow)
+
+
+def _glow(x: np.ndarray):
+    """返回 (线性的 x，要减掉的光)；没有可去的返回 None。"""
     lin = srgb_to_linear(x)
     from .segment import sky
     try:                                                 # 认得出天空就只动天空；认不出再按亮度猜地面
@@ -119,10 +123,10 @@ def _skyglow(x: np.ndarray, amount: float) -> np.ndarray:
     elif float(np.median(x)) < NIGHT:
         w = None                                         # 星空照：天空太暗、星星太多，认天空的办法常认不出；按亮度猜地面
     else:
-        return x                                         # 认不出天空、也不是夜里：宁可不动
+        return None                                      # 认不出天空、也不是夜里：宁可不动
     bg = background(lin, a)
     if bg is None:
-        return x
+        return None
     if w is None:
         L = bg @ Y
         w = np.clip(((lin @ Y) / np.maximum(L, 1e-6) - LOW) / (HIGH - LOW), 0, 1)
@@ -131,4 +135,4 @@ def _skyglow(x: np.ndarray, amount: float) -> np.ndarray:
     else:
         sky_px = a > 0.5
     ped = np.median(bg[sky_px], 0)                       # 只去掉不均匀的部分，天空整体的亮度和颜色留着（偏色交给白平衡）
-    return linear_to_srgb(lin - amount * (bg - ped) * w[..., None])
+    return lin, (bg - ped) * w[..., None]
