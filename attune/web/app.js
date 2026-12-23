@@ -865,7 +865,7 @@ function edFrame(){TURN=null;
  put($('#app'),`<div class="ed"><header><button onclick="goHome()">${t("← 项目")}</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}${verBtn()}<span class="q" title="${t("快捷键")}" ${action(t("修图页快捷键"))} onclick="event.stopPropagation();helpM('editkeys')">${ICON.keys}</span></header>
  <div class="edmain"><div class="left">
   <div class="stage" id="stage" role="group" tabindex="0" aria-label="${t("照片预览，方向键移动，加号和减号缩放")}"><div class="view" id="view"><img id="eimg" alt="${t("调整后的照片")}" draggable="false" style="visibility:hidden"><canvas id="clip" aria-hidden="true"></canvas><canvas id="peak" aria-hidden="true"></canvas><img id="oimg" alt="${t("原片")}" draggable="false"><div id="mov"></div><canvas id="mcan"></canvas><svg id="msvg"></svg><div id="cbox" class="cbox" role="group" tabindex="0" aria-label="${t("裁剪框，方向键移动")}" style="display:none">${cropHandles().map(([h,n])=>`<b data-h="${h}" role="group" tabindex="0" aria-label="${t("裁剪框{n}，方向键调整",{n})}"></b>`).join('')}</div></div>
-   <div class="split" id="split" role="slider" tabindex="0" aria-label="${t("原片在左侧的比例")}" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50"><span>${t("原片")}</span><span>${t("调整后")}</span></div><div class="olabel">${t("原片（相机直出）")}</div><div id="mcur"></div><div class="busy" id="busy"></div><span id="wbmark" hidden aria-hidden="true"></span></div><span class="sr-only" id="edstatus" role="status"></span>
+   <div class="split" id="split" role="slider" tabindex="0" aria-label="${t("原片在左侧的比例")}" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50"><span>${t("原片")}</span><span>${t("调整后")}</span></div><div class="olabel">${t("原片（相机直出）")}</div><svg id="lvl" aria-hidden="true"></svg><div id="mcur"></div><div class="busy" id="busy"></div><span id="wbmark" hidden aria-hidden="true"></span></div><span class="sr-only" id="edstatus" role="status"></span>
   <div class="sbar"><button onclick="zoomFit()" title="${t("整张放进窗口（Z 键切换）")}">${t("适应")}</button><button onclick="zoom100()" title="${t("按实际像素看细节（Z 键切换）")}">100%</button><span class="zp" id="zp"></span>
    <span class="grow"></span><span id="ename" class="mut"></span><span class="grow"></span>
    <button onclick="edReset()" title="${t("重置这张：回到这一组的默认调整（可以撤销）")}">${t("重置")}</button><button class="ico" title="${t("撤销（Ctrl+Z）")}" aria-label="${t("撤销")}" onclick="undo()">${ICON.undo}</button><button class="ico" title="${t("历史记录（Ctrl+H）")}" aria-label="${t("历史记录")}" onclick="histOpen()">${ICON.hist}</button>
@@ -881,6 +881,7 @@ function edFrame(){TURN=null;
  st.addEventListener('pointermove',maskCursor);st.addEventListener('pointerleave',()=>$('#mcur').style.display='none');
  st.addEventListener('dblclick',e=>{if(E.tool==='crop'||E.tool==='heal'||E.tool==='mask'&&curP())return;const r=st.getBoundingClientRect();Z.fit?zoom100(e.clientX-r.left,e.clientY-r.top):zoomFit()});
  $('#split').addEventListener('pointerdown',splitDrag);
+ $('#lvl').addEventListener('pointerdown',lineDown);
  $('#cbox').addEventListener('pointerdown',e=>cropDrag(e,e.target.dataset.h||'move'))}
 // ---- 缩放、拖动 ----
 function applyZ(){const v=$('#view');if(!v)return;v.style.width=Z.W+'px';v.style.height=Z.H+'px';
@@ -909,9 +910,15 @@ function zoom100(mx,my){if(!Z.W)return;const r=$('#stage').getBoundingClientRect
  const go=()=>zoomAt((Z.nat/Z.W)/Z.s,mx,my);if(Z.hi)go();else{go();loadHi(go)}}
 function maybeHi(){if(E&&Z.W&&!Z.hi&&Z.s*Z.W>Z.nat*1.1)loadHi()}
 // 等原尺寸图时又缩放、拖动过，就按最后那次的来（Z.cb），不跳回去
+// 放大时看过的几张清晰画面先留着：开关降噪、撤销以后回到看过的样子，直接换上，不用再从模糊等到清晰
+const HI=[],hiGet=u=>HI.find(x=>x[0]===u)?.[1];
+function noAi(){const o=Object.assign({},E.t);delete o.ai_denoise;return edURL(true,o)}
+function hiKeep(u,im){const i=HI.findIndex(x=>x[0]===u);if(i>=0)HI.splice(i,1);HI.push([u,im]);if(HI.length>3){const off=noAi();HI.splice(HI.findIndex(x=>x[0]!==off),1)}}
+// 开着 AI 降噪放大看：趁空闲把没降噪的那张也准备好，取消时马上换回去
+function hiWarm(){const id=E.id;if(!E.t.ai_denoise)return;clearTimeout(LD.w);LD.w=setTimeout(()=>{if(!E||E.id!==id||!Z.hi||!E.t.ai_denoise||LD.busy||Z.hiBusy)return;const u=noAi();if(hiGet(u))return;const im=new Image();im.onload=()=>{if(E&&E.id===id)hiKeep(u,im)};im.src=u},500)}
 function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy)return;Z.hiBusy=true;const id=E.id,key=snap()+E.tool,gk=geoK(),u=edURL(true),im=new Image();$('#busy').classList.add('on');
  im.onload=()=>{Z.hiBusy=false;$('#busy').classList.remove('on');if(!E||E.id!==id||snap()+E.tool!==key||TURN||gk!==geoK()||!$('#eimg'))return;
-  Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);const f=Z.cb;Z.cb=null;applyZ();f&&f()};
+  hiKeep(u,im);hiWarm();Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);const f=Z.cb;Z.cb=null;applyZ();f&&f()};
  im.onerror=()=>{Z.hiBusy=false;$('#busy').classList.remove('on')};im.src=u}
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
  if(E.tool==='mask'&&maskDown(e)||E.tool==='heal'&&healDown(e))return;
@@ -926,14 +933,20 @@ addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE===
 // 预览的大小由哪张、转了几次、怎么裁决定：对不上就是旧的预览，不能拿来算裁剪框
 const geoK=()=>E.id+rv(E.id)+geoQ();
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
-function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+geoQ()+`&w=${hi?'full':1400}`}
+function edURL(hi,ops=E.t){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(AIV[E.id]?'&av='+AIV[E.id]:'')+(Object.keys(ops).length?'&t='+enc(JSON.stringify(ops)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+geoQ()+`&w=${hi?'full':1400}`}
 function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+rv(E.id)+geoQ()}
 // live：正在拖滑块，先要小一点的画面，跟得上手；手一停（60 毫秒没有新的数值）就换回清晰的。放大看细节时一直用清晰的
 const LD={busy:0,pend:0,live:false,t:0};
-function edLoad(refit,live){if(!E)return;clearTimeout(LD.t);LD.live=!!live&&!refit&&Z.fit&&!TURN&&E.tool!=='crop';if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
+function edLoad(refit,live){if(!E)return;clearTimeout(LD.t);LD.live=!!live&&!refit&&Z.fit&&!TURN&&E.tool!=='crop';if(LD.swap){LD.swap.onload=LD.swap.onerror=null;LD.swap=null;LD.busy=0}if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
  if((E.m.length||E.d.length)&&draftOf(E)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
-function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,live=LD.live&&!refit,u=edURL(false)+(live?'&live=1':''),im=new Image(),gk=geoK();
+// 已经在看清晰的画面：新的清晰画面好了再换，中间不退回模糊的。等的时候又改了别的，就不等它了
+function edSwap(u){const id=E.id,gk=geoK(),old=hiGet(u),im=old||new Image(),end=()=>{LD.busy=0;LD.swap=null;$('#busy')&&$('#busy').classList.remove('on')};
+ const show=()=>{end();if(!E||E.id!==id||gk!==geoK()||TURN||!$('#eimg'))return;hiKeep(u,im);hiWarm();Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;hist(im);clipDraw(im);peakDraw(im);applyZ();maskAfter();styleSheet()};
+ if(old)return show();LD.swap=im;im.onload=show;im.onerror=()=>{end();if(E&&E.id===id)edLoad(false)};im.src=u}
+function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const sharp=LD.sharp;LD.sharp=false;
+ if(!refit&&Z.hi&&!Z.fit&&!TURN&&E.tool!=='crop'&&!E.smv&&Z.k===geoK()){const u=edURL(true);if(sharp||hiGet(u))return edSwap(u)}
+ const id=E.id,live=LD.live&&!refit,u=edURL(false)+(live?'&live=1':''),im=new Image(),gk=geoK();
  const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r,LD.live)}else if(live){clearTimeout(LD.t);LD.t=setTimeout(()=>{if(E&&E.id===id&&!LD.busy)edLoad(false)},60)}};
  im.onload=async()=>{
   // 正在转：等动画走完、新图解码好再换上，中间不留空；后面还有没转完的，这张就不用了
@@ -1044,7 +1057,7 @@ async function visionStart(){const r=await api('/api/vision/start',{});if(r.erro
  toast(st.projects?t("模型已就绪，已为 {n} 个项目补上推荐。",{n:st.projects}):t("模型已就绪，以后导入的照片会自动推荐。"));
  if(PAGE==='cull'&&P){const p=P,f=await api('/api/project?id='+encodeURIComponent(p.id));if(P!==p||PAGE!=='cull')return;if(f.error)return toast(f.error);P=f;render()}else if(PAGE==='home')home()}
 // ---- AI 降噪：面板里一个可选的块；第一次点开始算（随时可以取消），算好以后点一下开、再点一下关 ----
-const AIS={};let AILOCK=false,AIJOB=null;
+const AIS={},AIV={};let AILOCK=false,AIJOB=null;
 function aiRow(){if(!E)return '';const id=E.id,s=AIS[id];
  if(s===undefined){AIS[id]=null;api('/api/aidn?id='+id).then(r=>{if(r?.error){delete AIS[id];return}AIS[id]=r||{};if(E&&E.id===id&&E.tool==='tone')edPanel()});return ''}
  if(!s||!s.raw)return '';
@@ -1054,11 +1067,10 @@ function aiRow(){if(!E)return '';const id=E.id,s=AIS[id];
 let AIK=.7;
 function aiClick(){if(!E)return;const s=AIS[E.id]||{};
  if(OPS().ai_denoise){AIK=OPS().ai_denoise;if(s.done)return aiOff()}
- if(s.done){OPS().ai_denoise=AIK;commit();edPanel();changed();return}
+ if(s.done){OPS().ai_denoise=AIK;commit();edPanel();LD.sharp=true;changed();return}
  aiOpen()}
-function aiBody(s){const sec=s.gpu?t("大约 5 秒"):t("大约 30 秒");
- return `<h2>${t("AI 降噪")}</h2>
- ${s.model?`<p class="mut">${t("每张照片算一次，{sec}，过程中随时可以取消。",{sec})}</p>
+function aiBody(s){return `<h2>${t("AI 降噪")}</h2>
+ ${s.model?`<p class="mut">${t("每张照片算一次，过程中随时可以取消。")}</p>
   <p><button onclick="closeM()">${t("取消")}</button> <button class="primary" onclick="aiRun()">${t("开始降噪")}</button></p>`
  :`<p class="mut small">${t("第一次用需要下载 AI 模型（约 {mb} MB，只下载一次，不会放进安装包）。模型来自 darktable 开源项目（Okeinla，GPL-3.0），只在你点下载时联网。",{mb:s.mb||104})}</p>
   <p><button onclick="closeM()">${t("以后再说")}</button> <button class="primary" onclick="aiDownload()">${t("下载模型（约 {mb} MB）",{mb:s.mb||104})}</button></p>`}`}
@@ -1082,14 +1094,14 @@ async function aiRun(){const id=E.id,k=AIK;
  if(!AIS[id]||!AIS[id].done){const r=await api('/api/aidn/run',{id});if(r.error)return toast(r.error);
   const st=await aiWatch(r.job,t("正在 AI 降噪"));
   if(st.status!=='done'){closeM();return toast(st.status==='cancelled'?t("已取消，照片没有改动。"):(st.error||t("AI 降噪没有成功。")))}
-  AIS[id]={...AIS[id],done:true}}
+  AIS[id]={...AIS[id],done:true};AIV[id]=(AIV[id]||0)+1}
  closeM();if(!E||E.id!==id)return;
- OPS().ai_denoise=k;commit();edPanel();changed();toast(t("AI 降噪已开启，放大到 100% 看效果。"));setTimeout(noiseLook,600)}
+ OPS().ai_denoise=k;commit();edPanel();LD.sharp=true;changed();toast(t("AI 降噪已开启，放大到 100% 看效果。"));setTimeout(noiseLook,600)}
 // 看完一张，趁空闲把胶片条里下一张（按你翻的方向）的 RAW 先解出来；只这一张，换页或离开就不再做
 function warmNext(id,k=0){if(!E||E.id!==id||PAGE!=='edit')return;if(LD.busy){if(k<20)setTimeout(()=>warmNext(id,k+1),500);return}const L=lookList(),i=L.findIndex(x=>x.id===id),n=L[i+(E.dir||1)];
  if(n&&!WARM.has(n.id)){WARM.add(n.id);fetch('/look/'+n.id+'?v=warm&w=1400').catch(()=>{})}}
 const WARM=new Set();
-function aiOff(){delete OPS().ai_denoise;commit();closeM();edPanel();changed()}
+function aiOff(){delete OPS().ai_denoise;commit();closeM();edPanel();LD.sharp=true;changed()}
 function aiCancel(b){if(b){b.disabled=true;b.textContent=t("正在取消…")}if(AIJOB)api('/api/job/cancel',{job:AIJOB}).then(r=>{if(r.error&&b){b.disabled=false;b.textContent=t("取消")}})}
 const LENS={};
 function lensTag(id){const v=LENS[id];
@@ -1455,7 +1467,7 @@ async function edSave(log){if(!E)return false;
   return false;
  })();
  try{return await e.saving}finally{e.saving=null}}
-async function edLeave(){if(!E)return true;if(E.tool==='crop')cropDone(true);
+async function edLeave(){if(!E)return true;HI.length=0;if(E.tool==='crop')cropDone(true);
  return !(E.dirty||E.logPending)||(await edSave(true)&&!E.dirty)}
 function edReset(){const d=P.version_default||{},g=!!E.crop;if(E.tool==='crop')E.tool='tone';E.style=d.style||'本色';E.s=d.strength??1;E.t={};E.crop=null;E.m=[];E.mk='';E.mp='';E.d=[];E.ds='';E.said=[];E.unk=[];commit();edPanel();changed();if(g)edLoad(true)}
 async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const current=editCurrent(),sent=JSON.parse(JSON.stringify(E.t)),r=await api('/api/tweak',{text:v,ops:E.t,shot:E.id});
@@ -1507,7 +1519,7 @@ function turnRatio(v){if(!E.cz||vert()===v)return;E.vert=v;setRatio(flipR(E.rati
 const cp=o=>Object.assign({},o);
 function setTool(t){if(!E||t==='heal'&&!canHeal())return;if(TAT)tatToggle(false);if(E.tool==='crop'){cropDone();if(E.tool==='crop')return;if(!LOCAL_TOOLS.includes(t))return}
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
- if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.cz=E.rd=false;E.rq='';E.vert=undefined;E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999;hold(false);if(Z.W&&(!Z.k||Z.k===geoK()))cropReady();edPanel();edLoad(true);firstTime('crop')}}
+ if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.cz=E.rd=E.line=false;E.rq='';E.vert=undefined;E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999;hold(false);if(Z.W&&(!Z.k||Z.k===geoK()))cropReady();edPanel();edLoad(true);firstTime('crop')}}
 // 整张图载入以后才知道尺寸：这时才能画框，并认出已有的框是什么比例。之前点的比例先记着
 function cropReady(){E.cz=true;const c=E.crop,o=Z.W/Z.H,r=c.w*Z.W/(c.h*Z.H),is=x=>Math.abs(r/x-1)<.01,k=RAT().map(x=>x[0]).filter(x=>/:/.test(x));
  E.ratio=is(o)?'orig':k.find(x=>is(ratioOf(x)))||k.map(flipR).find(x=>is(ratioOf(x)))||'free';
@@ -1540,7 +1552,7 @@ async function cropUpright(){if(!E.cz)return;const m=$('#upmsg'),e=E,id=E.id,c0=
  if(E!==e||E.tool!=='crop')return;if(E.crop!==c0){$('#upmsg').textContent='';return}const ok=!r.error&&r.angle!=null,flat=ok&&!r.angle&&!r.pv;
  if(ok&&!flat)setPersp({angle:r.angle,pv:r.pv});edPanel();
  $('#upmsg').textContent=flat?t("看起来已经是正的。"):ok?t("已经扶正。觉得上面太重，可以把「竖直」往 0 拖回一点。"):r.error||t("这张照片上不可用（{n}）。",{n:r.why})}
-function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop&&E.cz&&!TURN;b.style.display=on?'block':'none';
+function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop&&E.cz&&!TURN;b.style.display=on?'block':'none';$('#lvl').style.display=on&&E.line?'block':'none';
  const rot=TURN?TURN.css:!on?'':hasPersp(E.crop)?persp(E.crop,Z.W,Z.H).css():E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
  if(!on)return;const c=E.crop;Object.assign(b.style,{left:c.x*100+'%',top:c.y*100+'%',width:c.w*100+'%',height:c.h*100+'%'});
  const a=$('#angv');if(a)a.textContent=(c.angle>0?'+':'')+(+c.angle).toFixed(1)+'°'}
@@ -1559,6 +1571,19 @@ function setRatio(k){if(!E.cz){E.rq=ratioOf(k)<1?flipR(k):k;edPanel();return}
   E.crop=cfit(Object.assign({},c,{w,h,x:Math.min(Math.max(cx-w/2,0),1-w),y:Math.min(Math.max(cy-h/2,0),1-h)}));E.cbase=cp(E.crop)}
  edPanel()}
 function setAngle(v){if(!E.cz)return;v=Math.max(-15,Math.min(15,+v||0));if(hasPersp(E.crop))return setPersp({angle:v});const c=Object.assign({},E.cbase||E.crop,{angle:v});delete c.pv;delete c.ph;E.crop=cfit(c);cropDraw()}
+// 画线拉直：沿着地平线或楼边拖一条线，转到它水平（或竖直）为止。有透视时角度和画面不是简单的旋转关系，逐步逼近
+function lineAngle(a,b){const W=Z.W,H=Z.H,c=cp(E.crop),px=p=>[(p.x-.5)*W,(p.y-.5)*H],g0=persp(c,W,H),A=g0.src(...px(a)),B=g0.src(...px(b)),flat=Math.abs((b.x-a.x)*W)>=Math.abs((b.y-a.y)*H);c.angle=c.angle||0;
+ for(let i=0;i<30;i++){const g=persp(c,W,H),[x0,y0]=g.out(...A),[x1,y1]=g.out(...B),dx=x1-x0,dy=y1-y0,d=(flat?Math.atan(dy/dx):-Math.atan(dx/dy))*180/Math.PI;c.angle+=d;if(!(Math.abs(d)>.001))break}
+ return c.angle}
+function lineToggle(on=!E.line){if(!E.cz)return;E.line=on;edPanel()}
+function lineDown(e){if(e.button!==0||!E||!E.line)return;e.preventDefault();e.stopPropagation();const s=$('#lvl'),r=s.getBoundingClientRect(),e0=E,p0=npt(e),x0=e.clientX,y0=e.clientY;
+ const mv=ev=>{const at=`x1="${x0-r.left}" y1="${y0-r.top}" x2="${ev.clientX-r.left}" y2="${ev.clientY-r.top}"`;s.innerHTML=`<line class="o" ${at}/><line ${at}/>`};
+ const end=ev=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);s.innerHTML='';
+  // 太短的线定不准方向，当作误点
+  if(ev.type==='pointercancel'||E!==e0||E.tool!=='crop'||!E.line||Math.hypot(ev.clientX-x0,ev.clientY-y0)<24)return;
+  const a=lineAngle(p0,npt(ev));if(!(Math.abs(a)<=15)){$('#lvmsg').textContent=t("这条线太斜了，最多只能转 15°。");return}
+  E.line=false;setAngle(+a.toFixed(2));edPanel()};
+ addEventListener('pointermove',mv);addEventListener('pointerup',end);addEventListener('pointercancel',end)}
 function npt(e){const r=$('#stage').getBoundingClientRect();return {x:(e.clientX-r.left-Z.x)/Z.s/Z.W,y:(e.clientY-r.top-Z.y)/Z.s/Z.H}}
 function cropDrag(e,h){if(e.button!==0)return;e.preventDefault();e.stopPropagation();const p0=npt(e),b0=cp(E.crop);
  const e0=E,on=()=>E===e0&&E.tool==='crop';
@@ -1582,13 +1607,13 @@ function cropPanel(){const c=E.crop||{angle:0};
   ${E.ai?aiBox(E.ai):''}</section>
  <section><h3>${t("方向")}</h3><div class="seg"><button onclick="rotate(-1)" title="${t("向左转 90°（Ctrl+[）")}">${t("↺ 向左转")}</button><button onclick="rotate(1)" title="${t("向右转 90°（Ctrl+]）")}">${t("↻ 向右转")}</button></div></section>
   <section><h3>${t("比例")}<span class="grow"></span><span class="seg" role="group" aria-label="${t("横或竖")}">${[[false,t("横")],[true,t("竖")]].map(([v,n])=>{const on=canTurn()&&vert()===v;return `<button class="${on?'on':''}" ${pressed(on)} ${canTurn()?'':'disabled'} onclick="turnRatio(${v})">${n}</button>`}).join('')}</span></h3><div class="seg ratio">${RAT().map(([k,n])=>{const on=E.cz?E.ratio===k||E.ratio===flipR(k):E.rq===k;return `<button class="${on?'on':''}" ${pressed(on)} onclick="setRatio('${k}'==='1:1'||!vert()?'${k}':flipR('${k}'))">${n}</button>`}).join('')}</div></section>
- <section><h3>${t("角度")}<span class="grow"></span><button onclick="cropLevel()">${t("自动拉直")}</button><output id="angv" class="small"></output><button class="hico" title="${t("角度归零")}" aria-label="${t("角度归零")}" onclick="setAngle(0);edPanel()">${ICON.reset}</button></h3>
+ <section><h3>${t("角度")}<span class="grow"></span><button onclick="cropLevel()">${t("自动拉直")}</button><button class="${E.line?'on':''}" ${pressed(!!E.line)} onclick="lineToggle()">${t("画线拉直")}</button><output id="angv" class="small"></output><button class="hico" title="${t("角度归零")}" aria-label="${t("角度归零")}" onclick="setAngle(0);edPanel()">${ICON.reset}</button></h3>
   <div class="sl"><input type="range" aria-keyshortcuts="Delete" min="-15" max="15" step="0.1" value="${c.angle}" aria-label="${t("拉直角度")}" style="--track:linear-gradient(90deg,var(--line),var(--line))" oninput="setAngle(this.value)" ondblclick="setAngle(0);this.value=0"></div>
-  <p class="mut small" id="lvmsg"></p></section>
+  <p class="mut small" id="lvmsg">${E.line?t("沿着地平线或楼边拖一条线。"):''}</p></section>
  <section><h3>${t("透视")}<span class="grow"></span><button title="${t("楼房往后倒时用。只补正拍摄角度，不改内容。")}" onclick="cropUpright()">${t("扶正竖线")}</button><button class="hico" title="${t("透视归零")}" aria-label="${t("透视归零")}" onclick="setPersp({pv:0,ph:0});edPanel()">${ICON.reset}</button></h3>${[['pv',t("竖直")],['ph',t("水平")]].map(([k,n])=>`<div class="sl"><label>${n}</label><output id="${k}v">${Math.round(c[k]||0)}</output><input type="range" min="-100" max="100" step="1" value="${c[k]||0}" aria-label="${t("透视")} ${n}" oninput="setPersp({${k}:+this.value})" ondblclick="this.value=0;setPersp({${k}:0})"></div>`).join('')}
   <p class="mut small" id="upmsg" role="status"></p></section>
  <section><p><button onclick="cropFull()">${t("重置裁剪")}</button></p><p style="display:flex;gap:8px"><button class="primary" style="flex:1" title="${t("完成（Enter）")}" onclick="cropDone()">${t("完成")}</button><button title="${t("取消（Esc）")}" onclick="cropCancel()">${t("取消")}</button></p></section>`}
-function lvText(a,why){return a?t("按{n}，建议转 {m}{k}°（已经转好，不对就点角度右边的重置箭头）。",{n:why||t("竖直的线"),m:a>0?'+':'',k:a.toFixed(1)}):(a===0?t("看起来已经是正的。"):t("这张照片上自动拉直不可用（{n}），请拖动下面的角度滑块手动拉直。",{n:why||t("把握不够")}))}
+function lvText(a,why){return a?t("按{n}，建议转 {m}{k}°（已经转好，不对就点角度右边的重置箭头）。",{n:why||t("竖直的线"),m:a>0?'+':'',k:a.toFixed(1)}):(a===0?t("看起来已经是正的。"):t("这张照片上自动拉直不可用（{n}），可以试试「画线拉直」。",{n:why||t("把握不够")}))}
 function aiBox(a){if(a.loading)return `<p class="mut small">${t("正在看这张照片…")}</p>`;
  const lv=a.angle?lvText(a.angle,a.why):'';
  if(!a.learned)return `${lv?`<p class="small">${lv}</p>`:''}<p class="mut small">${t("还没学到你的构图习惯。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。")}</p><p><button onclick="quizStart()">${t("去做构图小测")}</button></p>`;
@@ -1647,7 +1672,7 @@ function edKey(e){const t=e.target,tag=t.tagName,typing=(tag==='INPUT'&&t.type!=
  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='c'||k==='C')){e.preventDefault();clipOpen();return}
  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(k==='v'||k==='V')){e.preventDefault();clipPaste();return}
  if(e.ctrlKey||e.metaKey||e.altKey)return;
- if(E.tool==='crop'){if(k==='Enter'){e.preventDefault();cropDone()}else if(k==='Escape')cropCancel();else if(k==='r'||k==='R')cropDone();return}
+ if(E.tool==='crop'){if(k==='Enter'){e.preventDefault();cropDone()}else if(k==='Escape')E.line?lineToggle(false):cropCancel();else if(k==='r'||k==='R')cropDone();return}
  if(E.tool==='mask'&&maskKey(e)||E.tool==='heal'&&healKey(e)){e.preventDefault();return}
  if(k==='ArrowRight'||k==='ArrowLeft'){if(tag==='INPUT')return;e.preventDefault();lookStep(k==='ArrowRight'?1:-1)}
  else if(k==='\\'){e.preventDefault();hold(true)}

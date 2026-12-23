@@ -1,4 +1,4 @@
-"""AI 降噪：用假的「模型」检查打包、白平衡、增益、分块拼接、写回马赛克和缓存混合都对。真模型不进测试。"""
+"""AI 降噪：用假的「模型」检查打包、增益、分块拼接、写回马赛克和缓存混合都对。真模型不进测试。"""
 import hashlib
 
 import numpy as np
@@ -89,6 +89,50 @@ def test_no_seams_between_tiles():
     r = out[0::2, 0::2]                          # 只看红通道，相邻差应当处处平滑
     d = np.abs(np.diff(r, axis=1))[10:-10, 10:-10]
     assert d.max() < 5 * np.median(d) + 30
+
+
+def test_bright_lamp_in_the_dark_does_not_turn_into_coloured_blocks():
+    """真模型的毛病：暗处有很亮的灯时，灯周围输出彩色方块，整块的亮度也被带偏。"""
+    yy, xx = np.mgrid[0:700, 0:900]
+    lamp = np.exp(-((yy - 300) ** 2 + (xx - 400) ** 2) / (2 * 25 ** 2)) * 3
+    rng = np.random.default_rng(1)
+    v = np.minimum(0.02 + lamp + 0.004 * rng.standard_normal(lamp.shape), 1)
+    cfa = np.rint(512 + v * (16383 - 512)).astype(np.uint16)
+    clean = 512 + np.minimum(0.02 + lamp, 1) * (16383 - 512)
+
+    def model(t):
+        assert t.max() <= 1.0001, "模型要的是没乘白平衡的输入"
+        o = blur_model(t)
+        if t.max() > 0.5:
+            ys, xs = np.where(t[0].max(0) > 0.5)
+            y0, x0 = ys.min() // 16 * 32 - 32, xs.min() // 16 * 32 - 32
+            y0, x0 = max(y0, 0), max(x0, 0)
+            box = o[0][:, y0:ys.max() * 2 + 32, x0:xs.max() * 2 + 32]
+            box[...] = np.random.default_rng(2).uniform(-2, 4, box.shape)
+        return o * -3
+
+    out = A.denoise_mosaic(FakeRaw(cfa.copy()), model).astype(float)
+    err = np.abs(out - clean)
+    assert err.max() < 0.12 * 16383, "灯周围还有方块"
+    assert np.array_equal(out[cfa >= 16383], cfa[cfa >= 16383]), "过曝的像素被改动了"
+    far = lamp < 0.001
+    assert err[far].mean() < np.abs(cfa - clean)[far].mean() * 0.6, "暗处没有降噪"
+
+
+def test_thin_bright_line_keeps_its_colour():
+    """亮度封顶重算时，细的亮线不能丢掉颜色（真实照片上从白色变成过黄色）。"""
+    cfa = np.full((600, 600), 512 + 300, np.uint16)
+    for (a, b), v in {(0, 0): 0.9, (0, 1): 0.7, (1, 0): 0.7, (1, 1): 0.4}.items():
+        cfa[100 + a:500:2, 300 + b:303:2] = 512 + v * (16383 - 512)
+
+    def model(t):
+        o = demosaic_model()(t)
+        if t.max() > 0.5:
+            o[0][:, 96:512, 280:330] = 9
+        return o
+
+    out = A.denoise_mosaic(FakeRaw(cfa.copy()), model).astype(float)
+    assert np.abs(out - cfa)[110:490].max() < 0.03 * 16383
 
 
 def test_xtrans_and_odd_sensors_are_left_alone(tmp):

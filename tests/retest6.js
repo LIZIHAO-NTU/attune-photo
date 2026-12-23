@@ -527,6 +527,47 @@ function cases() {
       assert.equal(b.crop.angle,1);
       assert.ok(!hasPersp(b.crop),'透视归零后，拉直 1° 又存回了竖直透视 '+b.crop.pv);
     },
+    async turning_denoise_off_goes_straight_back_to_the_sharp_photo() {
+      await edit(); key('z');
+      const done=i=>{Object.assign(i,{naturalWidth:5400,naturalHeight:3600}); i.onload();};
+      const fulls=()=>images.filter(i=>i.src?.includes('w=full')), small=()=>images.filter(i=>i.src?.includes('w=1400')&&i.src.startsWith('/look/1?s')).length;
+      done(fulls().at(-1)); assert.ok(Z.hi);
+      const plain=$('#eimg').src, n=small();
+      AIS[1]={raw:true,supported:true,done:true}; aiClick(); await tick();
+      const on=fulls().at(-1); assert.match(on.src,/ai_denoise/);
+      assert.equal($('#eimg').src,plain,'清晰的画面还没好就换成了模糊的'); done(on);
+      assert.match($('#eimg').src,/ai_denoise/); assert.ok(Z.hi);
+      const loads=images.length; aiClick(); await tick();
+      assert.equal($('#eimg').src,plain,'取消降噪没有马上换回原来的画面'); assert.ok(Z.hi);
+      assert.equal(images.length,loads); assert.equal(small(),n,'又退回了模糊的小图');
+      // 等清晰画面的时候又拖了滑块：不等它
+      setT('exposure',.3); await tick(); assert.equal(small(),n+1);
+    },
+    async draw_a_line_to_straighten() {
+      await edit(); key('r'); imageLoaded(900,600);
+      const rad=Math.PI/180, W=Z.W, H=Z.H;
+      // 原图上的一条线，按当前角度和透视画在屏幕上的位置
+      const on=(x,y)=>{const [a,b]=persp(E.crop,W,H).out(x,y); return {x:a/W+.5,y:b/H+.5};};
+      for (const keep of [{}, {pv:40,ph:-25}]) for (const now of [0,-6]) for (const [dir,want] of [[7,7],[-4,-4],[90+5,5],[90-9,-9]]) {
+        setPersp({pv:0,ph:0,...keep}); setAngle(now);
+        const x=Math.cos(dir*rad)*150, y=Math.sin(dir*rad)*150, ends=[[-x+30,-y+20],[x+30,y+20]];
+        for (const [a,b] of [[0,1],[1,0]]) {
+          const got=lineAngle(on(...ends[a]),on(...ends[b]));
+          if (!keep.pv) assert.ok(Math.abs(got-want)<.01, `${dir} ${got}`);
+          const g=persp({...E.crop,angle:got},W,H), p=g.out(...ends[0]), q=g.out(...ends[1]);
+          assert.ok(Math.min(Math.abs(p[0]-q[0]),Math.abs(p[1]-q[1]))<.05, '画的线没有转正');
+        }
+      }
+      setPersp({pv:0,ph:0}); setAngle(0);
+      const draw=(dx,dy)=>{$('#lvl').listeners.pointerdown({button:0,clientX:200,clientY:200,preventDefault(){},stopPropagation(){}});
+        for (const type of ['pointermove','pointerup']) for (const f of [...win[type]||[]]) f({type,clientX:200+dx,clientY:200+dy});};
+      click('画线拉直'); assert.ok(E.line); assert.equal($('#lvl').style.display,'block');
+      draw(5,1); assert.ok(E.line); assert.equal(E.crop.angle,0,'误点一下也转了');
+      draw(100,60); assert.ok(E.line); assert.equal(E.crop.angle,0); assert.match($('#lvmsg').textContent,/15°/);
+      key('Escape'); assert.ok(!E.line); assert.equal(E.tool,'crop','Esc 应该先退出画线');
+      click('画线拉直'); draw(200,20); assert.ok(!E.line); assert.equal($('#lvl').style.display,'none');
+      assert.ok(Math.abs(E.crop.angle-5.71)<.02); assert.ok(cvalid(E.crop));
+    },
     async two_quick_rotations_keep_latest_crop() {
       const withCrop=(x,y,w,h)=>{
         const p=project();
