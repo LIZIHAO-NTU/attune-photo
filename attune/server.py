@@ -884,6 +884,8 @@ class App:
         if size == 1400 and not ai_key:
             kw["auto"] = auto
         im, _, _ = develop(r["raw"] or r["jpg"], bias, size, **kw)
+        if orient.get(r["raw"] or r["jpg"]) != key[7]:       # 算到一半用户转了照片：这张的方向说不准，不能存起来
+            return self.base_render(sid, size, cache, ai=ai, ai_compute=ai_compute, auto_only=auto_only)
         x = np.asarray(im, np.float32) / 255
         if "auto" in kw:
             with _CACHE_LOCK:
@@ -1051,7 +1053,11 @@ class App:
         from . import lensdb, orient
         r = self._shot_files(sid)
         key = (sid, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp())
-        return self.people.find(key, lambda: self.base_render(sid, 1400))
+        hit = self.people.find(key, lambda: self.base_render(sid, 1400))
+        if orient.get(r["raw"] or r["jpg"]) != key[3]:       # 找到一半用户转了照片：重新找
+            self.people.forget()
+            return self.people_in(sid)
+        return hit
 
     def with_style(self, sid: int, x, style, strength: float, full, crop, protect: bool = True, mixed: bool = True):
         """给画面 x 套风格。full：没裁剪的同一张照片；protect：人跟得少一点；mixed=False：不按强度混合。"""
@@ -1480,7 +1486,7 @@ class App:
         r = self._shot_files(sid)
         return r["jpg"] or r["raw"]
 
-    def _cached_jpeg(self, name: str, stamps, render, quality: int) -> bytes:
+    def _cached_jpeg(self, name: str, stamps, render, quality: int, steady=None) -> bytes:
         version = sha256(repr(stamps).encode()).hexdigest()[:24]
         p = self.thumbs / f"{name}_{version}.jpg"
         with _CACHE_LOCK:
@@ -1490,6 +1496,8 @@ class App:
         buf = io.BytesIO()
         render().save(buf, "JPEG", quality=quality)
         data = buf.getvalue()
+        if steady is not None and not steady():      # 算到一半用户转了照片：方向可能是新的，不能按旧的存
+            return data
         tmp = None
         try:
             with NamedTemporaryFile(dir=p.parent, suffix=".tmp", delete=False) as f:
@@ -1510,8 +1518,9 @@ class App:
         row = self._shot_files(sid)
         from . import orient
         stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
+        k = orient.get(stamp[0])
         try:
-            return self._cached_jpeg(f"{sid}_{size}", (*stamp, orient.get(stamp[0])), lambda: load_preview(stamp[0], size), 85)
+            return self._cached_jpeg(f"{sid}_{size}", (*stamp, k), lambda: load_preview(stamp[0], size), 85, lambda: orient.get(stamp[0]) == k)
         except OSError:
             # 原片读不到（移动硬盘没插）：用缓存里这张别的尺寸缩一下，选片还能接着做
             old = self._any_cached(sid)
@@ -1589,8 +1598,11 @@ class App:
             return c
 
         from . import orient
-        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp, orient.get(stamp[0]), orient.get(ref_stamp[0])),
-                                 render, 90)
+        def turned():
+            return orient.get(stamp[0]), orient.get(ref_stamp[0])
+
+        k = turned()
+        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp, *k), render, 90, lambda: turned() == k)
 
 
 def _read_cached_jpeg(path: Path) -> bytes | None:

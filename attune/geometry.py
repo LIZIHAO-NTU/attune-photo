@@ -95,6 +95,29 @@ def fit(c: dict, W: int, H: int) -> dict:
     return dict(c, x=0.25, y=0.25, w=0.5, h=0.5)
 
 
+WARP_MAX = 32000                 # OpenCV 一次最多变换这么宽，超宽的全景要分块
+
+
+def _warp(x, A, w: int, h: int) -> np.ndarray:
+    """A：输出的像素坐标 → 原图像素坐标（3x3）。"""
+    import cv2
+    how = dict(flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+    H, W = x.shape[:2]
+    if max(W, H, w, h) <= WARP_MAX:
+        return cv2.warpPerspective(x, A, (w, h), **how)
+    out, step, pad = np.empty((h, w, *x.shape[2:]), x.dtype), 4096, 8
+    for y0 in range(0, h, step):
+        for x0 in range(0, w, step):
+            y1, x1 = min(h, y0 + step), min(w, x0 + step)
+            q = A @ np.array([[x0, x1, x0, x1], [y0, y0, y1, y1], [1, 1, 1, 1]], float)
+            q = q[:2] / q[2]
+            a, b = np.clip(np.floor(q.min(1)).astype(int) - pad, 0, (W - 1, H - 1))
+            c, d = np.clip(np.ceil(q.max(1)).astype(int) + pad, (a + 1, b + 1), (W, H))
+            T = np.array([[1, 0, -a], [0, 1, -b], [0, 0, 1]]) @ A @ np.array([[1, 0, x0], [0, 1, y0], [0, 0, 1]])
+            out[y0:y1, x0:x1] = cv2.warpPerspective(x[b:d, a:c], T, (x1 - x0, y1 - y0), **how)
+    return out
+
+
 def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
     """x：sRGB 浮点 HxWx3（或 uint8）。返回裁剪 / 拉直后的图。"""
     c = clean(c) if c else None
@@ -104,19 +127,21 @@ def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
     if (c["angle"] or c.get("pv") or c.get("ph")) and not valid(c, W, H, tol=max(1.5, 0.004 * max(W, H))):
         c = clean(fit(c, W, H)) or c      # 从别的比例的照片粘贴过来的裁剪会带出黑角：缩到画面里
     if c.get("pv") or c.get("ph"):
-        import cv2
         M, z = _persp(c, W, H)
         z = min(z, 1 / max(c["w"], c["h"]))      # 画布缩小过，输出时放回来，保住像素
         w, h = max(1, round(c["w"] * W * z)), max(1, round(c["h"] * H * z))
         out = np.array([[c["w"] * W / w, 0, (c["x"] - 0.5) * W + 0.5 * c["w"] * W / w],
                         [0, c["h"] * H / h, (c["y"] - 0.5) * H + 0.5 * c["h"] * H / h], [0, 0, 1]])
         A = np.array([[1, 0, W / 2 - 0.5], [0, 1, H / 2 - 0.5], [0, 0, 1]]) @ M @ out
-        x = cv2.warpPerspective(x, A, (w, h), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+        x = _warp(x, A, w, h)
         return x if x.dtype == np.uint8 else np.clip(x, 0, 1)
     if abs(c["angle"]) >= 0.01:
         import cv2
         M = cv2.getRotationMatrix2D((W / 2 - 0.5, H / 2 - 0.5), c["angle"], 1.0)
-        x = cv2.warpAffine(x, M, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+        if max(W, H) > WARP_MAX:
+            x = _warp(x, np.linalg.inv(np.vstack([M, [0, 0, 1]])), W, H)
+        else:
+            x = cv2.warpAffine(x, M, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
         if x.dtype != np.uint8:
             x = np.clip(x, 0, 1)
     x0, y0 = round(c["x"] * W), round(c["y"] * H)

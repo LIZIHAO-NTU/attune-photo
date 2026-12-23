@@ -322,3 +322,46 @@ def test_black_and_white_tiff_keeps_depth():
         v[:4, :4] = 1.04                      # 一小片高光超过 1，不能让整张变黑
         Image.fromarray(v).save(b)
         assert abs(np.asarray(load_preview(b, 9999)).mean() / 255 - v.mean()) < .01
+
+
+def test_wide_panorama_can_be_straightened():
+    # 分块变换和一次变换的结果要一样；超过上限的宽图不能报错
+    x = np.random.default_rng(3).random((90, 130, 3)).astype(np.float32)
+    x = cv2.resize(x, (5200, 900), interpolation=cv2.INTER_CUBIC)
+    for c in (dict(x=.05, y=.1, w=.9, h=.8, angle=.4), dict(x=.1, y=.2, w=.7, h=.6, angle=1, pv=8, ph=3)):
+        whole = G.apply(x, c)
+        with patch.object(G, "WARP_MAX", 1000):
+            assert np.abs(G.apply(x, c) - whole).max() < .01
+    wide = np.full((64, 33000, 3), .4, np.float32)
+    assert G.apply(wide, dict(x=.05, y=.4, w=.05, h=.1, angle=.01)).shape[1] == 1650
+
+
+def test_turning_while_rendering_never_caches_the_old_direction():
+    with _project([_ridge(900, 600)]) as (app, pid, ids):
+        sid, real, thumb = ids[0], benshe.develop, app.thumb(ids[0], 300)
+        turned = []
+
+        def slow(*a, **k):
+            out = real(*a, **k) if turned else None
+            if out is None:                   # 渲染读原片之前，用户点了旋转
+                turned.append(app.rotate(sid, 1))
+                out = real(*a, **k)
+            return out
+
+        with patch.object(benshe, "develop", slow):
+            assert app.base_render(sid, 700).shape[:2] == (700, 467)
+        app.rotate(sid, -1)
+        assert app.base_render(sid, 700).shape[:2] == (467, 700)
+        import attune.server as S
+        load, done = S.load_preview, []
+
+        def late(*a):
+            if not done:
+                done.append(app.rotate(sid, 1))
+            return load(*a)
+
+        with patch.object(S, "load_preview", late):
+            app.thumb(sid, 310)
+        app.rotate(sid, -1)
+        with Image.open(io.BytesIO(app.thumb(sid, 310))) as im:
+            assert im.width > im.height
