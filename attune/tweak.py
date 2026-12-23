@@ -17,7 +17,7 @@ _RULES: list[tuple[tuple[str, ...], dict, str, str]] = [
     (("暗", "压暗"), dict(exposure=-0.25), source("更暗"), source("更亮")),
     (("对比", "反差", "通透", "层次"), dict(contrast=0.2), source("反差更大"), source("反差更小")),
     (("柔和", "平淡", "柔一点"), dict(contrast=-0.2), source("反差更小"), source("反差更大")),
-    (("灰", "发灰", "雾"), dict(contrast=0.15, blacks=-0.3), source("去灰"), source("去灰")),
+    (("灰", "发灰", "雾"), dict(contrast=0.15, black=-0.3), source("去灰"), source("去灰")),
     (("鲜艳", "饱和", "浓郁", "色彩更", "艳"), dict(vibrance=0.2), source("更鲜艳"), source("更淡")),
     (("淡", "素", "低饱和", "清淡"), dict(saturation=-0.15), source("更淡"), source("更鲜艳")),
     (("天空更蓝", "天更蓝", "蓝天", "天空蓝"), dict(hsl={"Blue": [0, 0.25, -0.15], "Aqua": [0, 0.15, -0.1]}), source("天空更蓝"), source("天空更淡")),

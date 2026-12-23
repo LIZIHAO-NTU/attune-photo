@@ -46,15 +46,15 @@ def test_curve_is_smooth_monotone_and_hits_points():
 
 
 def test_wb_picker_makes_patch_neutral():
-    for rgb in ([0.56, 0.52, 0.46], [0.44, 0.48, 0.56], [0.5, 0.45, 0.5], [0.7, 0.7, 0.66]):
+    for rgb in ([0.56, 0.52, 0.46], [0.44, 0.48, 0.56], [0.5, 0.45, 0.5], [0.7, 0.7, 0.66], [0.62, 0.55, 0.42]):
         t, g = wb_from_patch(rgb)
         y = apply_ops(np.array([[rgb]], np.float32), dict(temp=t, tint=g))[0, 0]
         assert y.max() - y.min() < 0.02, (rgb, y)
-    # 很重的偏色（钨丝灯级别）超出范围：不能完全校正，但要明显更接近中性
-    rgb = [0.62, 0.55, 0.42]
+    # 比钨丝灯还重的偏色超出范围：不能完全校正，但要明显更接近中性
+    rgb = [0.8, 0.5, 0.2]
     t, g = wb_from_patch(rgb)
     y = apply_ops(np.array([[rgb]], np.float32), dict(temp=t, tint=g))[0, 0]
-    assert t == -2 and y.max() - y.min() < 0.5 * (max(rgb) - min(rgb))
+    assert t == -5 and y.max() - y.min() < 0.5 * (max(rgb) - min(rgb))
 
 
 def test_preview_speed():

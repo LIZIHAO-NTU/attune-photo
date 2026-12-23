@@ -78,21 +78,68 @@ def _blocks(x):
         yield x[start:start + rows]
 
 
-def _adjust_hsl(h, hsl):
-    """原地调整 HSV。权重在色相中心和中心 ±45° 之间分段线性，折点都是 15° 的倍数。"""
+def _band_mix(hsl):
+    """8 个色相滑块换成按色相连续变化的三条线：返回 (折点, 色相偏移, 饱和度, 明度, 归一化分母)。
+    权重在色相中心和中心 ±45° 之间分段线性，折点都是 15° 的倍数。"""
     knots = np.arange(0, 361, 15, dtype=float)
     centers = np.array(list(HSL_BANDS.values()), float)
     d = np.abs((knots[:, None] - centers + 180) % 360 - 180)
     w = np.clip(1 - d / 45.0, 0, 1)
     # 分子和分母分别插值，归一化后的权重不再是线性的。
-    total = w.sum(-1) + 1e-6
     dh, ds, dl = (w @ np.array([hsl.get(k, [0, 0, 0]) for k in HSL_BANDS], float)).T
+    return knots, dh, ds, dl, w.sum(-1) + 1e-6
+
+
+def _adjust_hsl(h, hsl):
+    """原地调整 HSV 的色相和明度（饱和度在 _vivid 里）。"""
+    knots, dh, _, dl, total = _band_mix(hsl)
     for block in _blocks(h):
         hue = block[..., 0]
         norm = np.interp(hue, knots, total)
-        block[..., 1] = np.clip(block[..., 1] * (1 + np.interp(hue, knots, ds) / norm), 0, 1)
         block[..., 2] = np.clip(block[..., 2] * (1 + 0.5 * np.interp(hue, knots, dl) / norm * block[..., 1]), 0, 1)
         hue[:] = (hue + np.interp(hue, knots, dh) / norm) % 360
+
+
+# 自然饱和度对各个色相出几分力：肤色所在的红、橙少动，青、蓝多动
+VIBRANCE = ([0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360],
+            [.25, .62, .9, 1.1, 1.12, 1.4, 1.4, 1.2, .85, .7, .57, .42, .25])
+
+
+def _vivid(x, o):
+    """饱和度、自然饱和度、分色饱和度：把颜色推离或拉回同样亮度的灰，明暗不变。
+    快到能显示的边界时自动收住，不会糊成一片纯色。原地改。"""
+    sat, vib = o.get("saturation") or 0.0, o.get("vibrance") or 0.0
+    bands = _band_mix(o["hsl"]) if any(v[1] for v in (o.get("hsl") or {}).values()) else None
+    if not (sat or vib or bands):
+        return
+
+    def adjust(rows):
+        y = x[rows]
+        L = _luma(y)
+        k = np.full(L.shape, 1 + sat, np.float32)
+        if vib or bands:
+            h = _hsv(y)
+            hue, s = h[..., 0], h[..., 1]
+            if bands:
+                knots, _, ds, _, total = bands
+                k *= np.maximum(1 + np.interp(hue, knots, ds) / np.interp(hue, knots, total), 0).astype(np.float32)
+            if vib > 0:                  # 本来就鲜艳的少加；接近灰的看不出色相，一视同仁
+                w = 0.9 + (np.interp(hue, *VIBRANCE).astype(np.float32) - 0.9) * np.minimum(s / 0.15, 1)
+                k *= 1 + vib * w * np.sqrt(1 - s)
+            elif vib < 0:
+                k *= np.maximum(1 + 1.08 * vib * (1 - 0.22 * s), 0)
+        if sat > 0 or vib > 0 or bands:
+            top, low = y.max(-1), y.min(-1)
+            room = np.minimum((1 - L) / np.maximum(top - L, 1e-6), L / np.maximum(L - low, 1e-6)) - 1
+            g, room = np.maximum(k - 1, 0), np.maximum(room, 1e-6)
+            r = np.square(np.square(g / room))
+            k = np.where(k > 1, 1 + g / np.sqrt(np.sqrt(1 + r)), k)
+        k = k.astype(np.float32, copy=False)
+        L = L * (1 - k)
+        for ch in range(3):
+            y[..., ch] = y[..., ch] * k + L
+
+    _by_rows(x, adjust)
 
 
 def curve_lut(points, n: int = 1024) -> np.ndarray:
@@ -147,36 +194,49 @@ def _region(L, radius: float, eps: float):
     return out
 
 
-def _local_contrast(x, amount: float, sigma: float, midtones: bool):
-    """在亮度上加减局部反差：质感（细）和清晰度（粗）。只改亮度，颜色不跟着变脏。"""
+# 一片多大（长边 1400 像素时的像素数）、加的时候多少力度、减的时候多少力度
+TEXTURE, CLARITY = (13.5, 1.3, 0.62), (27, 1.6, 0.6)
+
+
+def _local_contrast(x, amount: float, kind):
+    """在亮度上加减局部反差：纹理（细）和清晰度（粗）。只改亮度，颜色不跟着变脏。
+    普通模糊会在屋檐、山脊旁边留一圈亮边或暗边，所以用贴着边缘的；力度看这一片的明暗，不看单个像素，
+    不然电线、发丝在预览和导出里会差很多。"""
+    size, up, down = kind
     L = _luma_rows(x)
-    # 清晰度的范围大，普通模糊会在屋檐、山脊旁边留一圈亮边或暗边，所以用贴着边缘的
-    b = _region(L, 1.5 * sigma / max(L.shape), 0.01) if midtones else cv2.GaussianBlur(L, (0, 0), sigma)
-    gain = (2.4 if amount > 0 else 0.8) if midtones else (1.6 if amount > 0 else 1.0)      # 清晰度的力度和 Camera Raw 比对过
+    b = _region(L, size / 1400, 0.01)
+    gain = up if amount > 0 else down
+    if kind is TEXTURE and amount > 0:
+        gain /= 1 + 0.8 * amount
     out = np.empty_like(x)
 
     def adjust(rows):
-        l = L[rows]
-        d = l - b[rows]
-        if midtones:                                  # 清晰度主要作用在中间调，避免高光、暗部出光晕
-            d = d * (1 - np.abs(2 * l - 1) ** 2)
+        l, base = L[rows], b[rows]
+        d = (l - base) * (1 - np.square(2 * np.clip(base, 0, 1) - 1))      # 主要作用在中间调
         l2 = np.clip(l + amount * gain * d, 0, 1)
-        np.clip(x[rows] * ((l2 + 1e-4) / (l + 1e-4))[..., None], 0, 1, out=out[rows])
+        np.clip(x[rows] * ((l2 + 1e-3) / (l + 1e-3))[..., None], 0, 1, out=out[rows])
 
     _by_rows(x, adjust)
     return out
 
 
 def _dehaze(x, amount: float):
-    """去雾（暗通道法）：估计雾的亮度和浓度后反推；负数 = 加一层雾。-1..1。"""
-    if amount < 0:
-        A = np.percentile(x, 99, axis=(0, 1))
-        return x + (-amount) * 0.6 * (A - x)
+    """去雾（暗通道法）：估计雾的亮度和浓度后反推；负数 = 加一层雾，亮的地方雾重、暗的地方雾轻。-1..1。"""
     h, w = x.shape[:2]
     s = 400 / max(h, w)
     small = cv2.resize(x, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
     dark = cv2.erode(small.min(-1), np.ones((9, 9), np.uint8))
     A = small.reshape(-1, 3)[np.argsort(dark.ravel())[-max(1, dark.size // 1000):]].mean(0)
+    if amount < 0:
+        veil = _region(_luma_rows(x), *AREA)
+        out = np.empty_like(x)
+
+        def fog(rows):
+            k = np.clip(-1.2 * amount * veil[rows], 0, 0.95)[..., None]
+            np.clip(x[rows] * (1 - k) + A * k, 0, 1, out=out[rows])
+
+        _by_rows(x, fog)
+        return out
     t = 1 - 0.9 * amount * cv2.erode((small / np.maximum(A, 1e-3)).min(-1), np.ones((9, 9), np.uint8))
     t = cv2.resize(cv2.GaussianBlur(t, (0, 0), 3), (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
     out = np.empty_like(x)
@@ -264,11 +324,11 @@ def _grade(x, g: dict):
 
 
 def wb_from_patch(rgb_mean) -> tuple[float, float]:
-    """白平衡吸管：给一块本该是中性灰的颜色（sRGB 0–1 的均值），算出让它变成中性要的 temp、tint（-2..2）。"""
+    """白平衡吸管：给一块本该是中性灰的颜色（sRGB 0–1 的均值），算出让它变成中性要的 temp（-5..5）、tint（-4..4）。"""
     r, g, b = (max(1e-4, float(v)) for v in _lin(np.asarray(rgb_mean, np.float64)))
     t = 2 * (np.log2(b) - np.log2(r))
     tint = 4 * (np.log2(g) - (np.log2(r) + np.log2(b)) / 2)
-    return float(np.clip(t, -2, 2)), float(np.clip(tint, -2, 2))
+    return float(np.clip(t, -5, 5)), float(np.clip(tint, -4, 4))
 
 
 # 多个预览和导出共用线程上限。每个任务只写自己的连续几行。
@@ -312,26 +372,47 @@ def _move(v, ev):
     return _FROM_EV[((np.clip(e, _EV_LO, _EV_HI) - _EV_LO) * _EV_STEP + 0.5).astype(np.int32)]
 
 
-def _tone(x, ev, even: float = 0.0):
-    """x：一条画面；ev：加减多少档，一个数或者每个像素各自的值。
-    最亮和最暗的通道走曲线，中间那个按原来的比例放，颜色不会跑。
-    even：几成改为三个通道乘同样的倍数。压高光时用一半，不然快过曝的皮肤会发红、起斑。"""
-    x = np.clip(x, 0, 1)
-    r, g, b = x[..., 0], x[..., 1], x[..., 2]
-    top, low = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
-    top2, low2 = _move(top, ev), _move(low, ev)
-    k = (top2 - low2) / np.maximum(top - low, 1e-6)
-    y = (x - low[..., None]) * k[..., None] + low2[..., None]
+WIDE = 0.3        # 走曲线之前先把颜色往灰里靠三成，走完再还原：纯红、纯蓝的灯也压得暗、提得亮
+
+
+def _along(x, f, even: float = 0.0):
+    """x：一条画面；f：亮度曲线。最亮和最暗的通道走曲线，中间那个按原来的比例放，颜色不会跑。
+    even：几成改为三个通道乘同样的倍数。压高光时用一点，不然快过曝的皮肤会发红、起斑。"""
+    r, g, b = parts = cv2.split(np.clip(x, 0, 1))
+    L = np.clip(0.2126 * r + 0.7152 * g + 0.0722 * b, 0, 1)
+    high, dim = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
+    gray = WIDE * L
+    top, low = (1 - WIDE) * high + gray, (1 - WIDE) * dim + gray
+    k, c = f(top), f(low)
+    k -= c
+    k /= np.maximum(top - low, 1e-6)
+    c -= low * k
+    # 超出能显示的范围时往同样亮度的灰收，不直接截断：截断会让日落的橙色变成黄色
+    high, dim = high * k + c, dim * k + c
+    if high.max() > 1 or dim.min() < 0:
+        gray = np.clip(L * k + c, 0, 1)
+        over = np.maximum((high - gray) / np.maximum(1 - gray, 1e-6), (gray - dim) / np.maximum(gray, 1e-6))
+        s = 1 / np.maximum(over, 1)
+        k *= s
+        c = c * s + gray * (1 - s)
     if even:
-        L = np.clip(_luma(x), 0, 1)
-        y += np.float32(even) * (x * (_move(L, ev) / np.maximum(L, 1e-4))[..., None] - y)
-    return y
+        k = k * (1 - np.float32(even)) + np.float32(even) * f(L) / np.maximum(L, 1e-4)
+        c *= 1 - np.float32(even)
+    for v in parts:
+        v *= k
+        v += c
+    return np.clip(cv2.merge(parts), 0, 1)
+
+
+def _tone(x, ev, even: float = 0.0):
+    """ev：加减多少档，一个数或者每个像素各自的值。"""
+    return _along(x, lambda v: _move(v, ev), even)
 
 
 # 高光、阴影看的是「这一片有多亮」，不是单个像素：同一片里加减一样多，树叶、砖墙的纹理不会被抹平。
 # 多亮算亮、多暗算暗，跟着整张照片走：夜景里的灰墙算亮的，雪景里的灰墙算暗的。
 SHADE = (2.7, 0.56, 1.56, 2.2)       # 最多几档、分界在哪、分界跟着整张的明暗走多少、过渡快慢
-LIGHT = (0.8, 0.87, 1.9)             # 几档、跟着整张的亮处走多少、过渡快慢
+LIGHT = (1.0, 0.87, 1.9)             # 几档、跟着整张的亮处走多少、过渡快慢
 LIGHT_MAX = 1.6                      # 夜景里的灯最多压这么多档
 AREA = (1 / 30, 0.01)                # 一片有多大（占长边），多强的明暗差算边界
 
@@ -339,7 +420,7 @@ AREA = (1 / 30, 0.01)                # 一片有多大（占长边），多强�
 def _area_ev(L, high: float, low: float):
     """每个像素因为「阴影」「高光」要加减多少档，两张图；没动的那项是 None。"""
     s = min(1.0, 400 / max(L.shape))
-    small = cv2.resize(L, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else L
+    small = cv2.resize(L, [max(1, round(n * s)) for n in L.shape[::-1]], interpolation=cv2.INTER_AREA) if s < 1 else L
     dark = float(np.exp(np.log(np.maximum(small, 0) + 0.1).mean()))       # 整张的平均明暗
     bright = max(0.05, float(np.percentile(small, 90)))                   # 整张的亮处
     area = _region(L, *AREA)
@@ -352,7 +433,8 @@ def _area_ev(L, high: float, low: float):
             dim[rows] = np.float32(low * most) / (1 + (g / np.float32(edge * dark ** follow)) ** np.float32(power))
         if high:
             most, follow, power = LIGHT
-            h = np.minimum(np.float32(most) * (g / np.float32(bright ** follow)) ** np.float32(power), np.float32(LIGHT_MAX))
+            h = np.float32(most) * (g / np.float32(bright ** follow)) ** np.float32(power)
+            h = LIGHT_MAX * (1 - np.exp(-h / np.float32(LIGHT_MAX)))      # 慢慢收住：涨得太快，渐变里亮的会变得比暗的还暗
             if high < 0:                 # 接近纯白的少压：过曝的灯、白天空不会变成一圈灰
                 h = h * (1 - HIGH_KEEP * _ease(L[rows], *HIGH_TOP))
             lit[rows] = np.float32(high) * h
@@ -376,32 +458,89 @@ def _expose(x, o):
     x[:] = _srgb(lin)
 
 
+# 对比度、白色、黑色：整张照片走一条曲线。同样是和 Camera Raw 比对着拟合的（10 张照片，±50、±100）
+# 刻度是「离黑和白多远」：0 = 中灰，负的往黑，正的往白
+_GRID = np.linspace(0, 1, _FINE + 1)
+_ODDS = np.log(np.clip(_GRID, 1e-4, 1 - 1e-4) / (1 - np.clip(_GRID, 1e-4, 1 - 1e-4)))
+
+
+def _sig(u):
+    return 1 / (1 + np.exp(-np.clip(u, -30, 30)))
+
+
+@lru_cache(maxsize=16)
+def _contrast_lut(c: float, mean: float):
+    """分界跟着整张照片的平均明暗走：暗的照片不会一加对比就全黑，亮的照片不会一加就全白。"""
+    a, b, k, soft, deep, at, steep, p, q = ((.476, .408, .741, .34, -1.084, -2.039, 3.225, 1.14, 2.306) if c > 0 else
+                                            (.474, .377, -.634, .687, .677, -3.135, 1.739, .91, .789))
+    mean = min(max(mean, 0.02), 0.98)
+    d, s = _ODDS - (a * np.log(mean / (1 - mean)) + b), abs(c)
+    return _sig(_ODDS + k * s ** p * d / (1 + soft * np.abs(d)) + deep * s ** q * _sig((at - _ODDS) * steep)).astype(np.float32)
+
+
+_AT = [0, 3, 5, 8, 12, 18, 25, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170, 185, 200, 212, 224, 234, 243, 250, 255]
+_WHITES = {.5: [0, 3, 5, 8, 12, 18, 24.8, 34.5, 49, 63.3, 77.5, 91.4, 105, 118.3, 131.7, 145.2, 159, 172.7, 186.8, 198.4, 212, 225.7, 237.5, 246.5, 254],
+           1: [0, 3, 5, 8, 12, 18, 24.8, 34.5, 48.9, 63.2, 77.2, 90.9, 104.1, 116.8, 129.5, 142.1, 154.7, 166.7, 178.4, 187.7, 198.5, 210.8, 224.5, 239, 250]}
+_BLACKS = {.5: [0, 4.3, 7, 10.6, 15.4, 22.8, 31.4, 43.2, 59.7, 75.3, 90.6, 105.7, 120.4, 134.7, 148.3, 161.7, 175.3, 188.7, 202.3, 213.3, 224.9, 234.5, 243.2, 250, 255],
+           1: [0, 6, 9.3, 13.6, 19.6, 28.8, 39.3, 52.6, 70.1, 86.1, 101.3, 116, 130.2, 143.3, 155.5, 167.5, 179.8, 192, 204.5, 214.7, 225.6, 234.9, 243.4, 250, 255],
+           -.5: [0, 0, 0, 0, .3, 2.5, 9.7, 20.3, 36.4, 53.2, 69.8, 86, 101.9, 117.5, 133.4, 149.5, 165.7, 181.5, 197.4, 209.9, 222.8, 233.3, 242.7, 249.9, 255],
+           -1: [0, 0, 0, 0, 0, 0, 0, 0, .4, 7.4, 25.4, 46.7, 67.4, 86.7, 105.7, 126, 147.5, 167.9, 188, 203.3, 219, 231.5, 241.8, 249.8, 255]}
+
+
+def _between(table, v: float, sign: float):
+    """v：0..1。表里只有一半和拉满两档，中间的按比例取。"""
+    half, full = np.array(table[.5 * sign], float), np.array(table[sign], float)
+    at = np.array(_AT, float)
+    y = at + (half - at) * v * 2 if v <= .5 else half + (full - half) * (min(v, 1) - .5) * 2
+    return curve_lut(np.stack([at, y], 1) / 255, _FINE + 1)
+
+
+@lru_cache(maxsize=16)
+def _white_lut(v: float, top: float):
+    """top：整张照片最亮的地方有多亮。离纯白越远，加「白色」推得越多。压暗时和照片无关。"""
+    if v < 0:
+        return _between(_WHITES, -v, 1)
+    a = .423 * v ** 1.965 + min(8.144 * (1 - top), 2.546) * v ** 3.327
+    return _sig(_ODDS + a * np.exp(np.minimum(.897 * (_ODDS - .2) + .007 * (_ODDS - .2) ** 2, 8))).astype(np.float32)
+
+
+@lru_cache(maxsize=16)
+def _black_lut(v: float):
+    return _between(_BLACKS, abs(v), 1 if v > 0 else -1)
+
+
+def _joined(tones):
+    """几条曲线接着走，等于先把曲线接成一条再走一次（颜色怎么跟着走只看最后的结果）。掺了 even 的不能接。"""
+    out = []
+    for lut, even in tones:
+        if out and not even and not out[-1][1]:
+            out[-1] = lut[(out[-1][0] * _FINE + 0.5).astype(np.int32)], 0.0
+        else:
+            out.append((lut, even))
+    return [(_look_up(lut), even) for lut, even in out]
+
+
+def _look_up(lut):
+    return lambda v: lut[(v * _FINE + 0.5).astype(np.int32)]
+
+
+def renamed(o: dict) -> dict:
+    """0.2.4 以前「黑色」往右是压黑，和别的软件相反。旧照片里存的值换成新的写法，画面不变。"""
+    if "blacks" in o:
+        o = dict(o)
+        old = o.pop("blacks")
+        if isinstance(old, (int, float)):
+            o.setdefault("black", -old)
+    return o
+
+
 # 最亮的一段归「白色」：拉低高光不会把过曝的灯、白天空压成一片灰（这一点有意和 Camera Raw 不同，它会压灰）
 HIGH_TOP, HIGH_KEEP = (0.85, 1.0), 0.5       # 从多亮开始放手；纯白处放手多少
-WHITE_RANGE = (0.6, 0.95)                    # 「白色」从多亮开始起作用，到多亮用足
 
 
 def _ease(v, a, b):
     t = np.clip((v - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
-
-
-def _contrast(x, c):
-    if c < 0:
-        return x + abs(c) * 0.5 * (0.5 - x) * (1 - np.abs(2 * x - 1))
-    k = 4 + 6 * c
-    s = (0.5 - x) * k
-    np.exp(s, out=s)
-    s += 1
-    np.reciprocal(s, out=s)
-    # 两端归一化保留原来的双精度，直到曲线取整。
-    s0, s1 = 1 / (1 + np.exp(k / 2)), 1 / (1 + np.exp(-k / 2))
-    s = s - s0
-    s /= s1 - s0
-    s -= x
-    s *= c
-    s += x
-    return s
 
 
 def _curves(o):
@@ -420,13 +559,20 @@ def _curves(o):
     return channels
 
 
-def _basic(x, o):
-    """按原顺序完成降噪、曝光和白平衡、去雾、明暗调整与曲线。"""
+def _thumb(x):
+    s = min(1.0, 400 / max(x.shape[:2]))
+    return cv2.resize(x, [max(1, round(n * s)) for n in x.shape[1::-1]], interpolation=cv2.INTER_AREA) if s < 1 else x
+
+
+def _basic(x, o, whole=None):
+    """按原顺序完成降噪、曝光和白平衡、去雾、明暗调整与曲线。
+    whole：x 只是照片的一块时给出整张，「对比度」「白色」要看整张有多亮。"""
+    o = renamed(o)
     light = o.get("exposure") or o.get("temp") or o.get("tint")
     denoise = o.get("denoise") or o.get("denoise_color")
     fringe = o.get("defringe") or o.get("defringe_green")
-    whole = denoise or fringe or o.get("dehaze") or o.get("skyglow")
-    if whole:
+    heavy = denoise or fringe or o.get("dehaze") or o.get("skyglow")
+    if heavy:
         x = x.astype(np.float32)
     if denoise:
         x = _denoise(x, max(0.0, o.get("denoise", 0.0)), max(0.0, o.get("denoise_color", 0.0)))
@@ -442,15 +588,24 @@ def _basic(x, o):
             light = False
         x = _dehaze(x, float(o["dehaze"])).astype(np.float32, copy=False)
     high, low = o.get("highlights"), o.get("shadows")
-    whites = 0.06 * o.get("whites", 0.0)
-    levels = o.get("blacks") or o.get("fade")
-    if levels:
-        bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)
-    contrast = o.get("contrast")
+    fade, tones = o.get("fade"), []
+    if o.get("whites", 0) > 0 or o.get("contrast"):      # 这两项看整张照片走到这一步时有多亮，在小图上量
+        done = ("highlights", "shadows", "black", "fade") + (("exposure", "temp", "tint") if light else ())
+        small = _basic(_thumb(x if whole is None else whole), {k: o[k] for k in done if o.get(k)})
+    if o.get("black"):
+        tones.append((_black_lut(round(float(o["black"]) / 2, 4)), 0.5 if o["black"] > 0 else 0.0))
+    if o.get("whites"):
+        v = round(float(o["whites"]) / 2, 4)
+        tones.append((_white_lut(v, round(float(np.percentile(small.min(-1), 99)), 4) if v > 0 else 0), 0.5 if v < 0 else 0.0))
+        if o.get("contrast"):
+            small = _along(small, _look_up(tones[-1][0]), tones[-1][1])
+    if o.get("contrast"):
+        tones.append((_contrast_lut(round(float(o["contrast"]), 4), round(float(_luma(small).mean()), 4)), 0.0))
+    tones = _joined(tones)
     curves = _curves(o)
 
     # 降噪、去雾已有私有副本。其余情况分块复制，绝不写调用者的数组。
-    result = x if whole and x.dtype == np.float32 else np.empty(x.shape, np.float32)
+    result = x if heavy and x.dtype == np.float32 else np.empty(x.shape, np.float32)
 
     ev = None
     if high or low:                      # 要看一整片有多亮：前面的步骤先整张做完
@@ -471,19 +626,17 @@ def _basic(x, o):
             if dim is not None:
                 y = _tone(y, dim[rows])
             if lit is not None:
-                y = _tone(y, lit[rows], 0.5 if high < 0 else 0.0)
+                y = _tone(y, lit[rows], 0.25 if high < 0 else 0.0)
         else:
             if result is not x:
                 block[:] = x[rows]
             if light:
                 _expose(block, o)
             y = block
-        if levels:
-            y = bk + (1 - bk) * y
-        if whites:
-            y = y * (1 + whites * _ease(_luma(y), *WHITE_RANGE))[..., None]
-        if contrast:
-            y = _contrast(y, contrast)
+        if fade:
+            y = fade + (1 - fade) * y
+        for f, even in tones:
+            y = _along(y, f, even)
         np.clip(y, 0, 1, out=y)
         for ch, lut in curves.items():
             a = y if ch is None else y[..., ch]
@@ -546,13 +699,13 @@ def _finish(x, vignette, grain):
     _by_rows(x, adjust)
 
 
-def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
-    """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。"""
-    x = _basic(x, o)
+def apply_ops(x: np.ndarray, o: dict, whole: np.ndarray | None = None) -> np.ndarray:
+    """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。whole：x 是裁出来的一块时，给出整张照片。"""
+    x = _basic(x, o, whole)
     if o.get("texture"):                                           # -1..1：细小纹理（皮肤、树叶、石头）
-        x = _local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False)
+        x = _local_contrast(x, float(o["texture"]), TEXTURE)
     if o.get("clarity"):                                           # -1..1：中间调的大块反差
-        x = _local_contrast(x, float(o["clarity"]), 18 * _detail_scale(x), True)
+        x = _local_contrast(x, float(o["clarity"]), CLARITY)
     if o.get("keep_hue"):                                          # [色相, 半宽]：只留这个色相附近的颜色，其余变成同样亮度的灰
         center, width = o["keep_hue"]
         for block in _blocks(x):
@@ -560,22 +713,10 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
             keep = np.clip((width + 20 - away) / 20, 0, 1)[..., None]
             gray = _luma(block)[..., None]
             block[:] = gray + keep * (block - gray)
-    if any(k in o for k in ("hsl", "saturation", "vibrance", "split")):
+    _vivid(x, o)
+    if any(v[0] or v[2] for v in (o.get("hsl") or {}).values()):   # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
         h = _hsv(x)
-        if "hsl" in o:                                             # {"Green": [色相偏移度, 饱和度 -1..1, 明度 -1..1]}
-            _adjust_hsl(h, o["hsl"])
-        vibrance, saturation = o.get("vibrance"), o.get("saturation")
-        if vibrance or saturation:
-            def adjust(rows):
-                s = h[rows, :, 1]
-                if vibrance:  # 低饱和的颜色加得多
-                    s *= 1 + vibrance * (1 - s)
-                    np.clip(s, 0, 1, out=s)
-                if saturation:
-                    s *= 1 + saturation
-                    np.clip(s, 0, 1, out=s)
-
-            _by_rows(h, adjust)
+        _adjust_hsl(h, o["hsl"])
         x = cv2.cvtColor(h, cv2.COLOR_HSV2RGB, dst=x)
     if "split" in o or o.get("grade"):
         for block in _blocks(x):
@@ -672,18 +813,23 @@ def compose(name: str, style: Style | None, strength: float, tweak: dict) -> Sty
 
 BUILTIN = [
     Style(source("胶片暖调"), note=source("微微抬起的黑位、偏暖、颗粒，像彩色负片"),
-          ops=dict(fade=0.05, temp=0.45, contrast=0.15, saturation=-0.1, grain=0.35,
+          ops=dict(exposure=0.1, fade=0.045, temp=0.45, contrast=0.22, saturation=-0.08, grain=0.35,
                    hsl={"Orange": [0, 0.1, 0.05], "Green": [-12, -0.2, 0], "Blue": [-5, -0.15, 0]},
                    split={"shadow": [200, 0.12], "highlight": [38, 0.35]})),
     Style(source("日系清新"), note=source("明亮、低反差、颜色清淡，带一点青绿"),
-          ops=dict(exposure=0.6, contrast=-0.1, highlights=-0.25, shadows=0.35, fade=0.04, temp=-0.15, saturation=-0.12,
-                   hsl={"Green": [15, -0.2, 0.2], "Yellow": [10, -0.15, 0.1], "Orange": [0, -0.05, 0.15], "Blue": [-12, -0.05, 0.15]},
-                   split={"shadow": [185, 0.18]})),
+          ops=dict(exposure=0.7, highlights=-0.15, shadows=0.3, whites=0.5, fade=0.025, temp=-0.15, vibrance=0.12, saturation=-0.1,
+                   hsl={"Green": [15, -0.2, 0.2], "Yellow": [10, -0.15, 0.1], "Orange": [0, 0, 0.12], "Blue": [-14, 0, 0.12]},
+                   split={"shadow": [185, 0.15]})),
     Style(source("浓郁风光"), note=source("颜色饱满、天空更深、草木更绿，适合风景"),
-          ops=dict(contrast=0.22, vibrance=0.35, saturation=0.08, highlights=-0.2, clarity=0.15,
-                   hsl={"Green": [8, 0.1, -0.1], "Blue": [0, 0.1, -0.15], "Aqua": [5, 0.1, -0.05], "Orange": [3, -0.28, 0.05], "Red": [0, -0.12, 0]})),
+          ops=dict(contrast=0.28, vibrance=0.38, saturation=0.04, highlights=-0.25, clarity=0.2,
+                   hsl={"Green": [4, -0.12, -0.2], "Yellow": [0, -0.05, 0], "Blue": [-5, 0.05, -0.2], "Aqua": [5, 0.1, -0.1], "Orange": [3, -0.28, 0.05], "Red": [0, -0.12, 0]})),
+    Style(source("湖光秋色"), note=source("天空和水面深而偏青，秋叶橙红浓郁，暗部透一点墨绿，适合晴天的山水和秋天"),
+          ops=dict(exposure=-0.35, contrast=0.5, highlights=-0.35, whites=-0.4, black=-0.45, shadows=0.08, vibrance=0.25, vignette=-0.3,
+                   hsl={"Blue": [-15, 0.75, -0.65], "Aqua": [8, 0.45, -0.45], "Green": [-30, -0.3, -0.35], "Yellow": [-29, 0.12, -0.15],
+                        "Orange": [-5, 0.15, 0.08], "Red": [8, 0.18, 0.08], "Magenta": [14, -0.1, 0]},
+                   split={"shadow": [180, 0.3], "highlight": [32, 0.1]})),
     Style(source("沉静纪实"), note=source("颜色收敛、暗部扎实，适合街头和日常"),
-          ops=dict(contrast=0.32, saturation=-0.3, highlights=-0.25, shadows=-0.2, clarity=0.12,
+          ops=dict(exposure=0.1, contrast=0.28, saturation=-0.28, highlights=-0.2, shadows=-0.05, clarity=0.18,
                    hsl={"Blue": [-15, -0.2, -0.1], "Red": [5, -0.1, -0.05], "Green": [-10, -0.2, -0.05], "Yellow": [-5, -0.1, 0]},
                    split={"shadow": [210, 0.1], "highlight": [45, 0.1]})),
     Style(source("怀旧琥珀"), note=source("褪色、泛黄的高光，像放了很多年的相片"),
@@ -699,15 +845,15 @@ BUILTIN = [
                    hsl={"Green": [40, -0.4, -0.1], "Blue": [-10, 0.1, -0.1], "Orange": [0, 0.15, 0.05]},
                    vignette=-0.25)),
     Style(source("灰绿"), note=source("低饱和、绿色偏灰青，安静克制的电影感"),
-          ops=dict(saturation=-0.3, fade=0.04, contrast=0.1,
-                   hsl={"Green": [25, -0.45, -0.1], "Yellow": [-10, -0.3, 0], "Aqua": [0, -0.2, 0]},
+          ops=dict(exposure=0.1, saturation=-0.28, fade=0.04, contrast=0.16,
+                   hsl={"Green": [25, -0.4, -0.1], "Yellow": [-10, -0.25, 0], "Aqua": [0, -0.2, 0], "Blue": [-14, -0.3, 0], "Purple": [-15, -0.3, 0]},
                    split={"shadow": [165, 0.25], "highlight": [45, 0.15]})),
     Style(source("暗调"), note=source("压暗、浓郁、阴影偏冷高光偏暖的暗调电影感"),
-          ops=dict(exposure=-0.65, contrast=0.35, highlights=-0.5, saturation=0.05,
+          ops=dict(exposure=-0.55, contrast=0.32, highlights=-0.4, saturation=0.03,
                    split={"shadow": [205, 0.4], "highlight": [30, 0.35]}, vignette=-0.4,
-                   hsl={"Red": [0, 0.15, -0.1], "Orange": [0, 0.1, 0]})),
+                   hsl={"Red": [0, 0.12, -0.1], "Orange": [0, -0.08, 0], "Blue": [-8, -0.2, -0.05]})),
     Style(source("柔光"), note=source("柔光、低反差、粉青色调，像记忆里的画面"),
-          ops=dict(fade=0.1, contrast=-0.4, glow=0.35, saturation=-0.15,
+          ops=dict(fade=0.08, contrast=-0.3, glow=0.35, saturation=-0.15,
                    split={"shadow": [185, 0.3], "highlight": [330, 0.3]}, exposure=0.15)),
     Style(source("霓虹夜色"), note=source("冷蓝的暗部，灯光带一圈红晕，适合夜景"),
           ops=dict(temp=-0.8, contrast=0.2, vibrance=0.15, halation=1.0, grain=0.25,
@@ -718,9 +864,9 @@ BUILTIN = [
                    hsl={"Red": [18, -0.1, 0], "Orange": [6, 0.15, 0.1], "Yellow": [-14, 0, 0.05]},
                    split={"highlight": [40, 0.25]})),
     Style(source("冷峻"), note=source("高反差、低饱和、质感硬朗，像留银冲洗的电影"),
-          ops=dict(saturation=-0.5, contrast=0.45, clarity=0.25, grain=0.3, split={"shadow": [215, 0.12]})),
+          ops=dict(exposure=0.2, saturation=-0.55, contrast=0.45, whites=0.4, clarity=0.35, grain=0.3, split={"shadow": [215, 0.12]})),
     Style(source("黑白"), note=source("橙色滤镜式黑白，天空更深、肤色更亮"),
-          ops=dict(bw=[0.35, 0.55, 0.10], contrast=0.25, grain=0.2)),
+          ops=dict(bw=[0.55, 0.53, -0.08], contrast=0.32, clarity=0.12, grain=0.2)),
 ]
 
 
@@ -777,14 +923,14 @@ def load_lightroom_preset(path: str | Path, name: str | None = None) -> Style:
     if "Exposure2012" in a:
         o["exposure"] = num("Exposure2012")
     for lr, ours in (("Contrast2012", "contrast"), ("Highlights2012", "highlights"), ("Shadows2012", "shadows"),
-                     ("Whites2012", "whites"), ("Blacks2012", "blacks"), ("Vibrance", "vibrance"),
+                     ("Whites2012", "whites"), ("Blacks2012", "black"), ("Vibrance", "vibrance"),
                      ("Saturation", "saturation")):
         if lr in a:
-            o[ours] = num(lr) / 100.0
+            o[ours] = num(lr) / (50.0 if ours in ("whites", "black") else 100.0)      # 我们这两项拉满存成 2
     if "IncrementalTemperature" in a:
-        o["temp"] = num("IncrementalTemperature") / 100.0
+        o["temp"] = num("IncrementalTemperature") / 11.0      # 它的 20 约等于红、蓝拉开 0.93 档
     if "IncrementalTint" in a:
-        o["tint"] = num("IncrementalTint") / 100.0
+        o["tint"] = num("IncrementalTint") / 25.0
     if "Temperature" in a or "Tint" in a:
         unsupported.append(source("绝对色温 / 色调（只对单张 RAW 有意义，作为风格时忽略）"))
     hsl = {}

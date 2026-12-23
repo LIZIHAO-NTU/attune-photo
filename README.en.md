@@ -24,7 +24,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 
 **Edit**
 - The default "Faithful" look restores what you saw. It is not a filter, and what it changed is shown on the sliders, so you can carry on from there.
-- 14 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
+- 15 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
 - RAW files leave the most room for editing. JPG and HEIC photos open unchanged and can be edited too, but AI denoise, lens correction and learning your editing taste are RAW only for now.
 - The focus so far is landscapes and everyday photos. **Portrait features are not available yet** (such as blemish removal, people masks and closed-eye checks); they are planned for the future.
 
@@ -47,7 +47,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 **Edit**
 - Default "Faithful" look: anchored to the camera's metering, it restores what you saw, recovers highlights and keeps night scenes dark. It is not a filter. What it changed is shown on the sliders, so you can carry on from there.
 - Once you have exported enough photos, the app asks whether Faithful should learn your editing taste (from RAW files only for now). The result is used only if it gets closer to your own edits, and photos you have already edited do not change.
-- 14 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
+- 15 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
 - The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), defringe.
 - Masks: sky detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
 - Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB, downloaded on first use).

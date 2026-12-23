@@ -193,10 +193,13 @@ def explain(a_before: np.ndarray, a_ops: dict) -> list[str]:
     if abs(d) > 3:
         out.append(source("整体更亮") if d > 0 else source("整体更暗"))
     m0 = measure(apply_ops(sa, {"exposure": a_ops["exposure"]})) if "exposure" in a_ops else m0   # 冷暖不算提亮带来的变化
-    d = m1["b"] - m0["b"]
+    # 反差、饱和度也会带动冷暖的读数，那不是你想要的「更暖」：只看其他调整带来的
+    tone = ("contrast", "saturation", "vibrance", "highlights", "shadows", "whites", "black", "dehaze")
+    hue = measure(apply_ops(sa, {k: v for k, v in a_ops.items() if k not in tone}))
+    d = hue["b"] - m0["b"]
     if abs(d) > 1.5:
         out.append(source("更暖") if d > 0 else source("更冷"))
-    d = m1["a"] - m0["a"]
+    d = hue["a"] - m0["a"]
     if abs(d) > 1.5:
         out.append(source("偏品红") if d > 0 else source("偏绿"))
     # 提亮本身就会拉大反差、让颜色变浓：反差和浓淡跟「只改曝光、冷暖」的结果比，才是你真正的意图

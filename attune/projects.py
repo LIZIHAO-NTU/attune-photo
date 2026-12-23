@@ -90,6 +90,11 @@ def shown_name(rec: dict) -> str:
     return base + ("" if n is None else f" ({n})" if language.get() == "en" else f"（{n}）")
 
 
+def _load(text: str) -> dict:
+    from .styles import renamed
+    return json.loads(text, object_hook=renamed if '"blacks"' in text else None)
+
+
 def _mtime(p: Path) -> float:
     try:
         return p.stat().st_mtime
@@ -115,7 +120,7 @@ class Projects:
             try:
                 with _UPDATE_LOCK:
                     data = p.read_text("utf-8", errors="replace")
-                rec = json.loads(data)
+                rec = _load(data)
                 if rec == {}:              # 刚占住编号、还没写完的项目先跳过
                     continue
                 if not _valid(rec, p.stem):
@@ -163,7 +168,7 @@ class Projects:
 
     def get(self, pid: str) -> dict:
         with _UPDATE_LOCK:
-            rec = json.loads(self._path(pid).read_text("utf-8"))
+            rec = _load(self._path(pid).read_text("utf-8"))
             if rec and not _valid(rec, pid):
                 raise ValueError(t("这个项目的记录损坏了，打不开。其他项目和原片不受影响。"))
             rec = versions.current_names(rec)

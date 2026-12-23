@@ -212,7 +212,7 @@ function noiseOps(e){const o={};for(const k of ['denoise','denoise_color'])if(e.
 // ---- 学到的蒙版习惯 ----
 // 新建的天空（或天空反选）蒙版还没调滑块时，提示这个人平时怎么调，点一下套用
 let MHINT=null;
-const HINT_LABEL=()=>({exposure:t("曝光"),contrast:t("对比度"),highlights:t("高光"),shadows:t("阴影"),whites:t("白色"),blacks:t("黑色"),temp:t("色温"),tint:t("色调"),saturation:t("饱和度"),vibrance:t("自然饱和度"),texture:t("纹理"),clarity:t("清晰度"),dehaze:t("去除薄雾")});
+const HINT_LABEL=()=>({exposure:t("曝光"),contrast:t("对比度"),highlights:t("高光"),shadows:t("阴影"),whites:t("白色"),black:t("黑色"),temp:t("色温"),tint:t("色调"),saturation:t("饱和度"),vibrance:t("自然饱和度"),texture:t("纹理"),clarity:t("清晰度"),dehaze:t("去除薄雾")});
 function maskHint(m){const p=(m.parts||[]).find(x=>x.on!==false);if(!p||!MHINT||Object.keys(m.ops||{}).length)return '';
  const inv=!!m.invert!==!!p.invert,h=MHINT[p.kind+(inv?'_inv':'')];if(!h)return '';
  const L=HINT_LABEL(),txt=Object.entries(h.ops).filter(([k])=>L[k]).map(([k,v])=>`${L[k]} ${v>0?'+':''}${k==='exposure'?v.toFixed(2):Math.round(v*100)}`).join(t("、"));if(!txt)return '';

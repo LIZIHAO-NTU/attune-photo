@@ -17,7 +17,7 @@ def test_parse_basic_and_degree():
 
 def test_parse_special_cases():
     o, ok, _ = parse("别那么灰")
-    assert o["contrast"] > 0 and o["blacks"] < 0           # 去灰，不是加灰
+    assert o["contrast"] > 0 and o["black"] < 0           # 去灰，不是加灰
     o, _, _ = parse("天空更蓝，高光太亮")
     assert o["hsl"]["Blue"][1] > 0 and o["highlights"] < 0
     o, ok, bad = parse("暗部提一提然后加点胶片感，再来点魔法")
@@ -28,7 +28,8 @@ def test_clean_ops_whitelist():
     from attune.server import _clean_ops
     o = _clean_ops({"temp": 9, "curve": [[0, 1]] * 9999, "hsl": {"Blue": [0, 5, 0], "Evil": [1, 1, 1], "Red": "x"},
                     "exposure": float("nan")})
-    assert o == {"temp": 2.0, "hsl": {"Blue": [0.0, 1.0, 0.0]}}
+    assert o == {"temp": 5.0, "hsl": {"Blue": [0.0, 1.0, 0.0]}}
+    assert _clean_ops({"blacks": 0.6}) == {"black": -0.6}     # 0.2.4 以前「黑色」的方向是反的
     assert _clean_ops("nope") == {} and _clean_ops(None) == {}
 
 

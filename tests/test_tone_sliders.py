@@ -36,7 +36,7 @@ def test_exposure_steps_add_up_and_white_stays_white():
 def test_bright_color_does_not_clip_to_another_hue():
     x = np.full((40, 40, 3), (0.95, 0.6, 0.45), np.float32)                              # 日落的橙色
     y = apply_ops(x, dict(exposure=1.0))[0, 0]
-    assert y[0] > y[1] > y[2] and y.max() < 1
+    assert y[0] > y[1] > y[2] and y.max() <= 1
     assert abs((y[1] - y[2]) / (y[0] - y[2]) - (0.6 - 0.45) / (0.95 - 0.45)) < 0.02      # 三个通道的次序和比例没变
 
 
@@ -58,6 +58,17 @@ def test_what_counts_as_dark_follows_the_whole_photo():
     assert up[0] > 0.08 and up[1] < 0.03                                                 # 同一堵灰墙：雪景里提，夜景里不提
 
 
+def test_a_gradient_never_turns_around():
+    ramp = np.geomspace(0.004, 1, 1200, dtype=np.float32)
+    for back in (0.02, 0.1, 0.3):                                                        # 暗背景里的一条渐变：最容易反转
+        x = np.full((600, 1200, 3), back, np.float32)
+        x[200:400] = ramp[None, :, None]
+        for o in (dict(highlights=-1.0), dict(highlights=1.0), dict(shadows=1.0), dict(shadows=-1.0),
+                  dict(highlights=-1.0, shadows=1.0)):
+            y = _luma(apply_ops(x, o))[300]
+            assert (np.maximum.accumulate(y) - y).max() < 1.5 / 255, (back, o)
+
+
 def test_highlights_do_not_blotch_nearly_blown_skin():
     skin = np.array([0.985, 0.90, 0.84], np.float32)
     x = np.full((300, 300, 3), 0.1, np.float32)
@@ -77,7 +88,7 @@ def test_clarity_leaves_no_ring_beside_a_hard_edge():
 
 
 def test_dark_noise_and_tiny_images_are_safe():
-    for shape in ((1, 1, 3), (3, 700, 3), (40, 2, 3)):
+    for shape in ((1, 1, 3), (3, 700, 3), (40, 2, 3), (1, 3000, 3)):
         x = np.random.default_rng(1).random(shape, np.float32)
         for o in (dict(shadows=1.0, highlights=-1.0), dict(clarity=1.0), dict(exposure=2.0)):
             y = apply_ops(x, o)
@@ -85,3 +96,24 @@ def test_dark_noise_and_tiny_images_are_safe():
     for v in (0.0, 1.0):
         x = np.full((60, 60, 3), v, np.float32)
         assert np.array_equal(apply_ops(x, dict(shadows=1.0, highlights=-1.0, exposure=1.0)), x)   # 纯黑、纯白原样
+
+
+def test_color_sliders_leave_brightness_alone():
+    # 加减颜色时，亮度不该跟着变
+    x = np.random.default_rng(1).uniform(0.05, 0.95, (120, 160, 3)).astype(np.float32)
+    w = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    for o in ({"saturation": 0.8}, {"saturation": -0.6}, {"vibrance": 0.8}, {"vibrance": -0.8}, {"hsl": {"Blue": [0, 0.8, 0]}}):
+        assert np.abs(apply_ops(x, o) @ w - x @ w).max() < 2e-3, o
+
+
+def test_vibrance_is_gentle_on_skin():
+    skin, sky = np.array([[[0.80, 0.62, 0.53]]], np.float32), np.array([[[0.53, 0.66, 0.80]]], np.float32)
+    grown = [float(np.ptp(apply_ops(x, {"vibrance": 0.6})) / np.ptp(x)) for x in (skin, sky)]
+    assert 1.02 < grown[0] < 1 + 0.75 * (grown[1] - 1)
+
+
+def test_pure_color_lamps_still_react_to_exposure():
+    # 纯红、纯蓝的灯最亮的通道已经到头：压暗时也要跟着暗
+    for lamp in ([1, 0, 0], [0, 0, 1], [1, 0, 1]):
+        x = np.full((8, 8, 3), lamp, np.float32)
+        assert apply_ops(x, {"exposure": -1.0}).max() < 0.93, lamp

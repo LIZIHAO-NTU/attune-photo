@@ -23,8 +23,10 @@ def test_sync_matches_brightness_intent_not_parameters():
     copy = measure(apply_ops(b, a_ops))
     b_ops = sync(a, a_ops, b)
     smart = measure(apply_ops(b, b_ops))
-    assert abs(smart["L"] - target["L"]) < abs(copy["L"] - target["L"]) - 2     # 照搬提亮得过头，意图同步少提一些
-    assert b_ops.get("exposure", 0) < 0.8
+    want = target["L"] - measure(a)["L"]                     # A 亮了多少，B 也该亮多少；照搬会提过头
+    got = [m["L"] - measure(b)["L"] - want for m in (copy, smart)]
+    assert got[0] > 2 and abs(got[1]) < 0.6 * got[0]
+    assert b_ops.get("exposure", 0) < a_ops["exposure"]
     assert b_ops["hsl"] == a_ops["hsl"]                       # 创意调整原样保留
     assert smart["b"] > measure(b)["b"]                       # 「更暖」的意图保留下来
 

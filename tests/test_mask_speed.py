@@ -7,7 +7,7 @@ from attune.server import _clean_ops
 from attune.styles import apply_ops
 
 SAMPLE = {"exposure": 0.7, "temp": 0.5, "tint": -0.4, "whites": 0.4,
-          "blacks": -0.3, "fade": 0.1, "contrast": 0.5, "curve": [[0, 0.05], [0.5, 0.6], [1, 0.95]],
+          "black": -0.3, "fade": 0.1, "contrast": 0.5, "curve": [[0, 0.05], [0.5, 0.6], [1, 0.95]],
           "curve_r": [[0, 0], [0.5, 0.55], [1, 1]], "curve_g": [[0, 0], [0.5, 0.45], [1, 1]],
           "curve_b": [[0, 0.1], [1, 1]], "hsl": {"Blue": [10, -0.4, -0.3], "Green": [-8, 0.3, 0.2]},
           "saturation": 0.4, "vibrance": 0.5, "split": {"shadow": [210, 0.3], "highlight": [40, 0.3], "balance": 0.2},
@@ -29,7 +29,7 @@ def test_pointwise_ops_give_the_same_result_on_a_crop():
     for k, v in SAMPLE.items():
         o = _clean_ops({k: v}) or {k: v}                  # split、bw 只在内置风格里用，界面不能直接设
         whole = apply_ops(x.copy(), o)[box]
-        part = apply_ops(x[box].copy(), o)
+        part = apply_ops(x[box].copy(), o, x)
         assert np.abs(whole - part).max() < 1e-6, k
 
 
