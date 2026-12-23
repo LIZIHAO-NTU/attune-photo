@@ -212,6 +212,13 @@ _CACHE: OrderedDict = OrderedDict()
 _LOCK = threading.Lock()
 
 
+def forget():
+    """识别模型下载、删除以后：记住的选区作废。"""
+    with _LOCK:
+        _CACHE.clear()
+        _FIT.clear()
+
+
 def _key(p, img, stamp):
     body = {k: v for k, v in p.items() if k not in ("id", "mode", "on", "invert")}
     return stamp, img.shape, json.dumps(body, sort_keys=True)

@@ -48,8 +48,9 @@ def class_ids(labels: dict[int, str] | None) -> dict[str, list[int]]:
 
 def softmax(z: np.ndarray) -> np.ndarray:
     z = z - z.max(0, keepdims=True)
-    e = np.exp(z)
-    return e / e.sum(0, keepdims=True)
+    np.exp(z, out=z)
+    z /= z.sum(0, keepdims=True)
+    return z
 
 
 class SceneModel:
@@ -64,7 +65,7 @@ class SceneModel:
     def kinds(self):
         return [k for k, v in self.ids.items() if v]
 
-    def _probs(self, img: np.ndarray) -> np.ndarray:
+    def _probs(self, img: np.ndarray) -> dict[str, np.ndarray]:
         key = (img.shape, float(img[::37, ::37].sum()))
         if key != self._key:
             h, w = img.shape[:2]
@@ -74,15 +75,15 @@ class SceneModel:
                 H = W = self.square
             x = cv2.resize(np.ascontiguousarray(img, np.float32), (W, H), interpolation=cv2.INTER_AREA)
             x = ((x - MEAN) / STD).transpose(2, 0, 1)[None]
-            self._prob, self._key = softmax(np.asarray(self.run(np.ascontiguousarray(x, np.float32)), np.float32)[0]), key
+            p = softmax(np.asarray(self.run(np.ascontiguousarray(x, np.float32)), np.float32)[0])
+            # 只留用得上的几种：150 类全留着要三百多 MB
+            self._prob, self._key = {k: p[i].sum(0) for k, i in self.ids.items() if i}, key
         return self._prob
 
     def __call__(self, kind, img, strokes=None) -> np.ndarray:
-        ids = self.ids.get(kind)
-        if not ids:
+        if not self.ids.get(kind):
             raise Unavailable(kind)
-        p = self._probs(img)
-        a = p[ids].sum(0)
+        a = self._probs(img)[kind]
         h, w = img.shape[:2]
         return np.clip(cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR), 0, 1)
 
@@ -100,7 +101,9 @@ def load(path: Path, square: int = 0) -> SceneModel:
                 d = d.get("id2label", d) if isinstance(d, dict) else None
                 if isinstance(d, dict) and all(str(k).isdigit() for k in d):
                     labels = {int(k): v for k, v in d.items()}
-        s = ort.InferenceSession(z.read(onnx), providers=["CPUExecutionProvider"])
+        opt = ort.SessionOptions()      # 不留缓冲池：不然用过一次就一直占着 2 GB 内存（只慢约 0.3 秒）
+        opt.enable_cpu_mem_arena = opt.enable_mem_pattern = False
+        s = ort.InferenceSession(z.read(onnx), opt, providers=["CPUExecutionProvider"])
     inp, out = s.get_inputs()[0].name, s.get_outputs()[0].name
     return SceneModel(lambda x: s.run([out], {inp: x})[0], labels, square=square)
 

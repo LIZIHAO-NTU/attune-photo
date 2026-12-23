@@ -399,7 +399,7 @@ function cases() {
       assert.ok(dialog && MDW); closeM(); assert.ok(!dialog && MDW, '关掉窗口后不再继续');
       assert.equal(mdState('cull',MDW.st),'50%'); assert.equal(mdState('people',MDW.st),'等待中');
       await advance(400); status('m').reply({status:'error',error:'x',items:{cull:1,people:0},failed:['people']}); await tick();
-      assert.ok(!MDW && !(1 in PEO)); assert.match(notice(),/人物识别没有下载成功/);
+      assert.ok(!MDW && !(1 in PEO)); assert.match(notice(),/天空和人物识别没有下载成功/);
     },
     async vision_refresh_error() {
       P = project(); render();

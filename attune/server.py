@@ -1463,8 +1463,11 @@ class App:
         if not V.ready(self.cfg):
             V.use(self, mine if mine.is_file() else None)
         self.people.reset()
+        from .masks import forget
+        forget()                               # 天空、人物的选区要用新的办法重新找
         with _CACHE_LOCK:                      # 有没有保护人物，画面不一样
-            self._style_cache = self._full_style = None
+            self._style_cache = self._full_style = self._mask_big = None
+            self._mask_cache.clear()
 
     def start_ai(self, kind: str, sid: int | None = None) -> str:
         from . import ai_denoise as A

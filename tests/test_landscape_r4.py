@@ -378,3 +378,60 @@ def test_turning_while_rendering_never_caches_the_old_direction():
         app.rotate(sid, -1)
         with Image.open(io.BytesIO(app.thumb(sid, 310))) as im:
             assert im.width > im.height
+
+
+def _dusk():
+    # 高感光度的黄昏：天空渐变、地平线上一条亮带、一根烟囱，加很强的噪点
+    H, W = 900, 1350
+    y = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
+    x = np.repeat(np.array([.36, .40, .55], np.float32) + y * np.array([.25, .06, -.08], np.float32), W, 1)
+    x[500:560] = (.95, .62, .38)
+    x[560:] = (.05, .05, .06)
+    x[250:560, 700:730] = (.10, .10, .12)
+    x += np.random.default_rng(5).normal(0, .06, x.shape).astype(np.float32)
+    return np.clip(x, 0, 1)
+
+
+def test_noisy_dusk_sky_has_no_specks():
+    from attune import segment
+    a = segment.sky(_dusk())
+    sky = np.zeros(a.shape, bool)
+    sky[20:480, 20:660] = True
+    assert (a[sky] > .9).mean() > .995 and a[620:].max() < .1 and a[300:450, 706:724].mean() < .15
+
+
+def test_model_sky_snaps_to_edges():
+    from attune import segment
+    from attune.masks import Unavailable
+    x = _dusk()
+    truth = np.zeros(x.shape[:2], np.float32)
+    truth[:560] = 1
+    truth[250:560, 700:730] = 0
+    p = cv2.GaussianBlur(cv2.resize(truth, (96, 64), interpolation=cv2.INTER_AREA), (0, 0), 1.5)     # 模型给的边很粗
+    a = segment.sky_from(x, cv2.resize(p, (1350, 900)))
+    assert np.abs(a - truth).mean() < .02
+    assert a[505:545, 50:650].mean() > .95                 # 贴着地平线的亮带也是天空
+    try:
+        segment.sky_from(x, np.zeros_like(truth))
+    except Unavailable:
+        pass
+    else:
+        raise AssertionError("没有天空时要说没找到")
+
+
+def test_new_model_finds_the_sky_again():
+    calls = []
+
+    def find(kind, img, strokes=None):
+        calls.append(kind)
+        return np.zeros(img.shape[:2], np.float32)
+
+    with _project([_ridge(900, 600)]) as (app, pid, ids):
+        m = _mask(dict(kind="sky"))[0]
+        x = app.base_render(ids[0], 900)
+        M.Picture(x, find).alpha(m)
+        M.Picture(x, find).alpha(m)
+        assert calls == ["sky"]
+        app.models_changed()
+        M.Picture(x, find).alpha(m)
+        assert calls == ["sky", "sky"]

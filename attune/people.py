@@ -148,15 +148,21 @@ class People:
             self._model = load(self.path, square=768)
         return self._model
 
-    # 蒙版里的「人物」也用它（见 segment.Finder）。别的类别还没在真实照片上试过，先不开放
+    # 蒙版里的「人物」和「天空」也用它（见 segment.Finder）。
+    # 天空在 129 张真实风光上和传统方法比过（2026-12-24）：日落、夜景、被桥和树隔开的天空都找得到，也不会把水面当成天空。
+    # 别的类别还没在真实照片上试过，先不开放
     def kinds(self):
-        return ["person"]
+        return ["person", "sky"]
 
     def __call__(self, kind, img, strokes=None) -> np.ndarray:
         from .i18n import t
         from .masks import Unavailable
         with self._lock:
-            a = clean(self.model()(kind, img))
+            p = self.model()(kind, img)
+        if kind == "sky":
+            from .segment import sky_from
+            return sky_from(img, p)
+        a = clean(p)
         if a is None:
             raise Unavailable(t("没有在这张照片里找到人"))
         return a

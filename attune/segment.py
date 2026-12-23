@@ -106,7 +106,7 @@ def sky(img) -> np.ndarray:
     lowest = np.where(seed.any(1))[0].max()
     label[min(H - 2, lowest + H // 12):] = cv2.GC_BGD
     label[green & ~seed] = cv2.GC_BGD
-    a = _grabcut(x, label, 2)
+    a = _no_specks(_grabcut(x, label, 2))
     # 树枝缝里的天空也要：颜色和周围天空一样的小块留下，离天空很远的去掉
     near = cv2.dilate(seed.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
     return fill_sky(img, a * near)
@@ -125,18 +125,40 @@ def _night_fill(img, x, seed, green):
     return _back(cv2.GaussianBlur(a.astype(np.float32), (0, 0), 0.8), img)
 
 
+def _no_specks(a):
+    """高感光度的天空里，噪点会在选区上打出几个像素的小洞；后面要收缩选区，小洞会变成一块块方斑。先补上。"""
+    n, c, stat, _ = cv2.connectedComponentsWithStats((a < 0.5).astype(np.uint8), connectivity=8)
+    hole = stat[:, cv2.CC_STAT_AREA] <= 8
+    hole[0] = False
+    return np.where(hole[c], np.float32(1), a)
+
+
+def sky_from(img, p) -> np.ndarray:
+    """识别模型给出每个像素是天空的把握 p（0..1，边缘比较粗），这里贴到真正的边上。"""
+    if (p > 0.5).mean() < 0.004:
+        raise Unavailable(t("没有在这张照片里找到天空"))
+    H, W = img.shape[:2]
+    s = 480 / max(H, W)
+    near = cv2.resize(p, (round(W * s), round(H * s)), interpolation=cv2.INTER_AREA) > 0.15
+    near = cv2.dilate(near.astype(np.uint8), np.ones((13, 13), np.uint8)).astype(np.float32)
+    return fill_sky(img, (p > 0.5).astype(np.float32), p) * _back(near, img)
+
+
 FILL_WORK = 2400
 
 
-def fill_sky(img, a) -> np.ndarray:
+def fill_sky(img, a, sure=None) -> np.ndarray:
     """把天空补到真正的边上：和附近天空颜色一样的地方（树枝缝、被切掉的一角）补进来，
-    颜色明显不同的树叶、屋檐退出去。这样压暗天空时，树的边缘不会留一圈亮边。"""
+    颜色明显不同的树叶、屋檐退出去。这样压暗天空时，树的边缘不会留一圈亮边。
+    sure：识别模型的把握；很有把握、又不比附近天空暗的地方直接算天空（日落时贴着山和树梢的那条亮带）。"""
+    from .denoise import denoise
     x = _small(img, FILL_WORK)               # 树叶缝里的小块天空：图太小就糊成树叶了
     H, W = x.shape[:2]
     z = max(1.0, max(H, W) / 1000)           # 下面的核大小是按 1000 像素定的
     kk = lambda n: np.ones((round(n * z) | 1, round(n * z) | 1), np.uint8)
     a = cv2.resize(a.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
-    lab = cv2.cvtColor(np.ascontiguousarray(x, np.float32), cv2.COLOR_RGB2LAB)
+    # 下面逐个像素比颜色：噪点会让选区变成麻点，所以先降噪（没有噪点的照片几乎不变）
+    lab = cv2.cvtColor(np.ascontiguousarray(denoise(x, 1, 1), np.float32), cv2.COLOR_RGB2LAB)
     core = cv2.erode((a > 0.5).astype(np.uint8), kk(9)).astype(np.float32)
     if core.mean() < 0.005:
         core = (a > 0.5).astype(np.float32)
@@ -159,6 +181,9 @@ def fill_sky(img, a) -> np.ndarray:
     # 天空深处（云、太阳）保持全选，比周围天空暗一大截的除外：那是逆光的细枝、电线、鸟
     inside = (cv2.erode((a > 0.5).astype(np.uint8), kk(15)) > 0) & (mean[..., 0] - lab[..., 0] < 25)
     out = np.where(inside, 1.0, like).astype(np.float32)
+    if sure is not None:
+        k = np.clip((cv2.resize(sure, (W, H), interpolation=cv2.INTER_LINEAR) - 0.7) / 0.2, 0, 1)
+        out = np.maximum(out, k * np.clip((lab[..., 0] - mean[..., 0] + 14) / 6, 0, 1) * (w > 0.02))
     out[floor:] *= a[floor:]
     return _back(out, img)
 

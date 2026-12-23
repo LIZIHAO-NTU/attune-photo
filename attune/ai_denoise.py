@@ -86,12 +86,14 @@ def _session():
         with zipfile.ZipFile(p) as z:
             data = z.read(f"{MODEL}/model_bayer.onnx")
         prov = [x for x in ("DmlExecutionProvider", "CPUExecutionProvider") if x in ort.get_available_providers()]
+        opt = ort.SessionOptions()      # 不留缓冲池：不然降过一次噪就一直多占 1 GB 内存（速度一样）
+        opt.enable_cpu_mem_arena = opt.enable_mem_pattern = False
         try:
-            s = ort.InferenceSession(data, providers=prov)
+            s = ort.InferenceSession(data, opt, providers=prov)
         except Exception:
             if prov == ["CPUExecutionProvider"]:
                 raise
-            s = ort.InferenceSession(data, providers=["CPUExecutionProvider"])     # 显卡用不了就用 CPU
+            s = ort.InferenceSession(data, opt, providers=["CPUExecutionProvider"])     # 显卡用不了就用 CPU
         name = s.get_inputs()[0].name
         _SESSIONS.clear()
         _SESSIONS[p] = lambda t: s.run(None, {name: t})[0]

@@ -135,7 +135,7 @@ function partPanel(p){let h='';
  if(p.kind==='radial')h+=`<p class="small mut">${t("在照片上拖出椭圆，圆点可以移动、缩放和旋转。")}</p>`+mRow('soft',t("边缘过渡"),p.soft,'curP()');
  if(p.kind==='luma')h+=`<p class="small mut">${t("按亮度选。也可以在照片上点一下，选中和那里亮度接近的地方。")}</p>`+mRow('lo',t("最暗"),p.lo,'curP()')+mRow('hi',t("最亮"),p.hi,'curP()')+mRow('soft',t("过渡"),p.soft,'curP()');
  if(p.kind==='color')h+=`<p class="small mut">${t("在照片上点想选的颜色，最多 5 处。")}</p><p>${p.colors.map((c,i)=>`<button class="chip" style="background:rgb(${c.map(v=>Math.round(v*255)).join()})" title="${t("去掉这个颜色")}" aria-label="${t("去掉第 {n} 个颜色",{n:i+1})}" onclick="curP().colors.splice(${i},1);maskDone()"></button>`).join('')}</p>`+mRow('range',t("范围"),p.range,'curP()');
- if(p.kind==='sky'&&KINDS_OK&&KINDS_OK.sky==='basic')h+=`<p class="small mut">${t("现在用的是基础识别，树枝缝隙和晚霞可能选不准，可以用画笔补。")}</p>`;
+ if(p.kind==='sky'&&KINDS_OK&&KINDS_OK.sky==='basic')h+=`<p class="small mut">${t("现在用的是基础识别，日落、夜景和树枝缝隙可能选不准。")} <button onclick="modelsOpen(['people'])">${t("下载识别模型")}</button></p>`;
  if(p.kind!=='all'&&p.kind!=='linear'&&p.kind!=='radial')h+=mRow('feather',t("羽化"),p.feather,'curP()')+mRow('grow',t("边缘收缩 / 扩张"),p.grow,'curP()',-1);
  return h}
 // ---- 画布上的手柄 ----

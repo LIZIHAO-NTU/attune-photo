@@ -1031,7 +1031,7 @@ function hist(im){const c=$('#hist');if(!c)return;const w=160,h=Math.max(1,Math.
 // 镜头校正做没做：每张问一次，记在这里（edBar 很常调用）
 // ---- AI 模型：不在安装包里。第一次打开时问一次；以后在「设置」里下载、删除、换位置。都要点了才下载 ----
 const MDK=['cull','people','denoise'];
-const mdText=()=>({cull:[t("自动选片"),t("分组、推荐好照片，学你的选片口味")],people:[t("人物识别"),t("套风格时保护人物，蒙版里一键选中人物")],denoise:[t("AI 降噪"),t("去掉高感光度 RAW 的噪点")]});
+const mdText=()=>({cull:[t("自动选片"),t("分组、推荐好照片，学你的选片口味")],people:[t("天空和人物识别"),t("天空蒙版选得更准，蒙版里一键选中人物，套风格时保护人物")],denoise:[t("AI 降噪"),t("去掉高感光度 RAW 的噪点")]});
 // MD：上次问到的情况；MDW：正在下载的任务；MDV：模型每变一次加一，修图页的图要重新取
 let MD=null,MDW=null,MDV=0;
 async function modelsAsk(){if(localStorage.getItem('models_asked'))return;const s=await api('/api/models');if(s.error||dialog||s.items.every(x=>x.ready))return;
