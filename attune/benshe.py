@@ -112,6 +112,8 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
         s = size / max(h, w)
         if s < 1:
             x = cv2.resize(x, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+        from . import orient
+        x = np.ascontiguousarray(orient.apply_array(x, p))      # 预览已经按用户补转的方向转好，要先转成一样再逐点比亮度
         try:
             ref = srgb_to_linear(np.asarray(load_preview(p, 512), np.float32) / 255)
             yr, yx = luminance(ref), luminance(cv2.resize(x, ref.shape[1::-1], interpolation=cv2.INTER_AREA))
@@ -121,8 +123,7 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
                 x = x * np.float32(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
         except Exception:
             pass
-        from . import orient
-        return orient.apply_array(x, p), True
+        return x, True
     if p.suffix.lower() in (".tif", ".tiff"):
         # 16 位 TIFF（例如合成的全景）按 16 位读，Pillow 会把它压成 8 位，调色时容易断层
         # 不用 cv2.imread：Windows 上它打不开带中文的路径（中文用户名、中文文件名），会悄悄退回 8 位

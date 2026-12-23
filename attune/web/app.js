@@ -831,7 +831,7 @@ function lookList(){const on=new Set(P.selected);return P.items.filter(i=>on.has
 // 离开导出页时，没取完的小图不要了：不然修图页的大图得排在它们后面等好几秒
 const xDrop=()=>document.querySelectorAll('#xgrid img').forEach(i=>i.removeAttribute('src'));
 let LOOKN=0;
-async function lookOpen(id,rebuild){const n=++LOOKN,p=P,page=PAGE;if(PAGE==='export')xDrop();
+async function lookOpen(id,rebuild){const n=++LOOKN,p=P,page=PAGE,turn=rebuild==='turn';if(PAGE==='export')xDrop();
  if(PAGE==='edit'&&E){if(E.id===id&&!rebuild)return;if(E.id!==id&&!(await edLeave()))return}
  const ok=await needStyles();if(n!==LOOKN||P!==p||PAGE!==page)return;if(!ok){if(PAGE==='export')xGrid();return}
  const e=(P.edits||{})[id]||P.version_default||{};const was=(PAGE==='edit'&&E)?E:null;
@@ -839,17 +839,18 @@ async function lookOpen(id,rebuild){const n=++LOOKN,p=P,page=PAGE;if(PAGE==='exp
   d:JSON.parse(JSON.stringify(e.heal||[])),ds:'',dust:false,hmsg:'',m:JSON.parse(JSON.stringify(e.masks||[])),mk:'',mp:'',mt:'',mj:'',madd:'',mdraw:'',ov:true,mc:{},so:{lmk:true},tw:'',
   said:[],unk:[],hist:[],redo:[],dirty:false,tool:was&&LOCAL_TOOLS.includes(was.tool)&&(was.tool!=='heal'||EXP())?was.tool:'tone',cmp:was?was.cmp:'single',sx:was?was.sx:.5,ratio:'orig',hint:[]};
  E.hist=[snap()];
- if(PAGE!=='edit'||rebuild){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
- if(was){const L=lookList(),a=L.findIndex(x=>x.id===was.id),b=L.findIndex(x=>x.id===id);E.dir=b<a?-1:1;
+ if(TURN&&TURN.id!==id)turnEnd();
+ if(PAGE!=='edit'||rebuild&&!turn){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
+ if(was&&!turn){const L=lookList(),a=L.findIndex(x=>x.id===was.id),b=L.findIndex(x=>x.id===id);E.dir=b<a?-1:1;
   const ei=$('#eimg');if(ei){ei.src=origURL(false);$('#oimg').style.visibility='hidden'}}
- const bz=$('#busy');if(bz)bz.textContent=t("正在加载「{name}」",{name:styleName(E.style)});
+ const bz=$('#busy');if(bz&&!turn)bz.textContent=t("正在加载「{name}」",{name:styleName(E.style)});
  E.wbPoint=[.5,.5];setWbCursor();edPanel();edStrip();Z.W=0;edLoad(true);firstTime('look');
  api('/api/style_hint?id='+id).then(h=>{if(E&&E.id===id&&Array.isArray(h)){E.hint=h;if(E.tool==='tone')edPanel()}});
  api('/api/denoise_hint?id='+id).then(h=>{if(E&&E.id===id&&h&&h.value){E.dn=h;if(E.tool==='tone')edPanel()}})}
 function dnHint(){const h=E.tool==='tone'&&E.dn;if(!h||Math.abs((OPS().denoise||0)-h.value)<.005)return '';
  return `<p class="small mut">${t("ISO {iso} 的照片，你通常降噪 {v}%（{n} 张）。",{iso:h.iso,v:Math.round(h.value*100),n:h.n})} <a href="#" onclick="setT('denoise',${h.value});return false">${t("用这个值")}</a></p>`}
 const cropHandles=()=>[["nw",t("左上角")],["n",t("上边")],["ne",t("右上角")],["e",t("右边")],["se",t("右下角")],["s",t("下边")],["sw",t("左下角")],["w",t("左边")]];
-function edFrame(){
+function edFrame(){TURN=null;
  put($('#app'),`<div class="ed"><header><button onclick="goHome()">${t("← 项目")}</button><h1>${esc(P.name)}</h1>${pagesNav('edit')}${verBtn()}<span class="q" title="${t("快捷键")}" ${action(t("修图页快捷键"))} onclick="event.stopPropagation();helpM('editkeys')">${ICON.keys}</span></header>
  <div class="edmain"><div class="left">
   <div class="stage" id="stage" role="group" tabindex="0" aria-label="${t("照片预览，方向键移动，加号和减号缩放")}"><div class="view" id="view"><img id="eimg" alt="${t("调整后的照片")}" draggable="false" style="visibility:hidden"><canvas id="clip" aria-hidden="true"></canvas><canvas id="peak" aria-hidden="true"></canvas><img id="oimg" alt="${t("原片")}" draggable="false"><div id="mov"></div><canvas id="mcan"></canvas><svg id="msvg"></svg><div id="cbox" class="cbox" role="group" tabindex="0" aria-label="${t("裁剪框，方向键移动")}" style="display:none">${cropHandles().map(([h,n])=>`<b data-h="${h}" role="group" tabindex="0" aria-label="${t("裁剪框{n}，方向键调整",{n})}"></b>`).join('')}</div></div>
@@ -897,8 +898,8 @@ function zoom100(mx,my){if(!Z.W)return;const r=$('#stage').getBoundingClientRect
  const go=()=>zoomAt((Z.nat/Z.W)/Z.s,mx,my);if(Z.hi)go();else{go();loadHi(go)}}
 function maybeHi(){if(E&&Z.W&&!Z.hi&&Z.s*Z.W>Z.nat*1.1)loadHi()}
 // 等原尺寸图时又缩放、拖动过，就按最后那次的来（Z.cb），不跳回去
-function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy)return;Z.hiBusy=true;const id=E.id,key=snap()+E.tool,u=edURL(true),im=new Image();$('#busy').classList.add('on');
- im.onload=()=>{Z.hiBusy=false;$('#busy').classList.remove('on');if(!E||E.id!==id||snap()+E.tool!==key||!$('#eimg'))return;
+function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy)return;Z.hiBusy=true;const id=E.id,key=snap()+E.tool,gk=geoK(),u=edURL(true),im=new Image();$('#busy').classList.add('on');
+ im.onload=()=>{Z.hiBusy=false;$('#busy').classList.remove('on');if(!E||E.id!==id||snap()+E.tool!==key||TURN||gk!==geoK()||!$('#eimg'))return;
   Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);const f=Z.cb;Z.cb=null;applyZ();f&&f()};
  im.onerror=()=>{Z.hiBusy=false;$('#busy').classList.remove('on')};im.src=u}
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
@@ -915,17 +916,20 @@ addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE===
 const geoK=()=>E.id+rv(E.id)+geoQ();
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
 function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+geoQ()+`&w=${hi?'full':1400}`}
-function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+geoQ()}
+function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+rv(E.id)+geoQ()}
 const LD={busy:0,pend:0};
 function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
  if((E.m.length||E.d.length)&&draftOf(E)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
 function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image(),gk=geoK();
  const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
- im.onload=()=>{const ei=$('#eimg');
-  if(E&&E.id===id&&ei){$('#edmiss')?.remove();$('#busy')&&($('#busy').textContent='');for(const x of [ei,$('#oimg')])if(x)x.style.visibility='';
-   if(refit||!Z.W||Z.k!==gk||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;Z.k=gk;
-    for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}$('#oimg').src=origURL(false);zoomFit()}
+ im.onload=async()=>{
+  // 正在转：等动画走完、新图解码好再换上，中间不留空；后面还有没转完的，这张就不用了
+  if(TURN){if(TURN.id===id){await turnRest();await im.decode().catch(()=>{})}if(TURN&&E&&(TURN.left||gk!==geoK()))return next()}
+  const ei=$('#eimg');
+  if(E&&E.id===id&&ei){const turned=turnEnd();$('#edmiss')?.remove();$('#busy')&&($('#busy').textContent='');for(const x of [ei,$('#oimg')])if(x)x.style.visibility='';
+   if(refit||turned||!Z.W||Z.k!==gk||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;Z.k=gk;
+    for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}const oi=$('#oimg');if(turned){oi.style.visibility='hidden';oi.addEventListener('load',()=>{oi.style.visibility=''},{once:true})}oi.src=origURL(false);zoomFit()}
    if(E.tool==='crop'&&!E.cz&&gk===geoK()){cropReady();edPanel()}
    ei.src=u;autoLoad(id);Z.nat=im.naturalWidth;Z.hi=false;setTimeout(()=>warmNext(id),700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
@@ -958,7 +962,7 @@ async function relink(){const id=PAGE==='edit'&&E&&E.id,pid=P.id,r=await api('/a
  if(moved||P?.id!==pid)return;
  if(r.fixed){await openP(pid);if(id)lookOpen(id)}else if(PAGE==='cull'&&P.id===pid)openP(pid)}
 // 原片读不到：画面清空、说清楚，别让上一张的画面留着（会以为在调这一张）
-function edMissing(msg,lost){const st=$('#stage');if(!st)return;for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
+function edMissing(msg,lost){const st=$('#stage');if(!st)return;turnEnd();for(const x of [$('#eimg'),$('#oimg')])if(x){x.removeAttribute('src');x.style.visibility='hidden'}
  let m=$('#edmiss');if(!m){m=document.createElement('div');m.id='edmiss';m.setAttribute('role','status');st.appendChild(m)}
  m.innerHTML=`<p>${esc(msg)}</p>`+(lost?`<p><button onclick="relink()" title="${t("移动硬盘每次插上的盘符可能不一样（上次 I:，这次 J:）。在别的盘符下找同样路径、同样大小的文件，找到就改回来。")}">${t("硬盘换了盘符？自动找回")}</button></p>`:'');
  const p=$('#panel');if(p){p.style.removeProperty('--sheet');p.dataset.sheet=''}
@@ -1522,8 +1526,8 @@ async function cropUpright(){if(!E.cz)return;const m=$('#upmsg'),e=E,id=E.id,c0=
  if(E!==e||E.tool!=='crop')return;if(E.crop!==c0){$('#upmsg').textContent='';return}const ok=!r.error&&r.angle!=null,flat=ok&&!r.angle&&!r.pv;
  if(ok&&!flat)setPersp({angle:r.angle,pv:r.pv});edPanel();
  $('#upmsg').textContent=flat?t("看起来已经是正的。"):ok?t("已经扶正。觉得上面太重，可以把「竖直」往 0 拖回一点。"):r.error||t("这张照片上不可用（{n}）。",{n:r.why})}
-function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop&&E.cz;b.style.display=on?'block':'none';
- const rot=!on?'':hasPersp(E.crop)?persp(E.crop,Z.W,Z.H).css():E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
+function cropDraw(){const b=$('#cbox');if(!b||!E)return;const on=E.tool==='crop'&&!!E.crop&&E.cz&&!TURN;b.style.display=on?'block':'none';
+ const rot=TURN?TURN.css:!on?'':hasPersp(E.crop)?persp(E.crop,Z.W,Z.H).css():E.crop.angle?`rotate(${-E.crop.angle}deg)`:'';$('#eimg').style.transform=rot;$('#oimg').style.transform=rot;
  if(!on)return;const c=E.crop;Object.assign(b.style,{left:c.x*100+'%',top:c.y*100+'%',width:c.w*100+'%',height:c.h*100+'%'});
  const a=$('#angv');if(a)a.textContent=(c.angle>0?'+':'')+(+c.angle).toFixed(1)+'°'}
 function cvalid(c){const W=Z.W,H=Z.H,g=persp(c,W,H);
@@ -1572,8 +1576,9 @@ function cropPanel(){const c=E.crop||{angle:0};
  <section><p><button onclick="cropFull()">${t("重置裁剪")}</button></p><p style="display:flex;gap:8px"><button class="primary" style="flex:1" title="${t("完成（Enter）")}" onclick="cropDone()">${t("完成")}</button><button title="${t("取消（Esc）")}" onclick="cropCancel()">${t("取消")}</button></p></section>`}
 function lvText(a,why){return a?t("按{n}，建议转 {m}{k}°（已经转好，不对就点角度右边的重置箭头）。",{n:why||t("竖直的线"),m:a>0?'+':'',k:a.toFixed(1)}):(a===0?t("看起来已经是正的。"):t("这张照片上自动拉直不可用（{n}），请拖动下面的角度滑块手动拉直。",{n:why||t("把握不够")}))}
 function aiBox(a){if(a.loading)return `<p class="mut small">${t("正在看这张照片…")}</p>`;
- if(!a.learned)return `<p class="small">${lvText(a.angle,a.why)}</p><p class="mut small">${t("还没学到你的构图习惯，所以这次只做了拉直，不替你决定怎么裁。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。")}</p><p><button onclick="quizStart()">${t("去做构图小测")}</button></p>`;
- return `<p class="small">${t("{n}按你的习惯给了 {m} 种裁法：",{n:lvText(a.angle,a.why),m:a.crops.length})}</p><div class="seg">${a.crops.map((c,i)=>`<button class="${a.k===i?'on':''}" ${pressed(a.k===i)} aria-label="${t("裁法 {n}",{n:'ABCDE'[i]})}" onclick="aiPick(${i})">${'ABCDE'[i]}</button>`).join('')}</div>
+ const lv=a.angle?lvText(a.angle,a.why):'';
+ if(!a.learned)return `${lv?`<p class="small">${lv}</p>`:''}<p class="mut small">${t("还没学到你的构图习惯。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。")}</p><p><button onclick="quizStart()">${t("去做构图小测")}</button></p>`;
+ return `<p class="small">${t("{n}按你的习惯给了 {m} 种裁法：",{n:lv,m:a.crops.length})}</p><div class="seg">${a.crops.map((c,i)=>`<button class="${a.k===i?'on':''}" ${pressed(a.k===i)} aria-label="${t("裁法 {n}",{n:'ABCDE'[i]})}" onclick="aiPick(${i})">${'ABCDE'[i]}</button>`).join('')}</div>
  <p class="mut small">${a.describe.map(esc).join(t("；"))}</p>`}
 async function cropAI(){firstTime('aicrop');if(!E.cz)return;const rp=ratioPx(),id=E.id,c0=E.crop,ai=E.ai={loading:true};edPanel();
  const r=await api(`/api/crop/suggest?id=${id}`+((E.ratio!=='orig'||vert()!==Z.H>Z.W)&&rp?`&aspect=${rp}`:''));
@@ -1935,8 +1940,38 @@ async function panoGo(ids,kind='pano'){const K=MERGE(kind),msg=$('#panoMsg');
 const ROTV={},rv=id=>ROTV[id]?'&rv='+ROTV[id]:'';
 // 连按两次要一次一次来：第二次得接着第一次转好的裁剪、蒙版算
 let ROTQ=null;
+// 旋转动画：点下去马上把眼前这张（连同蒙版）转过去，转好的新图到了再原位换上。
+// left 是还没转完的次数，连点时从当前的位置接着转
+let TURN=null;
+const turnMs=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?0:300,TURNE='cubic-bezier(.3,0,.2,1)';
+function turnView(q){const v=$('#view'),ei=$('#eimg');
+ if(!TURN){if(!v?.animate||!Z.W||!ei.src||ei.style.visibility==='hidden')return;
+  TURN={id:E.id,W:Z.W,H:Z.H,css:ei.style.transform,left:0,to:{x:Z.x+Z.W*Z.s/2,y:Z.y+Z.H*Z.s/2,a:0,s:Z.s}};$('#oimg').style.visibility='hidden'}
+ const T=TURN,k=T.anim?T.anim.effect.getComputedTiming().progress??1:1,f=T.from||T.to,g=T.to,now={};for(const i in g)now[i]=f[i]+(g[i]-f[i])*k;
+ const r=$('#stage').getBoundingClientRect(),a=g.a+90*q,side=Math.round(a/90)%2!==0,w=side?T.H:T.W,h=side?T.W:T.H;
+ T.from=now;T.to={x:r.width/2,y:r.height/2,a,s:Math.max(.01,Math.min((r.width-32)/w,(r.height-32)/h))};
+ const css=p=>({transform:`translate(${p.x}px,${p.y}px) rotate(${p.a}deg) scale(${p.s}) translate(${-T.W/2}px,${-T.H/2}px)`}),old=T.anim;
+ T.anim=v.animate([css(T.from),css(T.to)],{duration:turnMs(),easing:TURNE,fill:'both'});old?.cancel()}
+async function turnRest(){const T=TURN;while(T&&TURN===T&&T.anim.playState!=='finished')await T.anim.finished.catch(()=>{})}
+function turnEnd(){const T=TURN;TURN=null;T?.anim.cancel();return !!T}
+// 选片页的卡片也一样：先转眼前这张，新的缩略图读好了再换
+const CTURN=new WeakMap();
+function turnCard(im,q){if(!im.animate||!im.naturalWidth||getComputedStyle(im).objectFit!=='contain')return;
+ const c=CTURN.get(im)||{a:0,left:0},W=im.clientWidth,H=im.clientHeight,k=Math.min(W/im.naturalWidth,H/im.naturalHeight),w=im.naturalWidth*k,h=im.naturalHeight*k,from=c.anim?getComputedStyle(im).transform:'none';
+ c.a+=90*q;const old=c.anim,side=Math.round(c.a/90)%2!==0;
+ c.anim=im.animate([{transform:from},{transform:`rotate(${c.a}deg) scale(${side?Math.min(W/h,H/w):1})`}],{duration:turnMs(),easing:TURNE,fill:'both'});old?.cancel();CTURN.set(im,c)}
+const thumbsOf=id=>[...document.querySelectorAll(`img[src*="/thumb/${id}?"]`)];
+async function turnThumb(im){const u=im.src.replace(/&r=\d+/,'')+'&r='+Date.now(),c=CTURN.get(im);
+ if(!im.animate){im.src=u;return}
+ const n=new Image();n.src=u;await n.decode().catch(()=>{});if(c){if(c.left)return;await c.anim.finished.catch(()=>{});if(c.left)return;CTURN.delete(im)}
+ im.src=u;c?.anim.cancel()}
+function turnStart(q,id){if(PAGE==='edit'){if(E&&E.id===id){turnView(q);if(TURN)TURN.left++}}
+ else for(const im of thumbsOf(id)){turnCard(im,q);const c=CTURN.get(im);if(c)c.left++}}
+function turnDone(q,id,ok){const T=TURN;if(T&&T.id===id){T.left--;if(!ok)turnView(-q);if(!T.left&&!LD.busy)edLoad(true)}
+ for(const im of thumbsOf(id)){const c=CTURN.get(im);if(c){c.left--;if(!ok)turnCard(im,-q)}if(ok||c)turnThumb(im)}}
 function rotate(q,id){if(PAGE==='edit'&&E)id=E.id;
- const run=()=>rotateOne(q,id),p=ROTQ?ROTQ.then(run,run):run(),end=()=>{if(ROTQ===p)ROTQ=null};ROTQ=p;p.then(end,end);return p}
+ turnStart(q,id);
+ const run=()=>rotateOne(q,id).then(ok=>turnDone(q,id,ok),e=>{turnDone(q,id,false);throw e}),p=ROTQ?ROTQ.then(run,run):run(),end=()=>{if(ROTQ===p)ROTQ=null};ROTQ=p;p.then(end,end);return p}
 async function rotateOne(q,id){if(PAGE==='edit'&&E&&E.id!==id)return;
  // 正在裁剪：先把画好的框收下来，转完再回到裁剪
  const crop=PAGE==='edit'&&E&&E.tool==='crop';if(crop)cropDone(true);
@@ -1952,11 +1987,10 @@ async function rotateOne(q,id){if(PAGE==='edit'&&E&&E.id!==id)return;
  ROTV[id]=(ROTV[id]||0)+1;
  if(P.id!==pid)return;
  Object.assign(P,fresh);if(e&&E===e&&PAGE==='edit'){
-  const again=lateEdit(before);await lookOpen(id,true);
+  const again=lateEdit(before);await lookOpen(id,'turn');
   if(again&&E&&E.id===id)again()
   if(crop&&E&&E.id===id)setTool('crop')}
- document.querySelectorAll(`img[src*="/thumb/${id}?"]`).forEach(im=>{im.src=im.src.replace(/&r=\d+/,'')+'&r='+Date.now()})
- toast(q>0?t("已向右转 90°"):t("已向左转 90°"))}
+ toast(q>0?t("已向右转 90°"):t("已向左转 90°"));return true}
 document.addEventListener('keydown',e=>{
  if(!(e.ctrlKey||e.metaKey)||(e.key!=='['&&e.key!==']')||e.target.closest('input,textarea,select')||$('#m').classList.contains('on'))return;
  e.preventDefault();

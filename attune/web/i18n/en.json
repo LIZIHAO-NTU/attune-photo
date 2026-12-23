@@ -303,7 +303,7 @@
   "这张照片上自动拉直不可用（{n}），请拖动下面的角度滑块手动拉直。": "Can’t straighten automatically ({n}). Use the Angle slider below.",
   "把握不够": "low confidence",
   "正在看这张照片…": "Analyzing photo…",
-  "还没学到你的构图习惯，所以这次只做了拉直，不替你决定怎么裁。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。": "We don’t know your composition preferences yet, so we’ve left the crop to you. Take the one-minute quiz to get personalized suggestions next time.",
+  "还没学到你的构图习惯。做一次构图小测（约 1 分钟），以后这里会按你的习惯给出裁法。": "We don’t know your composition preferences yet. Take the one-minute quiz to get personalized crops here.",
   "去做构图小测": "Take composition quiz",
   "{n}按你的习惯给了 {m} 种裁法：": "{n} Suggested crops based on your preferences: {m}",
   "裁法 {n}": "Crop {n}",
