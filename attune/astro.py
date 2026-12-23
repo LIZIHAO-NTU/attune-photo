@@ -9,6 +9,10 @@
 """
 from __future__ import annotations
 
+import threading
+import zlib
+from collections import OrderedDict
+
 import cv2
 import numpy as np
 
@@ -20,6 +24,11 @@ MIN_CELLS = 12      # 能用的格子太少（几乎没有天空）就不动
 SKY_MIN = 0.08      # 认出的天空占画面不到 8% 就当作没认出
 NIGHT = 0.2         # 中位亮度（sRGB）低于这个当作夜里拍的
 LOW, HIGH = 0.3, 0.7   # 亮度 / 背景：低于 LOW 当作地面不动，高于 HIGH 全额去掉光污染
+
+
+_LOCK = threading.Lock()
+_DONE: OrderedDict = OrderedDict()        # 预览大小的结果，留最近两份
+KEEP_PX = 3_000_000
 
 
 def _design(u, v):
@@ -69,6 +78,27 @@ def background(lin: np.ndarray, where: np.ndarray | None = None) -> np.ndarray |
 
 
 def skyglow(x: np.ndarray, amount: float) -> np.ndarray:
+    """去光污染（见 _skyglow），记住最近两次：拖别的滑块时这一步没变，不用每帧重新找天空（一次要半秒多）。"""
+    if amount <= 0 or x.shape[0] * x.shape[1] > KEEP_PX:
+        return _skyglow(x, amount)
+    few = np.ascontiguousarray(x[::3, ::3])
+    key = (x.shape, x.dtype.str, zlib.crc32(few), zlib.adler32(few), round(float(amount), 4))
+    with _LOCK:
+        hit = key in _DONE
+        if hit:
+            _DONE.move_to_end(key)
+            y = _DONE[key]                # None = 没有可去的，原样
+    if not hit:
+        y = _skyglow(x, amount)
+        y = None if y is x else y
+        with _LOCK:
+            _DONE[key] = y
+            while len(_DONE) > 2:
+                _DONE.popitem(last=False)
+    return x if y is None else y.copy()                       # 后面的步骤会直接改这份图
+
+
+def _skyglow(x: np.ndarray, amount: float) -> np.ndarray:
     """去光污染，amount 0..1。x 是 sRGB 0..1。返回新数组，不改输入。
     只去掉天空里「不均匀的那部分」和偏色，天空整体亮度保持（中性灰底取天空背景亮度的中位数）。"""
     if amount <= 0:

@@ -435,3 +435,19 @@ def test_new_model_finds_the_sky_again():
         app.models_changed()
         M.Picture(x, find).alpha(m)
         assert calls == ["sky", "sky"]
+
+
+def test_skyglow_is_not_redone_for_other_sliders():
+    from attune import astro
+    x, done = _dusk(), []
+    real = astro._skyglow
+    with patch.object(astro, "_skyglow", lambda *a: done.append(1) or real(*a)):
+        a = astro.skyglow(x, .5)
+        keep = a.copy()
+        a[:] = 0                                       # 后面的步骤会改
+        assert np.array_equal(astro.skyglow(x, .5), keep) and len(done) == 1
+        y = x.copy()
+        y[:300] *= .9
+        assert not np.array_equal(astro.skyglow(y, .5), keep) and len(done) == 2
+        astro.skyglow(x, .6)
+        assert len(done) == 3
