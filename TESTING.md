@@ -8,7 +8,7 @@
 
 ## 安装
 
-1. 下载 `AttunePhoto-0.2.2-win-x64-setup.exe`（约 65 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases/tag/v0.2.2) 下载），双击安装。支持 Windows 10 / 11；苹果电脑看下面的「Mac 测试版」。
+1. 下载最新的 `AttunePhoto-…-win-x64-setup.exe`（约 65 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载），双击安装。支持 Windows 10 / 11；苹果电脑看下面的「Mac 测试版」。
 2. 安装包还没有做数字签名，Windows 可能弹出「Windows 已保护你的电脑」：点 **更多信息 → 仍要运行**。个别杀毒软件可能误报，选择允许即可。
 3. 装好后从开始菜单打开「同调 Attune Photo」。第一次打开会让你选界面语言，然后提示下载**画面分析模型**（约 427 MB，自动选片要用它）。请点「下载」，下载一次就好。
 4. 装过旧版的话，先退出同调，再直接安装新版，项目和学到的偏好都会保留。

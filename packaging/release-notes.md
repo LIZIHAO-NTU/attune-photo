@@ -10,7 +10,7 @@ A small update to 0.2.1. If you edit JPG or HEIC photos, please update.
 
 ### Install
 
-1. Download `AttunePhoto-0.2.2-win-x64-setup.exe` below and run it.
+1. Download the `.exe` file below and run it.
 2. Windows may show a blue "Windows protected your PC" screen, because the app is not code-signed yet. Click **More info → Run anyway**.
 3. Upgrading? Quit Attune Photo first, then install over the old version. Your projects and learned preferences are kept.
 
