@@ -130,10 +130,29 @@ def _denoise(x, lum: float, col: float):
     return denoise(x, lum, max(col, min(1.0, 2 * lum)))
 
 
+def _region(L, radius: float, eps: float):
+    """每个像素所在的那一片有多亮：片内的纹理被抹平，明暗分界处不串（引导滤波）。radius：占长边的比例。
+    在小图上算系数再放大，预览和导出大图得到同样的结果。"""
+    h, w = L.shape
+    s = min(1.0, 640 / max(h, w))
+    small = cv2.resize(L, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA).astype(np.float32)
+    r = max(1, round(radius * max(small.shape)))
+    box = lambda v: cv2.blur(v, (2 * r + 1, 2 * r + 1), borderType=cv2.BORDER_REFLECT)
+    mean = box(small)
+    var = np.maximum(box(small * small) - mean * mean, 0)
+    a = var / (var + eps)
+    a, b = (cv2.resize(box(v), (w, h), interpolation=cv2.INTER_LINEAR) for v in (a, mean - a * mean))
+    out = np.empty_like(a)
+    _by_rows(L, lambda rows: np.add(a[rows] * L[rows], b[rows], out=out[rows]))
+    return out
+
+
 def _local_contrast(x, amount: float, sigma: float, midtones: bool):
     """在亮度上加减局部反差：质感（细）和清晰度（粗）。只改亮度，颜色不跟着变脏。"""
     L = _luma_rows(x)
-    b = cv2.GaussianBlur(L, (0, 0), sigma)
+    # 清晰度的范围大，普通模糊会在屋檐、山脊旁边留一圈亮边或暗边，所以用贴着边缘的
+    b = _region(L, 1.5 * sigma / max(L.shape), 0.01) if midtones else cv2.GaussianBlur(L, (0, 0), sigma)
+    gain = (2.4 if amount > 0 else 0.8) if midtones else (1.6 if amount > 0 else 1.0)      # 清晰度的力度和 Camera Raw 比对过
     out = np.empty_like(x)
 
     def adjust(rows):
@@ -141,7 +160,7 @@ def _local_contrast(x, amount: float, sigma: float, midtones: bool):
         d = l - b[rows]
         if midtones:                                  # 清晰度主要作用在中间调，避免高光、暗部出光晕
             d = d * (1 - np.abs(2 * l - 1) ** 2)
-        l2 = np.clip(l + amount * (1.6 if amount > 0 else 1.0) * d, 0, 1)
+        l2 = np.clip(l + amount * gain * d, 0, 1)
         np.clip(x[rows] * ((l2 + 1e-4) / (l + 1e-4))[..., None], 0, 1, out=out[rows])
 
     _by_rows(x, adjust)
@@ -274,11 +293,80 @@ def _luma_rows(x):
     return L
 
 
+# 曝光、高光、阴影都在同一个刻度上加减：「离纯黑、纯白多远」，单位是档。暗部像加光一样变亮，越接近白收得越慢，
+# 纯白始终是纯白；加 1 档再加 1 档正好等于加 2 档。这里和下面的系数是 2026-12-23 和 Camera Raw 18.1 逐档比对出来的
+#（同一张成片分别交给两边，23 张照片）；它没有公开算法，这里是按它的结果自己拟合的公式。
+EV_DARK, EV_LIGHT = 1.2, 0.55
+_FINE = 65535
+_v = np.arange(1, _FINE) / _FINE
+_TO_EV = np.concatenate([[-99], EV_DARK * np.log2(_v) - EV_LIGHT * np.log2(1 - _v), [99]]).astype(np.float32)
+_EV_LO, _EV_HI = -26.0, 14.0
+_EV_STEP = np.float32(_FINE / (_EV_HI - _EV_LO))
+_FROM_EV = np.interp(np.linspace(_EV_LO, _EV_HI, _FINE + 1), _TO_EV[1:-1], _v).astype(np.float32)
+_FROM_EV[0], _FROM_EV[-1] = 0, 1
+del _v
+
+
+def _move(v, ev):
+    e = _TO_EV[(v * _FINE + 0.5).astype(np.int32)] + ev
+    return _FROM_EV[((np.clip(e, _EV_LO, _EV_HI) - _EV_LO) * _EV_STEP + 0.5).astype(np.int32)]
+
+
+def _tone(x, ev, even: float = 0.0):
+    """x：一条画面；ev：加减多少档，一个数或者每个像素各自的值。
+    最亮和最暗的通道走曲线，中间那个按原来的比例放，颜色不会跑。
+    even：几成改为三个通道乘同样的倍数。压高光时用一半，不然快过曝的皮肤会发红、起斑。"""
+    x = np.clip(x, 0, 1)
+    r, g, b = x[..., 0], x[..., 1], x[..., 2]
+    top, low = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
+    top2, low2 = _move(top, ev), _move(low, ev)
+    k = (top2 - low2) / np.maximum(top - low, 1e-6)
+    y = (x - low[..., None]) * k[..., None] + low2[..., None]
+    if even:
+        L = np.clip(_luma(x), 0, 1)
+        y += np.float32(even) * (x * (_move(L, ev) / np.maximum(L, 1e-4))[..., None] - y)
+    return y
+
+
+# 高光、阴影看的是「这一片有多亮」，不是单个像素：同一片里加减一样多，树叶、砖墙的纹理不会被抹平。
+# 多亮算亮、多暗算暗，跟着整张照片走：夜景里的灰墙算亮的，雪景里的灰墙算暗的。
+SHADE = (2.7, 0.56, 1.56, 2.2)       # 最多几档、分界在哪、分界跟着整张的明暗走多少、过渡快慢
+LIGHT = (0.8, 0.87, 1.9)             # 几档、跟着整张的亮处走多少、过渡快慢
+LIGHT_MAX = 1.6                      # 夜景里的灯最多压这么多档
+AREA = (1 / 30, 0.01)                # 一片有多大（占长边），多强的明暗差算边界
+
+
+def _area_ev(L, high: float, low: float):
+    """每个像素因为「阴影」「高光」要加减多少档，两张图；没动的那项是 None。"""
+    s = min(1.0, 400 / max(L.shape))
+    small = cv2.resize(L, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else L
+    dark = float(np.exp(np.log(np.maximum(small, 0) + 0.1).mean()))       # 整张的平均明暗
+    bright = max(0.05, float(np.percentile(small, 90)))                   # 整张的亮处
+    area = _region(L, *AREA)
+    dim, lit = (np.empty_like(area) if v else None for v in (low, high))
+
+    def rows_ev(rows):
+        g = np.clip(area[rows], 0, 1)
+        if low:
+            most, edge, follow, power = SHADE
+            dim[rows] = np.float32(low * most) / (1 + (g / np.float32(edge * dark ** follow)) ** np.float32(power))
+        if high:
+            most, follow, power = LIGHT
+            h = np.minimum(np.float32(most) * (g / np.float32(bright ** follow)) ** np.float32(power), np.float32(LIGHT_MAX))
+            if high < 0:                 # 接近纯白的少压：过曝的灯、白天空不会变成一圈灰
+                h = h * (1 - HIGH_KEEP * _ease(L[rows], *HIGH_TOP))
+            lit[rows] = np.float32(high) * h
+
+    _by_rows(L, rows_ev)
+    return dim, lit
+
+
 def _expose(x, o):
-    # 保留两次乘法的舍入顺序，否则后续曲线可能选到相邻一档。
-    lin = _lin(x)
     if o.get("exposure"):
-        lin = lin * 2 ** o["exposure"]
+        x[:] = _tone(x, np.float32(o["exposure"]))
+    if not (o.get("temp") or o.get("tint")):
+        return
+    lin = _lin(x)
     t, g = o.get("temp", 0.0), o.get("tint", 0.0)
     if t:
         lin[..., 0] *= np.float32(2 ** (0.25 * t))
@@ -288,8 +376,8 @@ def _expose(x, o):
     x[:] = _srgb(lin)
 
 
-# 「高光」主要管 70%–90% 的亮度，最亮的一段归「白色」：拉低高光不会把过曝的灯、白天空压成一片灰
-HIGH_TOP, HIGH_KEEP = (0.8, 1.0), 0.85       # 从多亮开始放手；纯白处放手多少
+# 最亮的一段归「白色」：拉低高光不会把过曝的灯、白天空压成一片灰（这一点有意和 Camera Raw 不同，它会压灰）
+HIGH_TOP, HIGH_KEEP = (0.85, 1.0), 0.5       # 从多亮开始放手；纯白处放手多少
 WHITE_RANGE = (0.6, 0.95)                    # 「白色」从多亮开始起作用，到多亮用足
 
 
@@ -364,22 +452,32 @@ def _basic(x, o):
     # 降噪、去雾已有私有副本。其余情况分块复制，绝不写调用者的数组。
     result = x if whole and x.dtype == np.float32 else np.empty(x.shape, np.float32)
 
+    ev = None
+    if high or low:                      # 要看一整片有多亮：前面的步骤先整张做完
+        def before(rows):
+            if result is not x:
+                result[rows] = x[rows]
+            if light:
+                _expose(result[rows], o)
+
+        _by_rows(x, before)
+        ev = _area_ev(_luma_rows(result), float(high or 0), float(low or 0))
+
     def adjust(rows):
         block = result[rows]
-        if result is not x:
-            block[:] = x[rows]
-        y = block
-        if light:
-            _expose(y, o)
-        if high or low:
-            L = _luma(y)
-            for v, direction in ((high, 2), (low, -2)):
-                if v:
-                    m = np.clip((L - 0.5) * direction, 0, 1)
-                    if direction > 0 and v < 0:
-                        m = m * (1 - HIGH_KEEP * _ease(L, *HIGH_TOP))
-                    # 参数可能是双精度标量，保留计算结果的精度直到曲线取整。
-                    y = y + (v * 0.25 * m)[..., None] * (1 - y if v > 0 else y)
+        if ev is not None:
+            dim, lit = ev
+            y = block
+            if dim is not None:
+                y = _tone(y, dim[rows])
+            if lit is not None:
+                y = _tone(y, lit[rows], 0.5 if high < 0 else 0.0)
+        else:
+            if result is not x:
+                block[:] = x[rows]
+            if light:
+                _expose(block, o)
+            y = block
         if levels:
             y = bk + (1 - bk) * y
         if whites:

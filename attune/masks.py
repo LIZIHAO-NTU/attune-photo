@@ -262,7 +262,7 @@ def _fit_edges(a, guide_small, guide):
 
 
 # 只看像素自己的调整：先裁再算和先算再裁完全一样（tests/test_mask_speed.py 守着这一点）
-POINTWISE = frozenset({"exposure", "temp", "tint", "highlights", "shadows", "whites", "blacks", "fade", "contrast",
+POINTWISE = frozenset({"exposure", "temp", "tint", "whites", "blacks", "fade", "contrast",
                        "curve", "curve_r", "curve_g", "curve_b", "hsl", "saturation", "vibrance", "split", "grade", "bw"})
 
 

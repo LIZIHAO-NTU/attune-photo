@@ -1,4 +1,4 @@
-"""「高光」主要管 70%–90% 的亮度，纯白归「白色」管。"""
+"""「高光」压亮部但不压灰纯白，纯白归「白色」管。"""
 import numpy as np
 
 from attune.styles import apply_ops
@@ -14,8 +14,7 @@ def test_lowering_highlights_keeps_blown_white_white():
     x, y = GREY[1, :, 1], _curve(highlights=-1.0)
     assert y[-1] > 0.95                                       # 以前是 0.75，灯芯和白天空会变成一片灰
     assert x[800] - y[800] > 0.1                              # 亮部照样压得下去
-    old = x - 0.25 * np.clip((x - 0.5) * 2, 0, 1) * x
-    assert np.abs(y - old)[:800].max() < 1e-6                 # 80% 以下和以前一样
+    assert np.abs(y - x)[:150].max() < 0.02                   # 暗部几乎不动
 
 
 def test_whites_moves_only_the_top():

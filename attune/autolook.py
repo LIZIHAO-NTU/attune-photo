@@ -13,7 +13,7 @@ import numpy as np
 KEYS = {"exposure": (1, .05, 2), "contrast": (1, .01, 1), "highlights": (1, .01, 1), "shadows": (1, .01, 1),
         "temp": (2, .02, 2), "tint": (2, .02, 2), "saturation": (1, .01, 1)}
 RIDGE = 0.6              # 分不清是哪一项的时候都尽量小，不出现两个大数互相抵消
-SAMPLE = (40, 60)
+SAMPLE = 72              # 换算用的小图长边。要是一张完整的画面：「阴影」会看周围一片有多亮
 
 
 def _lab(x):
@@ -25,10 +25,12 @@ def auto_ops(x: np.ndarray, done: np.ndarray, p, raw: bool) -> dict:
     from .benshe import Params, render
     from .styles import apply_ops
     k = max(1, round(max(x.shape[:2]) / 500))
-    plain = render(np.ascontiguousarray(x[::k, ::k]), Params(sat=1.15 if raw else 1.0, legacy=p.legacy, clip=p.clip), raw).reshape(-1, 3)
-    h, w = SAMPLE
-    at = np.random.default_rng(0).choice(len(plain), h * w, replace=len(plain) < h * w)
-    base, goal = done[::k, ::k].reshape(-1, 3)[at].reshape(h, w, 3).astype(np.float32), _lab(plain[at].reshape(h, w, 3))
+    plain = render(np.ascontiguousarray(x[::k, ::k]), Params(sat=1.15 if raw else 1.0, legacy=p.legacy, clip=p.clip), raw)
+    s = min(1.0, SAMPLE / max(plain.shape[:2]))
+    h, w = (max(1, round(n * s)) for n in plain.shape[:2])
+    base, plain = (cv2.resize(np.ascontiguousarray(v).astype(np.float32), (w, h), interpolation=cv2.INTER_AREA)
+                   for v in (done[::k, ::k], plain))
+    goal = _lab(plain)
     unit = np.array([u for u, _, _ in KEYS.values()], float)
     n = len(KEYS)
 

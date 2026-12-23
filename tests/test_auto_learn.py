@@ -349,8 +349,10 @@ def test_sliders_tell_what_the_default_look_did():
     from attune.autolook import KEYS, auto_ops
     from attune.benshe import render
     from attune.styles import apply_ops
-    rng = np.random.default_rng(4)
-    x = np.clip(np.exp(rng.normal(-1.9, 1.1, (120, 180, 1))) * rng.uniform(.7, 1.3, (120, 180, 3)), 0, 2).astype(np.float32)
+    import cv2
+    rng = np.random.default_rng(4)               # 一块一块的明暗，像照片，不是一个像素一个样的噪点
+    x = np.exp(rng.normal(-1.9, 1.1, (8, 12, 1))) * rng.uniform(.7, 1.3, (8, 12, 3))
+    x = np.clip(cv2.resize(x, (180, 120), interpolation=cv2.INTER_LINEAR), 0, 2).astype(np.float32)
     plain = render(x, Params(sat=1.15))
     assert auto_ops(x, plain, Params(sat=1.15), True) == {}                    # 什么都没调：全是 0
     for p in (Params(ev=.5, temp=.1, sat=1.3), Params(ev=-.5, contrast=1.1, sat=1.0)):

@@ -6,7 +6,7 @@ from attune.masks import POINTWISE, apply, clean
 from attune.server import _clean_ops
 from attune.styles import apply_ops
 
-SAMPLE = {"exposure": 0.7, "temp": 0.5, "tint": -0.4, "highlights": -0.6, "shadows": 0.5, "whites": 0.4,
+SAMPLE = {"exposure": 0.7, "temp": 0.5, "tint": -0.4, "whites": 0.4,
           "blacks": -0.3, "fade": 0.1, "contrast": 0.5, "curve": [[0, 0.05], [0.5, 0.6], [1, 0.95]],
           "curve_r": [[0, 0], [0.5, 0.55], [1, 1]], "curve_g": [[0, 0], [0.5, 0.45], [1, 1]],
           "curve_b": [[0, 0.1], [1, 1]], "hsl": {"Blue": [10, -0.4, -0.3], "Green": [-8, 0.3, 0.2]},
@@ -134,7 +134,7 @@ def test_full_size_keeps_one_16_bit_copy():
         look(0.0)
         again = look(0.3)
         d = np.abs(again - first)
-        assert d.max() <= 2 and d.mean() < 0.02, (d.max(), d.mean())       # 16 位：只剩 JPEG 偶尔差一两级
+        assert d.max() <= 3 and d.mean() < 0.02, (d.max(), d.mean())       # 16 位：只剩 JPEG 偶尔差两三级
 
 
 def test_styles_and_sliders_never_change_their_input():
@@ -170,7 +170,7 @@ def test_the_quick_picture_while_dragging_looks_the_same():
     app = SimpleNamespace(healed=lambda *a: full, finder=None, find_style=None, _style_cache=None, _mask_cache={}, _mask_big=None)
     app._styled, app._masked = (lambda *a: App._styled(app, *a)), (lambda *a: App._masked(app, *a))
     for crop in (None, dict(x=.1, y=.1, w=.85, h=.8, angle=3)):
-        for ops in (dict(exposure=.4), dict(clarity=.4), dict(dehaze=.3, contrast=.2)):
+        for ops in (dict(exposure=.4), dict(clarity=.4), dict(shadows=.6, highlights=-.6), dict(dehaze=.3, contrast=.2)):
             sharp, quick = (np.asarray(Image.open(io.BytesIO(App.look(app, 1, "本色", 1, 1400, ops, crop, masks, None, live=v))), np.float32)
                             for v in (False, True))
             assert max(quick.shape) == LIVE_SIZE

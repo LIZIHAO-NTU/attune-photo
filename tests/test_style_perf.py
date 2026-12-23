@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from attune.styles import HSL_BANDS, _dehaze, _denoise, _hsv, _luma, _rgb, apply_ops, curve_lut
+from attune.styles import HSL_BANDS, _area_ev, _dehaze, _denoise, _hsv, _luma, _rgb, _tone, apply_ops, curve_lut
 
 
 def _image():
@@ -96,21 +96,21 @@ def _old_basic(x, o):
     if o.get("denoise") or o.get("denoise_color"):
         x = _denoise(x, max(0.0, o.get("denoise", 0.0)), max(0.0, o.get("denoise_color", 0.0)))
     if o.get("exposure") or o.get("temp") or o.get("tint"):
-        lin = _lin(x) * 2 ** o.get("exposure", 0.0)               # 档
+        if o.get("exposure"):                                     # 档
+            x = _tone(x, np.float32(o["exposure"]))
+        lin = _lin(x)
         t, g = o.get("temp", 0.0), o.get("tint", 0.0)             # -1..1：暖 / 品红
         lin = lin * np.array([2 ** (0.25 * t), 2 ** (-0.25 * g), 2 ** (-0.25 * t)], np.float32)
         x = _srgb(lin).astype(np.float32)
     if o.get("dehaze"):
         x = _dehaze(x, float(o["dehaze"])).astype(np.float32)
-    if o.get("highlights") or o.get("shadows"):
-        L = _luma(x)[..., None]
-    for key, lo, hi, sign in (("highlights", 0.5, 1.0, 1), ("shadows", 0.0, 0.5, 1)):
-        v = o.get(key, 0.0)                                       # -1..1
-        if v:
-            top = np.clip((L - 0.8) / 0.2, 0, 1)
-            keep = 1 - 0.85 * (top * top * (3 - 2 * top)) if key == "highlights" and v < 0 else 1    # 纯白归「白色」管
-            m = np.clip((L - lo) / (hi - lo), 0, 1) * keep if key == "highlights" else np.clip((hi - L) / (hi - lo), 0, 1)
-            x = x + v * 0.25 * m * (1 - x if v > 0 else x)
+    if o.get("highlights") or o.get("shadows"):                    # 效果本身由 test_tone_sliders.py 守着，这里只看顺序
+        high, low = float(o.get("highlights", 0.0)), float(o.get("shadows", 0.0))
+        dim, lit = _area_ev(_luma(x).astype(np.float32), high, low)
+        if low:
+            x = _tone(x, dim)
+        if high:
+            x = _tone(x, lit, 0.5 if high < 0 else 0.0)
     if o.get("blacks") or o.get("fade"):
         bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)    # fade：抬黑（胶片感）
         x = bk + (1 - bk) * x
