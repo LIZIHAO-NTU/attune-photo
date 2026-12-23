@@ -863,6 +863,7 @@ class App:
         from .color_learn import pinned
         fixed, bias = pinned(profile, slot, sid)       # 调过、导出过的照片固定在当时的偏好上
         learned = sb.stat().st_mtime_ns if emb is not None else 0
+        turns = orient.turns(r["raw"] or r["jpg"])
         key = (sid, size, profile.name, slot, learned, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp(), ai_key)
         # 导出不能复用已经量化到 8 位的预览。
         if not raw16:
@@ -884,7 +885,7 @@ class App:
         if size == 1400 and not ai_key:
             kw["auto"] = auto
         im, _, _ = develop(r["raw"] or r["jpg"], bias, size, **kw)
-        if orient.get(r["raw"] or r["jpg"]) != key[7]:       # 算到一半用户转了照片：这张的方向说不准，不能存起来
+        if orient.turns(r["raw"] or r["jpg"]) != turns:       # 算到一半用户转了照片：这张的方向说不准，不能存起来
             return self.base_render(sid, size, cache, ai=ai, ai_compute=ai_compute, auto_only=auto_only)
         x = np.asarray(im, np.float32) / 255
         if "auto" in kw:
@@ -1052,9 +1053,10 @@ class App:
         """这张照片里人在哪里（见 people.py）；没有人、模型没下载返回 None。预览和导出用同一份。"""
         from . import lensdb, orient
         r = self._shot_files(sid)
+        turns = orient.turns(r["raw"] or r["jpg"])
         key = (sid, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp())
         hit = self.people.find(key, lambda: self.base_render(sid, 1400))
-        if orient.get(r["raw"] or r["jpg"]) != key[3]:       # 找到一半用户转了照片：重新找
+        if orient.turns(r["raw"] or r["jpg"]) != turns:       # 找到一半用户转了照片：重新找
             self.people.forget()
             return self.people_in(sid)
         return hit
@@ -1518,9 +1520,9 @@ class App:
         row = self._shot_files(sid)
         from . import orient
         stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
-        k = orient.get(stamp[0])
+        n, k = orient.turns(stamp[0]), orient.get(stamp[0])
         try:
-            return self._cached_jpeg(f"{sid}_{size}", (*stamp, k), lambda: load_preview(stamp[0], size), 85, lambda: orient.get(stamp[0]) == k)
+            return self._cached_jpeg(f"{sid}_{size}", (*stamp, k), lambda: load_preview(stamp[0], size), 85, lambda: orient.turns(stamp[0]) == n)
         except OSError:
             # 原片读不到（移动硬盘没插）：用缓存里这张别的尺寸缩一下，选片还能接着做
             old = self._any_cached(sid)
@@ -1599,10 +1601,11 @@ class App:
 
         from . import orient
         def turned():
-            return orient.get(stamp[0]), orient.get(ref_stamp[0])
+            return orient.turns(stamp[0]), orient.turns(ref_stamp[0])
 
-        k = turned()
-        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp, *k), render, 90, lambda: turned() == k)
+        n = turned()
+        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp, orient.get(stamp[0]), orient.get(ref_stamp[0])),
+                                 render, 90, lambda: turned() == n)
 
 
 def _read_cached_jpeg(path: Path) -> bytes | None:

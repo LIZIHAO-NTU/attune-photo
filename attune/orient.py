@@ -16,6 +16,7 @@ import numpy as np
 
 _LOCK = threading.Lock()
 _MAP: dict[str, int] = {}
+_COUNT: dict[str, int] = {}            # 这次打开软件以来转过几次
 _FILE: Path | None = None
 
 
@@ -43,12 +44,19 @@ def get(path) -> int:
         return _MAP.get(_key(path), 0)
 
 
+def turns(path) -> int:
+    """转过几次。渲染前后各看一眼：转过去又转回来时方向相同，次数不同，中间算的那张不能用。"""
+    with _LOCK:
+        return _COUNT.get(_key(path), 0) if path else 0
+
+
 def turn(paths, quarter: int) -> int:
     """paths：同一张照片的 JPG / RAW。quarter：+1 顺时针，-1 逆时针。返回新的方向。"""
     paths = [p for p in paths if p]
     with _LOCK:
         k = (_MAP.get(_key(paths[0]), 0) + quarter) % 4
         for p in paths:
+            _COUNT[_key(p)] = _COUNT.get(_key(p), 0) + 1
             if k:
                 _MAP[_key(p)] = k
             else:

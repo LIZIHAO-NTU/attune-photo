@@ -352,6 +352,19 @@ def test_turning_while_rendering_never_caches_the_old_direction():
             assert app.base_render(sid, 700).shape[:2] == (700, 467)
         app.rotate(sid, -1)
         assert app.base_render(sid, 700).shape[:2] == (467, 700)
+        turned.clear()
+
+        def there_and_back(*a, **k):          # 转过去、按那个方向算完、又转回来
+            if turned:
+                return real(*a, **k)
+            turned.append(app.rotate(sid, 1))
+            out = real(*a, **k)
+            app.rotate(sid, -1)
+            return out
+
+        with patch.object(benshe, "develop", there_and_back):
+            assert app.base_render(sid, 710).shape[:2] == (473, 710)
+        assert app.base_render(sid, 710).shape[:2] == (473, 710)
         import attune.server as S
         load, done = S.load_preview, []
 
