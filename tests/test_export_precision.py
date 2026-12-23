@@ -44,13 +44,8 @@ def _export(project, dest, fmt, tweak=None):
 
 
 def _render(src):
-    x, raw = benshe.decode_linear(src, 4096)
+    x, raw = benshe.decode_linear(src, 4096, sharp=True)
     return benshe.render(x, benshe.analyze(x, raw), raw)
-
-
-def _old_base(src):
-    # 固定原先在微调之前就量化为 8 位的顺序。
-    return np.rint(_render(src) * 255).astype(np.uint8).astype(np.float32) / 255
 
 
 def _read16(path):
@@ -78,11 +73,12 @@ def test_raw_tiff16_gradient_with_and_without_preview(tmp):
         assert np.array_equal(app.base_render(sid, 4096), preview)
 
 
-def test_raw_8bit_exports_match_old_pixels(tmp):
+def test_raw_8bit_exports_round_only_once(tmp):
+    """JPG 等 8 位格式：调整全程用浮点数，写文件时才变成 8 位，渐变不断层。"""
     src = tmp / "a.dng"
     _gradient(src)
     tweak = dict(exposure=0.37, contrast=0.15)
-    expected = apply_ops(_old_base(src), tweak)
+    expected = apply_ops(_render(src), tweak)
     with _project(src) as project:
         for fmt, (_, ext, _) in outfmt.FORMATS.items():
             if fmt == "tiff16":

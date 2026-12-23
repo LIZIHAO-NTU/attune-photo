@@ -80,6 +80,18 @@ def exif_summary(path: str | Path) -> dict:
         return dict.fromkeys(EXIF_FIELDS)
 
 
+def iso_of(path: str | Path) -> int | None:
+    """RAW 的感光度。文件头读不出来的格式（CR3、RAF）看内嵌的 JPEG。"""
+    iso = exif_summary(path)["iso"]
+    if iso is None:
+        try:
+            with Image.open(io.BytesIO(_raw_thumb(Path(path))[0])) as im:
+                iso = _exif_summary(im)["iso"]
+        except Exception:
+            pass
+    return iso
+
+
 class OriginalError(OSError):
     """原片读不了。说明是给用户看的，不是底层库的原话。"""
 

@@ -144,7 +144,7 @@ def correct(x: np.ndarray, lens: Lens, frame: tuple[int, int] | None = None) -> 
         for i, m in enumerate((lens.red, (0, 0, 0), lens.blue)):
             z = g * (1 + m[0] + s * (m[1] + s * m[2])) if any(m) else g
             v = cv2.remap(planes[i], (xs * z + (w / 2 - 0.5)).astype(np.float32), (ys * z + (h / 2 - 0.5)).astype(np.float32),
-                          cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                          cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
             np.maximum(v * gain if gain is not None else v, 0, out=out[r, :, i])
 
     by_rows(band, H)

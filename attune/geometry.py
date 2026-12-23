@@ -109,12 +109,12 @@ def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
         out = np.array([[c["w"] * W / w, 0, (c["x"] - 0.5) * W + 0.5 * c["w"] * W / w],
                         [0, c["h"] * H / h, (c["y"] - 0.5) * H + 0.5 * c["h"] * H / h], [0, 0, 1]])
         A = np.array([[1, 0, W / 2 - 0.5], [0, 1, H / 2 - 0.5], [0, 0, 1]]) @ M @ out
-        x = cv2.warpPerspective(x, A, (w, h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+        x = cv2.warpPerspective(x, A, (w, h), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
         return x if x.dtype == np.uint8 else np.clip(x, 0, 1)
     if abs(c["angle"]) >= 0.01:
         import cv2
         M = cv2.getRotationMatrix2D((W / 2 - 0.5, H / 2 - 0.5), c["angle"], 1.0)
-        x = cv2.warpAffine(x, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+        x = cv2.warpAffine(x, M, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
         if x.dtype != np.uint8:
             x = np.clip(x, 0, 1)
     x0, y0 = round(c["x"] * W), round(c["y"] * H)

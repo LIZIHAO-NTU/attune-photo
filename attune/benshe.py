@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .imageio import RAW_EXT, check_original, load_preview, open_raw, reading
+from .imageio import RAW_EXT, check_original, iso_of, load_preview, open_raw, reading
 from .lens import correct
 from .lens import read as read_lens
 
@@ -63,7 +63,8 @@ def _camera_frame(z) -> tuple[float, float]:
     return (w, h) if centered and 0.97 < w <= 1 and 0.97 < h <= 1 else (1.0, 1.0)
 
 
-def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_compute: bool = False) -> tuple[np.ndarray, bool]:
+def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_compute: bool = False,
+                  sharp: bool = False) -> tuple[np.ndarray, bool]:
     """返回 (线性 sRGB 浮点图, 是否 RAW)。
 
     RAW 的线性数据本身没有「曝光意图」，这里用相机内嵌预览（相机自己的测光与渲染）
@@ -71,6 +72,7 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
 
     ai：AI 降噪强度 0..1。算过的照片在显影前把马赛克换成降噪后的（见 ai_denoise）；
     没算过的照片只有 ai_compute（导出）时才现算，预览不会卡住。
+    sharp：完整解码时还原拍摄的轻微模糊（见 capture）。合成全景、HDR 用的底片不做，免得叠加。
     """
     p = Path(path)
     check_original(p)
@@ -110,9 +112,11 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
             x = np.ascontiguousarray(x[y0:y0 + h, x0:x0 + w])
         h, w = x.shape[:2]
         s = size / max(h, w)
-        if s < 1:
+        sharp = sharp and not half
+        if s < 1 and not sharp:
             x = cv2.resize(x, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
         from . import orient
+        white = 1.0
         x = np.ascontiguousarray(orient.apply_array(x, p))      # 预览已经按用户补转的方向转好，要先转成一样再逐点比亮度
         try:
             ref = srgb_to_linear(np.asarray(load_preview(p, 512), np.float32) / 255)
@@ -120,9 +124,16 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
             m = (yr > 0.02) & (yr < 0.6) & (yx > 1e-4)
             if m.sum() > 500:
                 # 相机 JPEG 有影调曲线，只在中间调比较，取中位数比值
-                x = x * np.float32(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
+                white = float(np.clip(np.median(yr[m] / yx[m]), 0.25, 16))
+                x = x * np.float32(white)
         except Exception:
             pass
+        if sharp:
+            from .capture import restore
+            x = restore(x, white, iso_of(p), ai)
+            if s < 1:                      # 先还原再缩小
+                h, w = x.shape[:2]
+                x = cv2.resize(x, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
         return x, True
     if p.suffix.lower() in (".tif", ".tiff"):
         # 16 位 TIFF（例如合成的全景）按 16 位读，Pillow 会把它压成 8 位，调色时容易断层
@@ -338,7 +349,7 @@ def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool
     """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
     auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。
     JPG、HEIC 这类已经由相机或作者调过一次颜色，默认保持原样；jpg_auto：照样自动调（以前就调好的照片）。"""
-    x, raw = decode_linear(path, size, **kw)
+    x, raw = decode_linear(path, size, sharp=True, **kw)
     if not raw and not jpg_auto:
         return linear_to_srgb(x), Params(), raw
     p = analyze(x, raw)

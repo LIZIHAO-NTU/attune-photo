@@ -278,7 +278,8 @@ class ExportJob(Job):
         noise, tweak = split(c.get("tweak") if c else None)
         # AI 降噪：没算过的这里现算（慢，但导出的一定是降过噪的）
         kw = dict(ai=noise[2], ai_compute=True) if len(noise) > 2 else {}
-        if self.fmt == "tiff16" and row["raw"]:
+        from .benshe import is_merged
+        if row["raw"] or is_merged(row["jpg"]):      # 全程用浮点数算，写文件时才变成 8 位
             x = app.base_render(sid, need, cache=False, raw16=True, **kw)
         else:
             x = app.base_render(sid, need, cache=False, **kw)

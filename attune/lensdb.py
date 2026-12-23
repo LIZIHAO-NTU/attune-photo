@@ -548,7 +548,7 @@ def correct(x: np.ndarray, p: Profile) -> np.ndarray:
         for i in range(3):
             z = np.broadcast_to(np.asarray(zs[i], np.float32), (len(ys), w))
             v = cv2.remap(planes[i], (xs * z + (w - 1) / 2).astype(np.float32), (ys * z + (h - 1) / 2).astype(np.float32),
-                          cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                          cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
             np.maximum(v * gain if gain is not None else v, 0, out=out[rows, :, i])
 
     by_rows(band, h)

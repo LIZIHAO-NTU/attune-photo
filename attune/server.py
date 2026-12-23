@@ -856,7 +856,7 @@ class App:
         fixed, bias = pinned(profile, slot, sid)       # 调过、导出过的照片固定在当时的偏好上
         learned = sb.stat().st_mtime_ns if emb is not None else 0
         key = (sid, size, profile.name, slot, learned, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp(), ai_key)
-        # RAW 导出 TIFF 16 位不能复用已经量化到 8 位的预览。
+        # 导出不能复用已经量化到 8 位的预览。
         if not raw16:
             with _CACHE_LOCK:
                 cached = self._base_cache.get(key)
@@ -870,8 +870,8 @@ class App:
             kw["jpg_auto"] = True
         if emb is not None and not fixed:
             bias = model.predict(emb)
-        if raw16 and r["raw"]:
-            return develop_float(r["raw"], bias, size, **kw)[0]
+        if raw16:
+            return develop_float(r["raw"] or r["jpg"], bias, size, **kw)[0]
         auto = {}
         if size == 1400 and not ai_key:
             kw["auto"] = auto
