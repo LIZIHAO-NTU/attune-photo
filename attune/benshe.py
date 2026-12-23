@@ -137,8 +137,9 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
         # 16 位 TIFF（例如合成的全景）按 16 位读，Pillow 会把它压成 8 位，调色时容易断层
         # 不用 cv2.imread：Windows 上它打不开带中文的路径（中文用户名、中文文件名），会悄悄退回 8 位
         a = cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_UNCHANGED)
-        if a is not None and a.dtype == np.uint16 and a.ndim == 3 and a.shape[2] >= 3:
-            x = cv2.cvtColor(a[..., :3], cv2.COLOR_BGR2RGB).astype(np.float32) / 65535
+        gray = a is not None and a.dtype == np.uint16 and a.ndim == 2          # 黑白的
+        if gray or a is not None and a.dtype == np.uint16 and a.ndim == 3 and a.shape[2] >= 3:
+            x = cv2.cvtColor(a if gray else a[..., :3], cv2.COLOR_GRAY2RGB if gray else cv2.COLOR_BGR2RGB).astype(np.float32) / 65535
             s = size / max(x.shape[:2])
             if s < 1:
                 x = cv2.resize(x, (round(x.shape[1] * s), round(x.shape[0] * s)), interpolation=cv2.INTER_AREA)
@@ -146,7 +147,7 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
             # 我们自己合成的全景 / HDR 存的是没套曲线的「场景亮度」，要像 RAW 一样完整显影；
             # 别处导出的 16 位 TIFF 已经调过色，只叠加调整
             merged, lin = is_merged(p), None
-            if not merged:
+            if not merged and not gray:
                 from . import icc
                 with Image.open(p) as im:
                     lin = icc.to_linear(x, im.info.get("icc_profile"))

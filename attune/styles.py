@@ -237,7 +237,8 @@ def _dehaze(x, amount: float):
 
         _by_rows(x, fog)
         return out
-    t = 1 - 0.9 * amount * cv2.erode((small / np.maximum(A, 1e-3)).min(-1), np.ones((9, 9), np.uint8))
+    # 先腐蚀再膨胀：去掉小亮点，又不让山、树的暗处往天空里多占一圈
+    t = 1 - 0.9 * amount * cv2.morphologyEx((small / np.maximum(A, 1e-3)).min(-1), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
     # 引导滤波：让雾的浓度跟着画面的边缘走，不然天空和山、树、船交界的地方会有一圈白边
     def box(v):
         return cv2.blur(v, (33, 33))

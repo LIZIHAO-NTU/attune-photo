@@ -180,9 +180,11 @@ function maskDown(e){const p=curP();if(!p||MSPACE||!Z.W)return false;
   const pen=e.pointerType==='pen'&&e.pressure>0&&p.kind!=='object',pr=c=>+Math.max(0,Math.min(1,c.pressure||0)).toFixed(2);if(pen)st.w=[pr(e)];
   const {W,H}=geo(),L=Math.max(W,H);strokeDraw(st,q,q,pen?pr(e):1);let lq=q;
   drag(ev=>{for(const c of ev.getCoalescedEvents?.().length?ev.getCoalescedEvents():[ev]){const n=npt(c),[x,y]=v2f(n.x,n.y);if(Math.hypot((x-last[0])*W,(y-last[1])*H)<Math.max(1,st.r*L*.08*(pen?Math.max(.15,pr(c)):1)))continue;
-    strokeDraw(st,lq,n,pen?pr(c):1);lq=n;last=[x,y];if(st.p.length<6000){st.p.push(+x.toFixed(4),+y.toFixed(4));if(pen)st.w.push(pr(c))}}maskCursor(ev)},()=>{p.strokes.push(st);E.ov=E.ov||!Object.keys(curM().ops).length;maskDone()});return true}
+    strokeDraw(st,lq,n,pen?pr(c):1);lq=n;last=[x,y];if(st.p.length>=6000)strokeThin(st);st.p.push(+x.toFixed(4),+y.toFixed(4));if(pen)st.w.push(pr(c))}maskCursor(ev)},()=>{p.strokes.push(st);E.ov=E.ov||!Object.keys(curM().ops).length;maskDone()});return true}
  if(p.kind==='color'||p.kind==='luma'){e.preventDefault();maskSample(p,x0,y0);return true}
  return false}
+// 一笔画得很长：每隔一个点留一个，接着往下记，后半段不会丢
+function strokeThin(s){const p=[];for(let i=0;i<s.p.length;i+=4)p.push(s.p[i],s.p[i+1]);s.p=p;if(s.w)s.w=s.w.filter((_,i)=>i%2===0)}
 function strokeDraw(s,a,b,w=1){const c=$('#mcan');if(!c)return;if(c.width!==Math.round(Z.W)||c.height!==Math.round(Z.H)){c.width=Math.round(Z.W);c.height=Math.round(Z.H)}
  const x=c.getContext('2d');x.globalAlpha=1;x.strokeStyle=s.e?'#9db4c8':'#f03c32';x.lineCap='round';x.lineWidth=2*s.r*longSide()*Math.max(.15,w);x.beginPath();x.moveTo(a.x*Z.W,a.y*Z.H);x.lineTo(b.x*Z.W+.01,b.y*Z.H);x.stroke()}
 function maskCursor(e){const c=$('#mcur');if(!c||!E||!LOCAL_TOOLS.includes(E.tool))return;const heal=E.tool==='heal',over=heal&&e.target.dataset&&(e.target.dataset.spot||e.target.dataset.src)&&!MDRAG,show=(heal?!over:isStroke(curP()))&&!MSPACE&&Z.W;c.style.display=show?'block':'none';if(!show)return;

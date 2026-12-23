@@ -238,3 +238,87 @@ def test_merge_roundtrip():
                 if kind in ("mean", "median"):
                     red = (a[:, :, 0].astype(float) - a[:, :, 1]) > .45*65535
                     assert red.sum() == 0
+
+
+def test_paste_crop_across_aspects():
+    # 从 4:3 的照片复制「裁剪与拉直」，粘到 2.5:1 全景：成片里不能有画面外镜像出来的内容
+    c = G.clean(G.fit(dict(x=0, y=0, w=1, h=1, angle=8), 1400, 1050))
+    want = G.fit(c, 1400, 560)
+    assert not G.valid(c, 1400, 560)
+    out = G.apply(_ridge(1400, 560), c)
+    assert abs(out.shape[1] - want["w"] * 1400) <= 2 and abs(out.shape[0] - want["h"] * 560) <= 2
+    ok = G.clean(want)                     # 本来就在画面里的裁剪一点都不能动
+    assert G.apply(_ridge(1400, 560), ok).shape == out.shape
+
+
+def test_defringe_sky_precision():
+    v = np.linspace(.31, .7, 32768, dtype=np.float32).reshape(256, 128)
+    x = np.tile(np.stack([v*.8, v, v+.2], -1), (1, 4, 1))
+    x[220:] = .02
+    x[220] = [.6, .1, .7]
+    x[216:220] = 1
+    with _project([x]) as (app, pid, ids):
+        losses = []
+        for k in (0, .01, .65):
+            _edit(app, pid, ids[0], dict(defringe=k))
+            b = _read(_export(app, pid, ids[0]))
+            v = b[:190, :128, 1].astype(int).ravel()
+            print("去紫边、级数、最小和最大步长、边缘", k, len(np.unique(v)), np.diff(v).min(),
+                  np.diff(v).max(), b[220, 40])
+            if not k:
+                a = b
+            else:
+                losses.append(np.abs(a[:190].astype(int)-b[:190]).max())
+                print("远处误差、变动比例", losses[-1], np.mean(a[:190] != b[:190]))
+        assert b[220, 40, 1] > a[220, 40, 1]
+        assert max(losses) <= 1, losses
+
+
+def test_backlit_branches():
+    w, h = 2800, 1866
+    x = _ridge(w, h)
+    branch = np.zeros((h, w), np.uint8)
+    for i in range(8):
+        cv2.line(branch, (int((.15+i*.1)*w), int(.09*w)), (int((.07+i*.1)*w), int(.35*w)),
+                 1, i%4+1)
+    x[branch > 0] = .065
+    sky = x[:, :, 2] > .7
+    near = cv2.dilate(branch, np.ones((5, 5), np.uint8)).astype(bool) & sky
+    twig = (branch > 0) & (np.arange(h)[:, None] < .23*w)
+    with _project([x]) as (app, pid, ids):
+        ms = _mask(dict(kind="sky"), ev=1.5)
+        _edit(app, pid, ids[0], masks=ms)
+        b = _read(_export(app, pid, ids[0])) / 65535
+        a = M.Picture(x, app.finder).alpha(ms[0])
+        print("枝条像素、被选一半以上、明显提亮、枝间漏选", twig.sum(),
+              (a[twig] > .5).sum(), (b[twig, 1] > .095).sum(), (a[near] < .5).sum(), near.sum())
+        assert (b[twig, 1] > .095).mean() < .1
+
+
+def test_dehaze_ridge():
+    x = np.full((700, 1400, 3), [.55, .69, .88], np.float32)
+    x[350:] = [.22, .24, .26]
+    x[30:130, 100:280] = [.95, .96, .97]
+    with _project([x]) as (app, pid, ids):
+        widths = []
+        for k in (0, .4, .6):
+            _edit(app, pid, ids[0], dict(dehaze=k))
+            b = _read(_export(app, pid, ids[0]))[:, 700].astype(float)/257
+            widths.append(int((np.abs(b[240:350, 0]-b[240, 0]) > 5).sum()))
+            print("去雾、山脊上方比远处亮多少、亮带宽度", k, (b[349]-b[240]).round(2), widths[-1])
+        assert max(widths) < 10, widths
+
+
+def test_black_and_white_tiff_keeps_depth():
+    from attune.benshe import decode_linear, linear_to_srgb
+    from attune.imageio import load_preview
+    v = np.linspace(.07, .65, 512 * 384).reshape(384, 512).astype(np.float32)
+    with tempfile.TemporaryDirectory() as d:
+        a, b = Path(d) / "a.tif", Path(d) / "b.tif"
+        Image.fromarray(np.rint(v * 65535).astype(np.uint16)).save(a)
+        x = linear_to_srgb(decode_linear(a, 9999)[0])
+        assert x.shape == (384, 512, 3) and np.abs(x[..., 1] - v).max() < 1e-3
+        assert len(np.unique(np.rint(x[..., 1] * 65535))) > 20000
+        v[:4, :4] = 1.04                      # 一小片高光超过 1，不能让整张变黑
+        Image.fromarray(v).save(b)
+        assert abs(np.asarray(load_preview(b, 9999)).mean() / 255 - v.mean()) < .01

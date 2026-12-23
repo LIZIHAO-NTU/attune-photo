@@ -174,7 +174,7 @@ def _wide_gray(im: Image.Image) -> Image.Image:
     import numpy as np                      # 很少用到：只在这里才导入
     a = np.asarray(im, np.float32)
     top = 65535.0 if im.mode.startswith("I;16") or (im.mode == "I" and a.max(initial=0) > 255) else 255.0
-    if im.mode == "F" and a.max(initial=0) <= 1.0:
+    if im.mode == "F" and np.percentile(a, 99) <= 1.0:            # 看大多数像素：别的软件存的高光可以略超过 1
         top = 1.0
     return Image.fromarray(np.clip(a * (255.0 / top) + 0.5, 0, 255).astype(np.uint8), "L")
 

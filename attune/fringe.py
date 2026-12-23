@@ -65,7 +65,10 @@ def defringe(x: np.ndarray, purple: float = 0.0, green: float = 0.0) -> np.ndarr
     keep = 1 - np.clip(w, 0, 1)
     lab[..., 1] *= keep
     lab[..., 2] *= keep
-    return np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
+    out = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
+    far = w <= 0                    # 离镶边远的地方原样留着：来回换算颜色会让平滑的天空断成一级一级的
+    out[far] = x[far]
+    return out
 
 
 def score(x: np.ndarray) -> float:

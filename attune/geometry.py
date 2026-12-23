@@ -101,6 +101,8 @@ def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
     if not c:
         return x
     H, W = x.shape[:2]
+    if (c["angle"] or c.get("pv") or c.get("ph")) and not valid(c, W, H, tol=max(1.5, 0.004 * max(W, H))):
+        c = clean(fit(c, W, H)) or c      # 从别的比例的照片粘贴过来的裁剪会带出黑角：缩到画面里
     if c.get("pv") or c.get("ph"):
         import cv2
         M, z = _persp(c, W, H)

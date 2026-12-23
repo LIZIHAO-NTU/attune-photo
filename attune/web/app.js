@@ -1572,7 +1572,7 @@ function setTool(t){if(!E||t==='heal'&&!canHeal())return;if(TAT)tatToggle(false)
  if(LOCAL_TOOLS.includes(t)||LOCAL_TOOLS.includes(E.tool)){const dust=E.tool==='heal'&&E.dust;E.pick=false;setWbCursor();E.tool=E.tool===t?'tone':t==='crop'?'tone':t;E.dust=false;edPanel();maskAfter();maskOverlay();if(dust)edLoad(false);if(LOCAL_TOOLS.includes(E.tool))firstTime(E.tool);if(t!=='crop')return}
  if(t==='crop'){E.pick=false;setWbCursor();E.c0=E.crop?cp(E.crop):null;E.crop=E.crop?cp(E.crop):{x:0,y:0,w:1,h:1,angle:0};E.cbase=cp(E.crop);E.cz=E.rd=E.line=false;E.rq='';E.vert=undefined;E.tool='crop';E.ai=null;E.cauto=E.crop.w>.999&&E.crop.h>.999;hold(false);if(Z.W&&(!Z.k||Z.k===geoK()))cropReady();edPanel();edLoad(true);firstTime('crop')}}
 // 整张图载入以后才知道尺寸：这时才能画框，并认出已有的框是什么比例。之前点的比例先记着
-function cropReady(){E.cz=true;const c=E.crop,o=Z.W/Z.H,r=c.w*Z.W/(c.h*Z.H),is=x=>Math.abs(r/x-1)<.01,k=RAT().map(x=>x[0]).filter(x=>/:/.test(x));
+function cropReady(){E.cz=true;if(!cvalid(E.crop)){E.crop=cfit(E.crop);E.cbase=cp(E.crop)}const c=E.crop,o=Z.W/Z.H,r=c.w*Z.W/(c.h*Z.H),is=x=>Math.abs(r/x-1)<.01,k=RAT().map(x=>x[0]).filter(x=>/:/.test(x));
  E.ratio=is(o)?'orig':k.find(x=>is(ratioOf(x)))||k.map(flipR).find(x=>is(ratioOf(x)))||'free';
  if(E.ratio==='free')E.cauto=false;
  const q=E.rq;E.rq='';if(q)setRatio(vert()?flipR(q):q);

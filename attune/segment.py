@@ -150,13 +150,15 @@ def fill_sky(img, a) -> np.ndarray:
         w = cv2.GaussianBlur(c, (0, 0), s / 8)
         mean = cv2.GaussianBlur(cv2.resize(lab * core[..., None], size, interpolation=cv2.INTER_AREA), (0, 0), s / 8) / (w[..., None] + 1e-4)
         w = cv2.resize(w, (W, H), interpolation=cv2.INTER_LINEAR)
-        d = np.sqrt((((lab - cv2.resize(mean, (W, H), interpolation=cv2.INTER_LINEAR)) * (0.7, 1, 1)) ** 2).sum(-1))
+        mean = cv2.resize(mean, (W, H), interpolation=cv2.INTER_LINEAR)
+        d = np.sqrt((((lab - mean) * (0.7, 1, 1)) ** 2).sum(-1))
         d[w < 0.01] = 99
         core = np.maximum(core, ((d < 6) & (w > 0.02)).astype(np.float32))
         core[floor:] = 0
     like = 1 - np.clip((d - 7) / 13, 0, 1)
-    inside = cv2.erode((a > 0.5).astype(np.uint8), kk(15)) > 0
-    out = np.where(inside, 1.0, like).astype(np.float32)       # 天空深处（云、太阳）保持全选
+    # 天空深处（云、太阳）保持全选，比周围天空暗一大截的除外：那是逆光的细枝、电线、鸟
+    inside = (cv2.erode((a > 0.5).astype(np.uint8), kk(15)) > 0) & (mean[..., 0] - lab[..., 0] < 25)
+    out = np.where(inside, 1.0, like).astype(np.float32)
     out[floor:] *= a[floor:]
     return _back(out, img)
 
