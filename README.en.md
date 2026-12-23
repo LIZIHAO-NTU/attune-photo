@@ -9,11 +9,11 @@
 It helps you pick the best few out of the hundreds of shots from one outing, grades them to look the way the scene looked to you, and gradually learns **your own** taste from what you keep, remove and tweak. It never gives photos a universal "beauty score" and never decides for you what looks good.
 
 > **Current version: 0.2 beta**
-> [Download the latest version](https://github.com/LIZIHAO-NTU/attune-photo/releases): choose the `.exe` for Windows 10 / 11, or the `.dmg` for a Mac (M1 or later, macOS 14 or later). The Mac build has not been tried on a real Mac yet
+> [Download the latest version](https://github.com/LIZIHAO-NTU/attune-photo/releases): choose the `.exe` for Windows 10 / 11, or the `.dmg` for a Mac (M1 or later, macOS 14 or later). The Mac build is updated less often, so scroll down the releases page to find it; it has not been tried on a real Mac yet
 > How to test and send feedback: [tester guide](TESTING.md) (Chinese)
-> This is an early version built by one person, so rough edges are certain. Please tell us about them.
+> This is an early version built by one person, so rough edges are certain. Please tell me about them.
 
-<img src="assets/screenshots/edit.en.jpg" alt="The Edit page with the default Faithful look, histogram and styles">
+<img src="assets/screenshots/edit.en.jpg" alt="The Edit page: a fire dragon dance in the Teal &amp; Orange style, with Protect people and AI denoise on">
 
 ## Three steps: Cull → Edit → Export
 
@@ -26,7 +26,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - The default "Faithful" look restores what you saw. It is not a filter, and what it changed is shown on the sliders, so you can carry on from there.
 - 15 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
 - RAW files leave the most room for editing. JPG and HEIC photos open unchanged and can be edited too, but AI denoise, lens correction and learning your editing taste are RAW only for now.
-- The focus so far is landscapes and everyday photos. **Portrait features are not available yet** (such as blemish removal, people masks and closed-eye checks); they are planned for the future.
+- The focus so far is landscapes and everyday photos. In photos with people, styles protect the people and a mask can select them in one click. **Portrait retouching is not available yet** (such as blemish removal, skin smoothing and closed-eye checks); it is planned for the future.
 
 <img src="assets/screenshots/compare.en.jpg" alt="Side-by-side compare: straight from the camera on the left, the Vivid Landscape style on the right">
 
@@ -38,7 +38,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 <summary><b>All features</b></summary>
 
 **Cull**
-- Pick a folder of photos, or drag photos into the window, to create a project; bursts and similar scenes are grouped.
+- Pick a folder of photos, or drag photos into the window, to create a project; if you drop both RAW and JPG files, the app asks which to import; bursts and similar scenes are grouped.
 - One pick per group with a plain-language reason; "almost made it" shots are listed separately so you can bring them back.
 - Missed focus, camera shake, blown highlights and tilted horizons are flagged, never deleted.
 - Every keep and remove is recorded; after an export your culling preferences update in the background, and the old ones stay if the new ones are no more accurate.
@@ -49,9 +49,9 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - Once you have exported enough photos, the app asks whether Faithful should learn your editing taste (from RAW files only for now). The result is used only if it gets closer to your own edits, and photos you have already edited do not change.
 - 15 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
 - The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), defringe.
-- Masks: sky detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
+- Masks: sky detection, people detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
 - Protect people: when you apply a style, people in the photo are found and affected less, so skin keeps a natural color. On by default; you can turn it off.
-- Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB).
+- Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB; Fujifilm X-Trans is not supported yet).
 - Lens correction: Nikon Z data is read from the RAW file; other brands use the open Lensfun database (about 0.5 MB, downloaded on click).
 - Plain-language tweaks: "a bit warmer", "bluer sky", "less flat"; anything not understood is reported, never guessed.
 - Hold to see the original, side-by-side compare, undo / redo, history, copy / paste settings, sync to a group.
@@ -84,9 +84,9 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 2. It isn't code-signed yet, so Windows may say it protected your PC: click "More info → Run anyway".
 3. On first launch, choose the interface language, then choose which AI models to download and where to keep them: automatic culling (about 427 MB), people detection (about 114 MB) and AI denoise (about 104 MB). You can also download them later in Settings → Models.
 
-The model is hosted on GitHub too. If it won't download, ask the person who invited you for the offline Windows test package, which already includes it.
+The models are hosted on GitHub too. If they won't download, ask the person who invited you for the offline Windows test package, which includes the culling and AI denoise models (not people detection yet).
 
-With a DirectX 12 graphics card the app uses the GPU automatically; otherwise it falls back to the CPU. Nothing to set up. To upgrade from 0.1, just install over it; your projects and learned preferences are kept. For Mac installation, see the [tester guide](TESTING.md) (Chinese).
+With a DirectX 12 graphics card the app uses the GPU automatically; otherwise it falls back to the CPU. Nothing to set up. To upgrade from an older version, just install over it; your projects and learned preferences are kept. For Mac installation, see the [tester guide](TESTING.md) (Chinese).
 
 ## Feedback
 
@@ -117,6 +117,6 @@ Copyright (C) 2026 LIZIHAO-NTU
 
 The code is released under [GPL-3.0](LICENSE). You may use, modify, and distribute it; if you distribute a modified version, you must publish its source under the same license.
 
-**Additional permission (GPL-3.0 section 7):** as the copyright holder, we additionally permit distributing and running this program together with Microsoft DirectML (DirectML.dll, used for GPU acceleration); DirectML itself does not need to be provided in source form under the GPL.
+**Additional permission (GPL-3.0 section 7):** as the copyright holder, I additionally permit distributing and running this program together with Microsoft DirectML (DirectML.dll, used for GPU acceleration); DirectML itself does not need to be provided in source form under the GPL.
 
 The names "同调" and "Attune Photo" and the icon are not covered by the code license: a modified version should use a different name and icon, but may say it is based on this project. Third-party components: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
