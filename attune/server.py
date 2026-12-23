@@ -249,9 +249,9 @@ class App:
         from .sharing import load_styles
         profile = self.profile
         s = profile.settings
-        from . import CHANNEL
+        from . import CHANNEL, __version__, feedback
         return dict(current=profile.name, profiles=list_profiles(self.cfg.profiles), users=list_users(self.cfg.profiles),
-                    settings=s, channel=CHANNEL,
+                    settings=s, channel=CHANNEL, version=__version__, github=feedback.GITHUB,
                     slots=profile.slots(), active_slot=s.get("active_style"), damaged=self._damaged(),
                     styles=[dict(name=x.name, note=x.note, source=x.source, lut=x.lut is not None)
                             for x in load_styles(profile) if not x.hidden])
@@ -2109,6 +2109,12 @@ def make_handler(app: App):
                         return self._json(dict(ok=True, lenses=app.download_lensdb()))
                     except Exception as e:
                         return self._json(dict(ok=False, error=t("镜头库没有下载成功，请检查网络后再试。") + f"（{type(e).__name__}）"))
+                if u.path == "/api/update/check":
+                    from . import update
+                    try:
+                        return self._json(update.check(i18n.language.get()))
+                    except Exception as e:      # 断网、超时、GitHub 打不开，都只是「没查到」
+                        return self._json(dict(error=type(e).__name__))
                 if u.path == "/api/settings":
                     changes = {k: v for k, v in b.items() if k in ("experience", "learning", "two_layer_presets", "experimental")}
                     if "experimental" in changes:

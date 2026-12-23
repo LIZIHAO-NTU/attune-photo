@@ -74,7 +74,7 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 1. **No beauty scores, only your taste.** It learns what you keep and how you grade, nothing more.
 2. **Originals are never touched.** Nothing is deleted, changed or moved, and nothing is exported into the originals folder.
 3. **Your photos stay on your computer.** No login, no uploads; no background scanning of your library, only the folders you import; GPS is never read.
-4. **The app never goes online by itself.** Large components (image analysis model about 427 MB, AI denoise model, lens database) are not in the installer; they download only when you click. The two models are checked against a checksum; the lens database is checked to be readable.
+4. **The app never goes online by itself.** Large components (image analysis model about 427 MB, AI denoise model, lens database) are not in the installer; they download only when you click. Checking for updates happens only when you click, too. The two models are checked against a checksum; the lens database is checked to be readable.
 5. **A feature that doesn't work well is better left out.**
 
 ## Install

@@ -565,7 +565,8 @@ async function profOpen(msg){const back=dialogOpener(),current=dialog;if(!(await
    +setRow(t("界面配色"),themeBar())
    +`<div id="clRow" hidden>${setRow(t("关闭窗口时"),`<select onchange="pywebview.api.close_mode(this.value)" aria-label="${t("关闭窗口时")}"><option value="ask">${t("每次问我")}</option>${MAC?'':`<option value="min">${t("最小化")}</option>`}<option value="quit">${t("退出")}</option></select>`)}</div>`
    +setRow(t("缓存"),`<span class="mut" id="cacheN"></span><button onclick="cacheOpen()">${t("清除缓存…")}</button>`)
-   +(d.channel!=='release'?setRow(t("显示实验功能"),setSwitch(t("显示实验功能"),s.experimental,ro,'setExperimental(this.checked)'),t("去污点、内容填充、全景、HDR、景深合成、去掉走动的人、慢门效果。还不太稳定。")):''))}
+   +(d.channel!=='release'?setRow(t("显示实验功能"),setSwitch(t("显示实验功能"),s.experimental,ro,'setExperimental(this.checked)'),t("去污点、内容填充、全景、HDR、景深合成、去掉走动的人、慢门效果。还不太稳定。")):'')
+   +setRow(t("版本"),`<button onclick="window.open('https://github.com/${d.github}/releases','_blank','noopener')">GitHub</button><button onclick="upCheck(this)">${t("检查更新")}</button>`,`<span>${d.version}${d.channel==='beta'?' '+t("测试版"):''}</span> <span id="upN" role="status"></span>`))}
   ${sec('learn',setRow(t("自动学习我的选择"),setSwitch(t("自动学习我的选择"),s.learning,ro,"profAct('learning',{on:this.checked})"),t("关掉后不再记录任何操作，已学到的偏好保持不变。"))
    +(ro?'':setRow(t("从老照片学习"),`<button onclick="migOpen()">${t("开始…")}</button>`,t("用你以前的原片和成片，直接学会你的选片和调色偏好")))
    +`<h4>${t("「本色」偏好档位")}</h4><div class="slots">${d.slots.map(n=>{const j=esc(JSON.stringify(n)),l=esc(slotLabel(n)),on=n===d.active_slot;return `<div class="slot ${on?'on':''}" ${ro?'':`oncontextmenu="ctxMenu(event,slotMenu(${j}))"`}><button class="sn" ${pressed(on)} aria-label="${t("切换偏好档位：{n}",{n:l})}" onclick="${on?'':`profAct('use_slot',{name:${j}})`}"><span class="sk" aria-hidden="true">${on?ICON.check:''}</span><span>${l}</span></button>${ro?'':`<button class="sm" aria-haspopup="menu" title="${t("更多操作")}" aria-label="${t("更多操作：{n}",{n:l})}" onclick="ctxMenu(event,slotMenu(${j}))">${ICON.more}</button>`}</div>`}).join('')}
@@ -578,6 +579,15 @@ async function profOpen(msg){const back=dialogOpener(),current=dialog;if(!(await
   </div></div></div>`,current?null:'.pcat .on',back);const pc=$('.pcon');if(pc)pc.scrollTop=SETTOP;
  if(window.pywebview?.api?.close_mode)pywebview.api.close_mode('').then(m=>{const el=$('#clRow');if(el){el.hidden=false;el.querySelector('select').value=m}});
  api('/api/cache').then(c=>{const el=$('#cacheN');if(el)el.textContent=mb(c.thumbs+c.ai)})}
+// 检查更新：点了才联网问一次 GitHub；下载和安装都由用户自己来
+async function upCheck(b){const current=dialog,said=x=>{$('#upN').textContent=x?'· '+x:''};b.disabled=true;said(t("正在检查…"));
+ const r=await api('/api/update/check',{});if(dialog!==current)return;b.disabled=false;
+ if(r.error)return said(t("连不上 GitHub，请稍后再试"));
+ if(!r.newer.length)return said(t("已是最新版本"));
+ said('');const many=r.newer.length>1;
+ showM(`<div class="dlg"><h2>${t("有新版本 {v}",{v:esc(r.newer[0].version)})}</h2><p class="mut">${t("现在用的是 {v}",{v:esc(r.current)})}</p>
+  <div class="upl">${r.newer.map(x=>(many?`<h4>${esc(x.version)}</h4>`:'')+(x.notes.length?`<ul>${x.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:'')).join('')}</div>
+  <div class="mfoot"><button class="ghost" onclick="profOpen()">${t("取消")}</button><button class="primary" onclick="window.open('${esc(r.newer[0].url)}','_blank','noopener')">${t("去下载")}</button></div></div>`,'.primary')}
 const mb=n=>n>=2**30?(n/2**30).toFixed(1)+' GB':n>=2**20?Math.round(n/2**20)+' MB':n?'< 1 MB':'0 MB';
 async function cacheOpen(){const c=await api('/api/cache');showM(`<div class="dlg"><h2>${t("清除缓存")}</h2><p class="opt">
  <label><input type="checkbox" id="ccT" checked> <span class="ot"><b>${t("缩略图")} · ${mb(c.thumbs)}</b><small>${t("用到时会重新生成。原片所在的硬盘没插上时，会暂时看不到缩略图。")}</small></span></label>

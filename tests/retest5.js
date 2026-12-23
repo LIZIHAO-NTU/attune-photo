@@ -148,7 +148,7 @@ function cases() {
     assert.ok(P.selected.includes(id));
   }
   const language=l=>({language:l,languages:{zh:'中文',en:'English'},messages:l==='en'?en:{}});
-  const profile=(slot='默认')=>({channel:'release',settings:{learning:true},slots:['默认','Film'],active_slot:slot,styles:[]});
+  const profile=(slot='默认')=>({channel:'release',version:'1.0.0',github:'o/r',settings:{learning:true},slots:['默认','Film'],active_slot:slot,styles:[]});
   async function settings() {
     window.STY=styles; applyLanguage(language('zh'));
     const show=profOpen(); await tick(); take('/api/profile').reply(profile()); await show;

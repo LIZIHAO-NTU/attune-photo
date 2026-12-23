@@ -1,3 +1,9 @@
+<!-- zh
+- JPG 和 HEIC 打开时保持原样，滑块都是 0。以前会自动调整，可能让晚霞和雾变淡。
+- 想自动调整，就点「明暗」旁边的「自动」，可以撤销，也可以接着改。
+- RAW 和以前一样；已经修过或导出过的照片，效果不变。
+-->
+
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
 A small update to 0.2.1. If you edit JPG or HEIC photos, please update.
