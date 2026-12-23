@@ -19,6 +19,8 @@ def _tags(icc: bytes) -> dict:
     out = {}
     for i in range(min(n, 200)):
         sig, off, size = struct.unpack(">4sII", icc[132 + 12 * i:144 + 12 * i])
+        if off + size > len(icc):
+            raise ValueError("truncated")        # 配置不完整：当作没有
         out[sig] = icc[off:off + size]
     return out
 
@@ -33,6 +35,8 @@ def _curve(tag: bytes):
         n = struct.unpack(">I", tag[8:12])[0]
         if n == 0:
             return lambda v: v
+        if len(tag) < 12 + 2 * n:
+            raise ValueError("curve")
         t = np.frombuffer(tag[12:12 + 2 * n], ">u2").astype(np.float32)
         if n == 1:
             g = float(t[0]) / 256
@@ -41,7 +45,10 @@ def _curve(tag: bytes):
         return lambda v: np.interp(v, xs, t).astype(np.float32)
     if tag[:4] == b"para":
         kind = struct.unpack(">H", tag[8:10])[0]
-        p = _s15(tag[12:12 + 4 * (1, 3, 4, 5, 7)[kind]])
+        n = (1, 3, 4, 5, 7)[kind]
+        if len(tag) < 12 + 4 * n:
+            raise ValueError("curve")
+        p = _s15(tag[12:12 + 4 * n])
         g, a, b, c, d, e, f = [*p, *[0.0] * (7 - len(p))]
         if kind == 0:
             return lambda v: v ** g

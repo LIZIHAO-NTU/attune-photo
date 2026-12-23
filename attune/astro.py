@@ -86,8 +86,7 @@ def skyglow(x: np.ndarray, amount: float) -> np.ndarray:
     if x.shape[0] * x.shape[1] > KEEP_PX:
         got = _glow(x)
     else:
-        few = np.ascontiguousarray(x[::3, ::3])
-        key = (x.shape, x.dtype.str, zlib.crc32(few), zlib.adler32(few))
+        key = (x.shape, x.dtype.str, zlib.crc32(np.ascontiguousarray(x)))      # 每个像素都算进去：去掉一个小污点也要认得出
         with _LOCK:
             hit = key in _DONE
             if hit:

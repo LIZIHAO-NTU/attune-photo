@@ -141,7 +141,8 @@ def sky_from(img, p) -> np.ndarray:
     s = 480 / max(H, W)
     near = cv2.resize(p, (round(W * s), round(H * s)), interpolation=cv2.INTER_AREA) > 0.15
     near = cv2.dilate(near.astype(np.uint8), np.ones((13, 13), np.uint8)).astype(np.float32)
-    return fill_sky(img, (p > 0.5).astype(np.float32), p) * _back(near, img)
+    no = np.clip((p - 0.004) / 0.012, 0, 1)      # 模型很确定不是天空的（白楼、淡淡的远山），颜色再像也不补
+    return fill_sky(img, (p > 0.5).astype(np.float32), p) * _back(near, img) * no
 
 
 FILL_WORK = 2400

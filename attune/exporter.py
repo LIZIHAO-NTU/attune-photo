@@ -247,7 +247,9 @@ class ExportJob(Job):
         self.failed = []             # 读不出来、跳过的照片
         self.kept = 0                # 真的导出了几张
         self.lost = []               # 有蒙版没识别出来的照片
-        self.noisy = []              # 开了 AI 降噪却没降成的照片（模型删了、磁盘满了）
+        self.noisy = []              # 开了 AI 降噪却没降成、已经导出的照片（模型删了、磁盘满了）
+        self._noisy = set()
+        self._turns, self._turned = {}, {}      # 排队时每张转过几次；导出中途转过的照片换成的新裁剪
         self.on_done = None          # 导出成功后做的事（学习偏好）
         super().__init__()
 
@@ -269,12 +271,31 @@ class ExportJob(Job):
             return t.width / t.height
 
     def _render(self, row, ov: dict, c: dict | None, geo: dict | None):
+        """照片方向和裁剪、蒙版要配套：排队以后、读图的时候用户转了照片，就用转好的那份调整重来。"""
+        from . import orient
+        sid, path = row["id"], row["raw"] or row["jpg"]
+        seen = self._turns.get(sid)
+        while True:
+            with orient.TURNING:
+                now = orient.turns(path)
+                if seen is not None and now != seen and "style" not in ov:
+                    rec = self.app.projects.get(self.pid)
+                    if rec.get("versions"):
+                        c = V.edit_of(rec, sid, self.version)
+                        geo = self._turned[sid] = None if ov else G.clean(c.get("crop"))
+            out = self._render_as(row, ov, c, geo)
+            if orient.turns(path) == now:
+                return out
+            seen = now
+
+    def _render_as(self, row, ov: dict, c: dict | None, geo: dict | None):
         app = self.app
         sid = row["id"]
         # 裁剪后还要有目标尺寸：按裁剪框放大解码尺寸
         need = 100000 if not self.size else self.size
         if geo and self.size:
             ar = self._preview_aspect(sid)
+            geo = G.settle(geo, ar, 1.0)             # 别的比例的照片粘贴来的框会再缩小一点，按缩小后的算
             wn, hn = (1.0, 1 / ar) if ar >= 1 else (ar, 1.0)          # 以长边 = 1 计
             need = min(100000, int(self.size / max(geo["w"] * wn, geo["h"] * hn, 0.05)) + 1)
         from .denoise import denoise, split
@@ -287,7 +308,7 @@ class ExportJob(Job):
         else:
             x = app.base_render(sid, need, cache=False, **kw)
         if kw and self._not_denoised(row["raw"]):
-            self.noisy.append(row["stem"])
+            self._noisy.add(sid)
         aspect = x.shape[1] / x.shape[0]
         if any(noise[:2]):
             x = denoise(x, *noise[:2])
@@ -424,6 +445,10 @@ class ExportJob(Job):
             sizes, copied = [], 0
             ext = outfmt.FORMATS[self.fmt][1] if self.fmt != "none" else ""
             jobs, memory = [], False
+            from . import orient
+            with orient.TURNING:
+                self._turns = {sid: orient.turns(rows[sid]["raw"] or rows[sid]["jpg"]) for sid in sel if sid in rows}
+                rec = app.projects.get(self.pid)
             for sid in sel:
                 if sid not in rows:           # 照片库里没有这张了（库换过、坏过）：跳过，别的照常
                     self.failed.append(f"#{sid}")
@@ -481,6 +506,9 @@ class ExportJob(Job):
                         self.state.update(done=k + 1)
                         continue
                     sizes.append((x.shape[1], x.shape[0]))
+                    geo = self._turned.get(sid, geo)
+                    if sid in self._noisy:
+                        self.noisy.append(r["stem"])
                 if self.originals != "none":
                     crop = geo if self.xmp else None
                     if crop and crop["angle"]:

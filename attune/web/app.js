@@ -394,7 +394,11 @@ async function jobBg(job,done){const s=await api('/api/import/status?job='+job),
  if(st==='running')return setTimeout(()=>jobBg(job,done),1500);
  if(st==='cancelled')return toast(t("已取消"));
  if(st==='error')return toast(t("没有完成：{error}",{error:s.error}));
- toast(done);if(dialog)return;
+ toast(done);
+ // 正在修图或准备导出：新合成的那张也收进来，手上的调整不动
+ if((PAGE==='edit'||PAGE==='export')&&P&&P.id===s.project){const q=P,{edits,vedits,versions,active_version,edited,...rest}=await api('/api/project?id='+encodeURIComponent(q.id));
+  if(P!==q||rest.error)return;Object.assign(P,rest);if(PAGE==='edit'&&E)edStrip();else if(PAGE==='export'&&!dialog){xGrid();xSide()}return}
+ if(dialog)return;
  if(PAGE==='home')home();else if(PAGE==='cull'&&P&&P.id===s.project){const p=await api('/api/project?id='+encodeURIComponent(P.id));if(!dialog&&PAGE==='cull'&&P.id===p.id){P=p;render()}}}
 // ---- 统一样式的「填个名字」和「确认一下」 ----
 function askText(title,value,ok,fn,{max=80,ph=''}={}){nestM(`<div class="dlg"><h2>${title}</h2><input id="aT" class="fi" maxlength="${max}" value="${esc(value)}" placeholder="${esc(ph)}" aria-label="${title}">
@@ -646,11 +650,13 @@ const firstFilter=p=>p.items.some(i=>i.status==='pick')?'pick':'all';
 // 连点两个项目，或者打开到一半回了主页：只认最后一次
 let OPENN=0;
 async function openP(id,current){if(current&&!current())return;
+ // 正在修图时打开项目（刚导入完，也可能就是这个项目）：先把手上的调整和裁剪存好，再读
+ const n=++OPENN;let p;
+ do{if(PAGE==='edit'&&E&&(E.dirty||E.logPending||E.tool==='crop')&&(!(await edLeave())||n!==OPENN||current&&!current()))return;
+  p=await api('/api/project?id='+encodeURIComponent(id));if(n!==OPENN||current&&!current())return}while(!p.error&&PAGE==='edit'&&E&&E.dirty);
+ HI.length=0;
  // 导入以后，只有 JPG 的照片可能补上了 RAW：镜头校正、AI 降噪重新问
  for(const seen of [AIS,LENS])for(const k in seen)delete seen[k];
- const n=++OPENN,p=await api('/api/project?id='+encodeURIComponent(id));if(n!==OPENN||current&&!current())return;
- // 正在修图时打开别的项目（刚导入完）：先把手上的调整和裁剪存好
- if(!p.error&&PAGE==='edit'&&(!(await edLeave())||n!==OPENN||current&&!current()))return;
  if(current)closeM();
  if(p.error){toast(t("打不开这个项目：它可能已经被删除，或者记录损坏了。"));return PAGE==='home'?home():undefined}
  // 刚打开项目先看推荐的；还没有推荐就看全部。在项目里刷新时保留正在看的
@@ -741,7 +747,7 @@ function popMenu(btn,items){document.querySelector('.pmenu')?.remove();
  (list().find(b=>b.classList.contains('on'))||list()[0]).focus()}
 async function verAct(act,body){if(PAGE==='edit'&&!(await edLeave()))return;const p=P,before=PAGE==='edit'&&E?[E,snap()]:null,r=await api('/api/version/'+act,Object.assign({project:p.id},body));if(P!==p)return;if(r.error)return modal(`<p>${esc(r.error)}</p>`);
  const fresh=await api('/api/project?id='+p.id);if(P!==p)return;if(fresh.error)return toast(fresh.error);
- P=fresh;if(PAGE==='edit'&&E){const id=E.id,again=before&&before[0]===E&&lateEdit(before[1]);await lookOpen(id,true);if(again&&P===fresh&&E&&E.id===id)again()}else if(PAGE==='cull')render();else if(PAGE==='export')expPage()}
+ P=fresh;if(PAGE==='edit'&&E){const id=E.id,again=before&&(before[0]===E?lateEdit(before[1]):E.dirty&&lateEdit(E.hist[0]));await lookOpen(id,true);if(again&&P===fresh&&E&&E.id===id)again()}else if(PAGE==='cull')render();else if(PAGE==='export')expPage()}
 function verNew(){modal(`<h2>${t("新建调色版本")}</h2><p class="mut">${t("在同一组照片上再调一套颜色，例如一套「本色」、一套「电影感」。现在这组不会被覆盖，导出时可以选导出哪一组。")}</p>
  ${field(t("名字"),inp('vN',t("例如 电影感")))}<p><label><input type="checkbox" id="vC"> ${t("在现在这组的基础上改（复制每张已做的调整）")}</label></p>
  <p><button onclick="closeM()">${t("取消")}</button><button class="primary" onclick="verAct('create',{name:$('#vN').value,copy_from:$('#vC').checked?P.active_version:null});closeM()">${t("新建")}</button></p>`)}
@@ -1387,12 +1393,14 @@ function curveDraw(){const c=$('#crv');if(!c||!c.offsetWidth)return;const x=c.ge
   c.dataset.on=1;c.addEventListener('pointerdown',curveDown);c.addEventListener('dblclick',curveDbl);
   c.addEventListener('focus',curveDraw);c.addEventListener('blur',()=>requestAnimationFrame(curveDraw))}}
 function cxy(e){const r=$('#crv').getBoundingClientRect();return [Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,1-(e.clientY-r.top)/r.height))]}
+// 拖着曲线换了照片：这次拖动到此为止，不带到下一张
 function curveSet(pts){const id=pts.length===2&&pts.every(([a,b])=>Math.abs(a-b)<1e-3);if(id)delete OPS()[CCH];else OPS()[CCH]=pts.map(([a,b])=>[+a.toFixed(4),+b.toFixed(4)]);curveDraw();changed(1)}
 function curveDown(e){e.preventDefault();const [px,py]=cxy(e);let pts=curvePts().sort((a,b)=>a[0]-b[0]);
  let k=pts.findIndex(([a,b])=>Math.hypot(a-px,b-py)<.04);
  if(k<0){if(pts.length>=12)return;const f=curveFn(pts);pts.push([px,f(px)]);pts.sort((a,b)=>a[0]-b[0]);k=pts.findIndex(p=>p[0]===px)}
- const mv=ev=>{curveMove(pts,k,...cxy(ev));curveSet(pts)};
- const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);commit();edPanel()};
+ const me=E,ch=CCH,off=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)},gone=()=>(E!==me||CCH!==ch||PAGE!=='edit')&&(off(),true);
+ const mv=ev=>{if(gone())return;curveMove(pts,k,...cxy(ev));curveSet(pts)};
+ const up=()=>{if(gone())return;off();commit();edPanel()};
  addEventListener('pointermove',mv);addEventListener('pointerup',up);curveSet(pts)}
 function curveDbl(e){const [px,py]=cxy(e);const pts=curvePts().sort((a,b)=>a[0]-b[0]);const k=pts.findIndex(([a,b])=>Math.hypot(a-px,b-py)<.05);
  if(k>0&&k<pts.length-1){pts.splice(k,1);curveSet(pts);commit();edPanel()}}
@@ -1440,10 +1448,13 @@ function recDraw(){const {r,group,skip}=REC,cur=[{style:'本色',strength:1,why:
   <div class="recs">${cur.map((p,i)=>`<button class="rec ${REC.pick===i?'on':''}" ${pressed(REC.pick===i)} data-focus="rec-${i}" onclick="REC.pick=${i};recDraw()"><img src="${esc(recURL(p))}" alt=""><b>${esc(styleName(p.style))}</b><span class="mut small">${esc(p.why)}</span></button>`).join('')}</div>
   <p class="row">${REC.pick==null?`<span class="mut">${t("点一张小样选中它")}</span>`:`<button class="primary" onclick="recApply([E.id])">${t("用在这张")}</button>${group.length>1?`<button onclick="recApply(REC.group)">${t("用在这一组（{n} 张）",{n:group.length})}</button>`:''}${sel.length>1?`<button onclick="recApply([${sel}])">${t("用在这张和勾选的（{n} 张）",{n:sel.length})}</button>`:''}`}
   <span class="sp"></span>${r.more||skip.length?`<button onclick="recOpen(${r.more?`[...REC.skip,...REC.r.picks.map(p=>p.style)]`:'[]'},REC.ids)">${r.more?t("换一批"):t("回到第一批")}</button>`:''}<button onclick="closeM()">${t("取消")}</button></p>`,null)}
-async function recSend(url,body){const p=P,version=p.active_version,id=E.id,open=modalCurrent(),edit=editCurrent();
+async function recSend(url,body){const p=P,version=p.active_version,id=E.id,open=modalCurrent(),edit=editCurrent(),was=snap();
  let r;try{r=await api(url,{project:p.id,version,...body})}catch{r={error:t("没有连上软件，请重试。")}}
- if(!open()||!edit())return null;if(r.error){modal(`<p>${esc(r.error)}</p>`);return null}
- const fresh=await api('/api/project?id='+encodeURIComponent(p.id));if(!open()||!edit())return null;
+ // 窗口关了、换了照片，后台也已经写进去了：照样把结果收进来，不然下一次保存会用旧的盖掉
+ if(P!==p||p.active_version!==version||r.error&&!open())return null;if(r.error){modal(`<p>${esc(r.error)}</p>`);return null}
+ const fresh=await api('/api/project?id='+encodeURIComponent(p.id));if(P!==p||fresh.active_version!==version&&!fresh.error)return null;
+ if(!open()||!edit()){if(fresh.error)return null;Object.assign(P,fresh);const ids=body.ids||[];
+  if(PAGE==='edit'&&E&&E.tool!=='crop'&&(E.id===id||ids.includes(E.id))){const me=E.id,again=lateEdit(edit()?was:E.hist[0]);await lookOpen(me,true);if(again&&P===p&&E&&E.id===me)again()}return null}
  // 后台已经改了，却拿不到新的样子：回主页，不然接着拖滑块会把旧的存回去
  if(fresh.error){closeM();home();toast(fresh.error);return null}
  Object.assign(P,fresh);E.dirty=false;E.logPending=false;await lookOpen(id,true);return r}
@@ -1458,10 +1469,15 @@ function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();ch
 function lateEdit(before){const a=JSON.parse(before),b=JSON.parse(snap()),diff=(x,y)=>JSON.stringify(x)!==JSON.stringify(y),
   ks=[...new Set([...Object.keys(a.t),...Object.keys(b.t)])].filter(k=>diff(a.t[k],b.t[k])),st=a.style!==b.style||a.s!==b.s;
  return ks.length||st?()=>{if(st){E.style=b.style;E.s=b.s}for(const k of ks)if(b.t[k]===undefined)delete E.t[k];else E.t[k]=b.t[k];commit();edPanel();changed()}:null}
+// 三方合并：没动过的换成新来的，动过的留着；分色这种一层套一层的，逐个颜色、逐个数看
+function merge3(cur,base,next){const same=(x,y)=>JSON.stringify(x)===JSON.stringify(y),obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
+ if(same(cur,base))return next===undefined?undefined:JSON.parse(JSON.stringify(next));
+ if(obj(cur)&&obj(next)){const o={};for(const k of new Set([...Object.keys(cur),...Object.keys(next)])){const v=merge3(cur[k],obj(base)?base[k]:undefined,next[k]);if(v!==undefined)o[k]=v}return o}
+ return cur}
 // 同步写进了正在修的这张：打开以后没动过的换成同步来的，动过的留着
 function rebase(n){const a=JSON.parse(E.hist[0]),same=(x,y)=>JSON.stringify(x)===JSON.stringify(y),copy=x=>JSON.parse(JSON.stringify(x));
  if(E.style===a.style&&E.s===a.s){E.style=n.style;E.s=n.strength??1}
- for(const k of new Set([...Object.keys(E.t),...Object.keys(n.tweak||{})]))if(same(E.t[k],a.t[k])){if(n.tweak?.[k]===undefined)delete E.t[k];else E.t[k]=copy(n.tweak[k])}
+ for(const k of new Set([...Object.keys(E.t),...Object.keys(n.tweak||{})])){const v=merge3(E.t[k],a.t[k],n.tweak?.[k]);if(v===undefined)delete E.t[k];else E.t[k]=v}
  if(same(E.m,a.m))E.m=copy(n.masks||[]);if(same(E.d,a.d))E.d=copy(n.heal||[]);
  commit();edPanel();changed()}
 // 裁剪没点「完成」以前都算试着看，存的是进裁剪之前的样子
@@ -1538,7 +1554,7 @@ async function lookSync(){const back=dialogOpener(),tg=syncIds();if(!tg.length)r
  const take=(p,s)=>{Object.assign(P,p);if(PAGE!=='edit'||!E||E.id===src||!s.wrote?.[E.id])return;
   if(!E.dirty&&E.tool!=='crop'&&snap()===E.hist[0])return lookOpen(E.id,true);
   const from=P.edits[src]||{};rebase({...P.edits[E.id],...s.wrote[E.id],...(masks?{masks:from.masks}:{}),...(heal?{heal:(from.heal||[]).map(({dx,dy,...x})=>x)}:{})})};
- const late=(p,s)=>{if(p.error||!same()||p.active_version!==version)return;take(p,s);toast(t("同步好了"))};
+ const late=(p,s)=>{if(p.error||!same()||p.active_version!==version)return;take(p,s);if(PAGE==='export'&&!dialog){xGrid();xSide()}toast(t("同步好了"))};
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
   if(!current()){if(jobStatus(s)==='running')return setTimeout(poll,600);
    if(!same()||jobStatus(s)==='cancelled')return;if(jobStatus(s)==='error')return toast(t("没有完成：{error}",{error:s.error}));
@@ -2066,9 +2082,11 @@ function rotate(q,id){const p0=P;if(PAGE==='edit'&&E)id=E.id;
 async function rotateOne(q,id,p0){const here=PAGE==='edit'&&E&&E.id===id&&P===p0;
  // 正在裁剪：先把画好的框收下来，转完再回到裁剪
  const crop=here&&E.tool==='crop';if(crop)cropDone(true);
- if(here){if(E.dirty&&!(await edSave(false)))return}
+ // 存的时候又拖过滑块：接着存，转完再补上
+ const old=here&&snap();
+ if(here)for(let i=0;E.dirty&&i<3;i++)if(!(await edSave(false)))return;
  if(!id)return;
- const e=here?E:null,pid=p0.id,before=e&&snap();
+ const e=here?E:null,pid=p0.id,before=e&&(e.dirty?old:snap());
  // 转的时候自动保存先等着：没转过的蒙版、裁剪存回去就对不上了
  // 转好以后先换上转过的裁剪、蒙版，等着的自动保存才接着存
  const turning=api('/api/rotate',{id,q,project:pid}).then(r=>{if(e&&!r.error){const n=JSON.parse(JSON.stringify(r.project.edits[id]||{}));e.crop=n.crop||null;e.m=n.masks||[];e.d=n.heal||[]}return r});

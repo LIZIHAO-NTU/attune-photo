@@ -246,9 +246,12 @@ def test_paste_crop_across_aspects():
     want = G.fit(c, 1400, 560)
     assert not G.valid(c, 1400, 560)
     out = G.apply(_ridge(1400, 560), c)
-    assert abs(out.shape[1] - want["w"] * 1400) <= 2 and abs(out.shape[0] - want["h"] * 560) <= 2
+    assert abs(out.shape[1] - want["w"] * 1400) <= 4 and abs(out.shape[0] - want["h"] * 560) <= 4
     ok = G.clean(want)                     # 本来就在画面里的裁剪一点都不能动
-    assert G.apply(_ridge(1400, 560), ok).shape == out.shape
+    assert G.settle(ok, 1400, 560) == ok
+    # 缩略图、预览、导出：同一个框
+    a, b = (G.settle(c, w, w * .4) for w in (440, 6000))
+    assert all(abs(a[k] - b[k]) < 1e-3 for k in "xywh")
 
 
 def test_defringe_sky_precision():

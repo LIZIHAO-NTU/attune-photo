@@ -95,6 +95,17 @@ def fit(c: dict, W: int, H: int) -> dict:
     return dict(c, x=0.25, y=0.25, w=0.5, h=0.5)
 
 
+def settle(c: dict, W: float, H: float) -> dict:
+    """从别的比例的照片粘贴过来的裁剪会带出黑角：缩到画面里。
+    统一按长边 6000 判断，缩略图、预览和导出得到的是同一个框。"""
+    if c["angle"] or c.get("pv") or c.get("ph"):
+        k = 6000 / max(W, H)
+        W, H = W * k, H * k
+        if not valid(c, W, H, tol=0.004 * 6000):
+            return clean(fit(c, W, H)) or c
+    return c
+
+
 WARP_MAX = 32000                 # OpenCV 一次最多变换这么宽，超宽的全景要分块
 
 
@@ -124,8 +135,7 @@ def apply(x: np.ndarray, c: dict | None) -> np.ndarray:
     if not c:
         return x
     H, W = x.shape[:2]
-    if (c["angle"] or c.get("pv") or c.get("ph")) and not valid(c, W, H, tol=max(1.5, 0.004 * max(W, H))):
-        c = clean(fit(c, W, H)) or c      # 从别的比例的照片粘贴过来的裁剪会带出黑角：缩到画面里
+    c = settle(c, W, H)
     if c.get("pv") or c.get("ph"):
         M, z = _persp(c, W, H)
         z = min(z, 1 / max(c["w"], c["h"]))      # 画布缩小过，输出时放回来，保住像素

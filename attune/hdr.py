@@ -115,11 +115,12 @@ def merge(frames: list[np.ndarray], gains: list[float] | None = None) -> tuple[n
     frames = [frames[i] for i in order]
     clip = [max(float(np.percentile(x.max(-1), 99.99)), 1e-4) for x in frames]
     # 亮度比例：相邻两张从画面量，量不出来就用相机记录
-    g = [1.0]
+    g, sure = [1.0], [True]                 # sure：和前一张差几倍是量出来或记录里有的，不是猜的
     for i in range(1, n):
         r = _ratio(frames[i - 1], frames[i], clip[i - 1], clip[i])
         if r is None and gains:
             r = gains[order[i]] / gains[order[i - 1]]
+        sure.append(r is not None)
         g.append(g[-1] * max(r or 2.0, 1.01))
     ref = n // 2
     g = [v / g[ref] for v in g]
@@ -133,12 +134,16 @@ def merge(frames: list[np.ndarray], gains: list[float] | None = None) -> tuple[n
     # 要周围几个像素都暗才算，天边、屋檐差一两个像素没对齐的不算
     lit = CLIP * clip[ref]
     ref_hot, moved = frames[ref].max(-1) > lit, np.zeros(frames[0].shape[:2], np.uint8)
+    still = np.zeros(ref_hot.shape, bool)      # 别的张也说这里很亮：是一直亮着的灯，不归旁边动了的东西管
     for i, x in enumerate(frames):
-        if i != ref:
+        if i != ref and all(sure[min(i, ref) + 1:max(i, ref) + 1]):
             y = x.max(-1)
+            still |= (y <= CLIP * clip[i]) & (y / np.float32(g[i]) > lit / g[ref])
             y = np.where(y > CLIP * clip[i], np.float32(1e6), y / np.float32(g[i]))
             moved |= (ref_hot & (cv2.dilate(y, np.ones((6 * small + 1,) * 2, np.uint8)) < 0.4 * lit / g[ref])).astype(np.uint8)
     moved = cv2.dilate(moved, np.ones((8 * small + 1,) * 2, np.uint8)).astype(bool)
+    still &= moved
+    moved &= ~still
     for i, x in enumerate(frames):
         m = x.max(-1) / clip[i]
         # 快过曝的地方权重降到 0（往外扩一点，免得过曝边缘带颜色），太暗的地方也少用
@@ -156,6 +161,8 @@ def merge(frames: list[np.ndarray], gains: list[float] | None = None) -> tuple[n
             w[ghost] = 0
         w[moved] = np.float32(g[i]) if i == ref else 0
         w = cv2.GaussianBlur(w, (0, 0), small)
+        if i == ref:
+            w[still & hot] = 0                  # 旁边动了的东西用的过曝画面，不要糊到这盏灯上
         acc += lin * w[..., None]
         wsum += w
     out = acc / np.maximum(wsum, 1e-6)[..., None]

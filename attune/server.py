@@ -1107,7 +1107,7 @@ class App:
         from . import masks as M
         if x.shape[0] * x.shape[1] > MASK_CACHE_PX:
             # 放大到 100% 看细节：原尺寸一份就上百 MB，只留最后一张，存成 16 位整数（差别不到 1/255 的百分之一）
-            key = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder), json.dumps(masks, sort_keys=True))
+            key = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder), M.generation(), json.dumps(masks, sort_keys=True))
             with _CACHE_LOCK:
                 hit = self._mask_big
             if hit is not None and hit[0] == key and hit[1] is full:
@@ -1117,7 +1117,7 @@ class App:
                 self._mask_big = (key, full, np.rint(np.clip(y, 0, 1) * 65535).astype(np.uint16))
             return y
         # 蒙版是一个接一个叠上去的：改第 k 个时，前面 k-1 个叠好的结果也不变，从能接上的地方继续
-        base = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder))
+        base = (sid, size, json.dumps(crop, sort_keys=True), id(self.finder), M.generation())
         keys = [base + (json.dumps(masks[:i], sort_keys=True),) for i in range(len(masks) + 1)]
         start, y = 0, x
         with _CACHE_LOCK:
@@ -1546,6 +1546,11 @@ class App:
 
     def rotate(self, sid: int, quarter: int) -> dict:
         """补转 90°（quarter：+1 顺时针，-1 逆时针）。所有项目、所有版本里这张的蒙版、去污点、裁剪跟着转。"""
+        from . import orient
+        with orient.TURNING:
+            return self._rotate(sid, quarter)
+
+    def _rotate(self, sid: int, quarter: int) -> dict:
         from . import orient
         from . import versions as V
         r = self._shot_files(sid)

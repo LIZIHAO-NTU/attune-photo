@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 _LOCK = threading.Lock()
+TURNING = threading.RLock()            # 方向和各个项目里的裁剪、蒙版一起改完之前，别人不要读
 _MAP: dict[str, int] = {}
 _COUNT: dict[str, int] = {}            # 这次打开软件以来转过几次
 _FILE: Path | None = None
@@ -61,12 +62,16 @@ def turn(paths, quarter: int) -> int:
                 _MAP[_key(p)] = k
             else:
                 _MAP.pop(_key(p), None)
-        data = dict(_MAP)
+        _write()
+    return k
+
+
+def _write() -> None:
+    """要拿着 _LOCK 调用。"""
     if _FILE is not None:
         tmp = _FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
+        tmp.write_text(json.dumps(_MAP, ensure_ascii=False, indent=0), encoding="utf-8")
         tmp.replace(_FILE)
-    return k
 
 
 def move(old, new) -> None:
@@ -76,11 +81,7 @@ def move(old, new) -> None:
         if not k:
             return
         _MAP[_key(new)] = k
-        data = dict(_MAP)
-    if _FILE is not None:
-        tmp = _FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
-        tmp.replace(_FILE)
+        _write()
 
 
 def apply_array(x: np.ndarray, path) -> np.ndarray:

@@ -216,6 +216,7 @@ function scenarios() {
       assert.equal(to(), '1,3,4');
       assert.deepEqual([...P.selected], [1, 2, 3, 4], '不影响选片');
       assert.equal(requests.length, 0);
+      E.tool = 'tone';
       const opening = openP('B');
       take('/api/project?id=B').reply(project('B'));
       await opening;

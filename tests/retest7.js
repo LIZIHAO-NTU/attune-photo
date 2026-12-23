@@ -741,9 +741,10 @@ function cases() {
       take('/api/import/check').reply({raw:0,jpg:1,all:1}); await tick();
       const start=impGo(); take('/api/import').reply({job:'i'}); await start;
       status('i').reply({status:'done',project:'B'}); await tick();
+      const saved=take(saveUrl); assert.ok(saved.body.crop?.w<1);      // 先存，再读项目
+      saved.reply({ok:true}); await tick();
       take('/api/project?id=B').reply(project('B')); await tick();
-      assert.ok(P.id==='A' || requests.some(r=>r.url===saveUrl && r.body.crop?.w<1),
-        '已进入项目 '+P.id+'，未保存旧项目裁剪');
+      assert.equal(P.id,'B');
     },
     async 格式检查期间换一批拖入() {
       await drop(['tmp-retest/a.jpg','tmp-retest/a.cr3']);

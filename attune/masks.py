@@ -136,6 +136,8 @@ def paint(strokes, H: int, W: int, lab=None) -> np.ndarray:
             for i in range(max(1, len(seg) - 1)):
                 cv2.line(pw, tuple(seg[i, 0]), tuple(seg[i + 1, 0]), int(max(1, round(w[min(i, len(w) - 1)] * 255))), 1, cv2.LINE_8, 3)
             path[pw > 0] = 0
+            if not pw.any():                  # 只从画面角外擦过
+                continue
             d, nearest = cv2.distanceTransformWithLabels(path, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
             near = pw[path == 0].astype(np.float32) / 255          # 零像素按行优先编号，从 1 开始
             rr = r * near[nearest - 1][pad:-pad, pad:-pad]
@@ -210,11 +212,19 @@ def _shape(p, img, find) -> tuple[np.ndarray, bool]:
 
 _CACHE: OrderedDict = OrderedDict()
 _LOCK = threading.Lock()
+_GEN = 0
+
+
+def generation() -> int:
+    """识别模型换过几次。正在算的旧选区记在旧的编号下面，不会再被用到。"""
+    return _GEN
 
 
 def forget():
     """识别模型下载、删除以后：记住的选区作废。"""
+    global _GEN
     with _LOCK:
+        _GEN += 1
         _CACHE.clear()
         _FIT.clear()
 
@@ -283,7 +293,7 @@ class Picture:
         s = WORK / max(H, W)
         self.work = cv2.resize(full, (round(W * s), round(H * s)), interpolation=cv2.INTER_AREA) if s < 1 else full
         tiny = cv2.resize(self.work, (48, 48), interpolation=cv2.INTER_AREA)
-        self.stamp = zlib.crc32(np.rint(tiny * 255).astype(np.uint8).tobytes())
+        self.stamp = _GEN, zlib.crc32(np.rint(tiny * 255).astype(np.uint8).tobytes())
         self._gray = None
 
     def part(self, p) -> np.ndarray:
