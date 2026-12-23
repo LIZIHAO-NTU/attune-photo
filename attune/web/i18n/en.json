@@ -307,7 +307,6 @@
   "去做构图小测": "Take composition quiz",
   "{n}按你的习惯给了 {m} 种裁法：": "{n} Suggested crops based on your preferences: {m}",
   "裁法 {n}": "Crop {n}",
-  "正在找水平线…": "Looking for a horizon…",
   "裁剪框：横向 {n}%，纵向 {m}%，宽 {k}%，高 {extra}%": "Crop frame: {n}% across, {m}% down, width {k}%, height {extra}%",
   "原尺寸": "Full size",
   "照片本身的最大尺寸，文件最大": "Maximum resolution, largest files",

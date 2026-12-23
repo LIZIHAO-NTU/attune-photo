@@ -917,12 +917,13 @@ const geoK=()=>E.id+rv(E.id)+geoQ();
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
 function edURL(hi){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(Object.keys(E.t).length?'&t='+enc(JSON.stringify(E.t)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+geoQ()+`&w=${hi?'full':1400}`}
 function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+rv(E.id)+geoQ()}
-const LD={busy:0,pend:0};
-function edLoad(refit){if(!E)return;if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
+// live：正在拖滑块，先要小一点的画面，跟得上手；手一停（60 毫秒没有新的数值）就换回清晰的。放大看细节时一直用清晰的
+const LD={busy:0,pend:0,live:false,t:0};
+function edLoad(refit,live){if(!E)return;clearTimeout(LD.t);LD.live=!!live&&!refit&&Z.fit&&!TURN&&E.tool!=='crop';if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
  if((E.m.length||E.d.length)&&draftOf(E)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
-function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edURL(false),im=new Image(),gk=geoK();
- const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r)}};
+function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,live=LD.live&&!refit,u=edURL(false)+(live?'&live=1':''),im=new Image(),gk=geoK();
+ const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r,LD.live)}else if(live){clearTimeout(LD.t);LD.t=setTimeout(()=>{if(E&&E.id===id&&!LD.busy)edLoad(false)},60)}};
  im.onload=async()=>{
   // 正在转：等动画走完、新图解码好再换上，中间不留空；后面还有没转完的，这张就不用了
   if(TURN){if(TURN.id===id){await turnRest();await im.decode().catch(()=>{})}if(TURN&&E&&(TURN.left||gk!==geoK()))return next()}
@@ -931,7 +932,7 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const id=E.id,u=edU
    if(refit||turned||!Z.W||Z.k!==gk||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;Z.k=gk;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}const oi=$('#oimg');if(turned){oi.style.visibility='hidden';oi.addEventListener('load',()=>{oi.style.visibility=''},{once:true})}oi.src=origURL(false);zoomFit()}
    if(E.tool==='crop'&&!E.cz&&gk===geoK()){cropReady();edPanel()}
-   ei.src=u;autoLoad(id);Z.nat=im.naturalWidth;Z.hi=false;setTimeout(()=>warmNext(id),700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
+   ei.src=u;autoLoad(id);Z.nat=live?Z.W:im.naturalWidth;Z.hi=false;setTimeout(()=>warmNext(id),700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
   next()};
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
   let r={};try{r=await (await fetch(u)).json()}catch{}
@@ -1173,7 +1174,7 @@ function slRow([p,label,mn,mx,st,sc,tr],def){const raw=getP(p),v=((raw??def??0)+
  <input type="range" id="r_${pid(p)}" aria-keyshortcuts="Delete" min="${mn}" max="${mx}" step="${st}" value="${v}" aria-label="${label}" ${tr?`style="--track:${tr}"`:''} ${sm?'onpointerdown="smv(1)" onkeydown="smv(1)" onkeyup="smv(0)" ':''}oninput="slIn('${p}',this,${st},${sc})" onchange="commit()" ondblclick="setT('${p}',${def??0})"></div>`}
 function setT(p,v,live,st,sc){setPv(p,+v);
  if(st!==undefined){const o=$('#o_'+pid(p));if(o)o.textContent=fmt((+v+autoV(p))/sc,st);const el=$('#sl_'+pid(p));if(el)el.classList.toggle('changed',!!+v)}
- if(!live){commit();edPanel()}else if(E.tool==='mask'&&E.ov){E.ov=false;maskOverlay()}changed()}
+ if(!live){commit();edPanel()}else if(E.tool==='mask'&&E.ov){E.ov=false;maskOverlay()}changed(live&&!FINE.test(p))}
 function sec(key,title,body,extra=''){return `<section class="${SHUT[key]?'shut':''}"><h3 onclick="toggleSection(this,'${key}')"><span ${action(title)} data-focus="section-${key}" aria-expanded="${!SHUT[key]}"><span class="car" aria-hidden="true">▼</span>${title}</span>${extra}</h3><div class="body">${body}</div></section>`}
 function toggleSection(heading,key){
  SHUT[key]=!SHUT[key];localStorage.setItem('shut',JSON.stringify(SHUT));
@@ -1189,7 +1190,7 @@ const QH=h=>` <span class="q" ${action(helpLabels()[h]+t("说明"))} onclick="ev
 let HSLMODE=0,CCH='curve';
 function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';const others=syncIds().length;
  return sec('风格',t("风格"),`<div class="styles">${STY.map((s,i)=>`<span class="stw" ${s.mine?`oncontextmenu="styMenu(event,${esc(JSON.stringify(s.name))})"`:''}><button class="sty ${s.name===E.style?'on':''}" title="${esc(styleNote(s.note))}" ${pressed(s.name===E.style)} onclick="setStyle(${esc(JSON.stringify(s.name))})"><i class="th" style="background-size:100% ${STY.length*100}%;background-position:0 ${i/Math.max(1,STY.length-1)*100}%"></i>${esc(styleName(s.name))}</button>${s.mine?moreBtn(s.name,`styMenu(event,${esc(JSON.stringify(s.name))})`):''}</span>`).join('')}</div>
-  ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>${t("强度")}</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="${t("风格强度")}" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed()" onchange="commit()"></div>`:''}
+  ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>${t("强度")}</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="${t("风格强度")}" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed(1)" onchange="commit()"></div>`:''}
   <p class="mut small">${esc(styleNote(note))}</p>
   ${E.hint&&E.hint.length?`<p class="mut small">${t("类似的画面你常用：{n}",{n:E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${t("{style}（{m}%）",{style:esc(styleName(h.style)),m:Math.round(h.share*100)})}</a>`).join(t("、"))})}</p>`:''}
   <p><button onclick="recOpen()">${t("推荐风格")}</button> <button onclick="ownOpen()" ${E.style==='本色'&&!Object.keys(E.t).length?'disabled':''} title="${t("把现在的风格、强度和滑块存成一个新风格")}">${t("存成我的风格")}</button></p>`,QH('look'))
@@ -1283,7 +1284,7 @@ function tatDown(e){const p=npt(e);if(p.x<0||p.y<0||p.x>1||p.y>1)return false;e.
  const mv=ev=>{dx=document.pointerLockElement?dx+ev.movementX:ev.clientX-x0;const du=dx*100/220;
   for(const b in w){const k=`hsl.${b}.${HSLMODE}`,v=Math.max(-100,Math.min(100,start[b]/sc+du*w[b]));setPv(k,v*sc);
    const r=$('#r_'+pid(k)),o=$('#o_'+pid(k));if(r)r.value=v;if(o)o.textContent=fmt(v,1)}
-  show();changed()};
+  show();changed(1)};
  const up=()=>{document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);
   if(document.pointerLockElement)document.exitPointerLock();hud.remove();pt.remove();commit();edPanel()};
  document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up);return true}
@@ -1315,7 +1316,7 @@ function curveDraw(){const c=$('#crv');if(!c||!c.offsetWidth)return;const x=c.ge
   c.dataset.on=1;c.addEventListener('pointerdown',curveDown);c.addEventListener('dblclick',curveDbl);
   c.addEventListener('focus',curveDraw);c.addEventListener('blur',()=>requestAnimationFrame(curveDraw))}}
 function cxy(e){const r=$('#crv').getBoundingClientRect();return [Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,1-(e.clientY-r.top)/r.height))]}
-function curveSet(pts){const id=pts.length===2&&pts.every(([a,b])=>Math.abs(a-b)<1e-3);if(id)delete OPS()[CCH];else OPS()[CCH]=pts.map(([a,b])=>[+a.toFixed(4),+b.toFixed(4)]);curveDraw();changed()}
+function curveSet(pts){const id=pts.length===2&&pts.every(([a,b])=>Math.abs(a-b)<1e-3);if(id)delete OPS()[CCH];else OPS()[CCH]=pts.map(([a,b])=>[+a.toFixed(4),+b.toFixed(4)]);curveDraw();changed(1)}
 function curveDown(e){e.preventDefault();const [px,py]=cxy(e);let pts=curvePts().sort((a,b)=>a[0]-b[0]);
  let k=pts.findIndex(([a,b])=>Math.hypot(a-px,b-py)<.04);
  if(k<0){if(pts.length>=12)return;const f=curveFn(pts);pts.push([px,f(px)]);pts.sort((a,b)=>a[0]-b[0]);k=pts.findIndex(p=>p[0]===px)}
@@ -1395,7 +1396,9 @@ function rebase(n){const a=JSON.parse(E.hist[0]),same=(x,y)=>JSON.stringify(x)==
 // 裁剪没点「完成」以前都算试着看，存的是进裁剪之前的样子
 const snap=()=>JSON.stringify({style:E.style,s:E.s,t:E.t,crop:E.tool==='crop'?E.c0:E.crop,m:E.m,d:E.d});
 function saveBody(state){const {style,s,t:tweak,crop,m,d}=JSON.parse(state),ed={style,strength:s,tweak,crop:crop||null};if(m&&m.length)ed.masks=m;if(d&&d.length)ed.heal=d;return ed}
-function changed(){E.dirty=true;edLoad(false);saveSoon()}
+// 锐化、降噪、纹理、颗粒要看细节，拖的时候也用清晰的画面
+const FINE=/^(sharpen|texture|denoise|ai_denoise|defringe|grain)/;
+function changed(live){E.dirty=true;edLoad(false,live);saveSoon()}
 function commit(){const s=snap();if(E.hist[E.hist.length-1]!==s){E.hist.push(s);if(E.hist.length>80)E.hist.shift();E.redo=[]}}
 // 历史记录：每一步写成一句话（「曝光 0.30」「蒙版」），点哪一步就回到哪一步；之后的步骤还能重做
 function histLabel(a,b){if(!a)return t("打开时");const A=JSON.parse(a),B=JSON.parse(b),N={};SL().forEach(([,rs])=>rs.forEach(r=>N[r[0]]=[r[1],r[5]]));
@@ -1595,7 +1598,7 @@ async function refreshCropText(level){
  if(ai&&!ai.loading){ai.why=r.why;ai.describe=r.describe;edPanel()}
  if(level)$('#lvmsg').textContent=lvText(r.angle,r.why)}
 function aiPick(i){const c=cp(E.ai.crops[i]);delete c.label;E.crop=c;E.cauto=false;E.cbase=cp(c);E.ai.k=i;edPanel()}
-async function cropLevel(){if(!E.cz)return;$('#lvmsg').textContent=t("正在找水平线…");const id=E.id,c0=E.crop,r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
+async function cropLevel(){if(!E.cz)return;$('#lvmsg').textContent=t("正在找竖直的线…");const id=E.id,c0=E.crop,r=await api(`/api/crop/suggest?id=${id}`);if(!E||E.id!==id||E.tool!=='crop')return;
  if(r.error||E.crop!==c0){$('#lvmsg').textContent=r.error||'';return}
  if(r.angle){E.cbase=E.cbase||cp(E.crop);setAngle(r.angle)}edPanel();$('#lvmsg').textContent=lvText(r.angle,r.why)}
 // ---- 键盘 ----

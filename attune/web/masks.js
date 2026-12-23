@@ -100,7 +100,7 @@ function maskMenu(e,id){const m=E.m.find(x=>x.id===id);if(!m)return;const i=E.m.
  ctxMenu(e,[[t("改名"),()=>maskRename(id)],[t("复制"),sel(()=>maskCopy())],[t("复制并反选"),sel(()=>maskCopy(true))],
   [m.invert?t("取消整个反选"):t("整个反选"),()=>maskSet(m,'invert',!m.invert)],[m.on?t("隐藏"):t("显示"),()=>maskSet(m,'on',!m.on)],'-',
   [t("上移"),sel(()=>maskMove(-1)),i>0],[t("下移"),sel(()=>maskMove(1)),i<E.m.length-1],'-',[t("删除"),()=>maskDel(id)]])}
-function maskSet(o,k,v,live){o[k]=v;if(live){const el=$('#mv_'+k);if(el)el.textContent=Math.round(v*100);changed()}else maskDone()}
+function maskSet(o,k,v,live){o[k]=v;if(live){const el=$('#mv_'+k);if(el)el.textContent=Math.round(v*100);changed(1)}else maskDone()}
 function brushUndo(){const p=curP();if(isStroke(p)&&p.strokes.length){p.strokes.pop();maskDone()}}
 // ---- 面板 ----
 function maskPanel(){const m=curM(),p=curP(),K=maskKinds(),M=MODES();
@@ -169,11 +169,11 @@ function drag(move,up){MDRAG={};const e0=E,mv=e=>{if(E===e0)move(e)},end=()=>{re
 function maskDown(e){const p=curP();if(!p||MSPACE||!Z.W)return false;
  const at=ev=>{const q=npt(ev);return v2f(q.x,q.y)},[x0,y0]=at(e),h=e.target.dataset&&e.target.dataset.h;
  if(h&&e.target.closest('#msvg')){e.preventDefault();const o={...p};
-  drag(ev=>{const [x,y]=at(ev);handleMove(p,h,o,x,y,x-x0,y-y0);maskHandles();changed()},maskDone);return true}
+  drag(ev=>{const [x,y]=at(ev);handleMove(p,h,o,x,y,x-x0,y-y0);maskHandles();changed(1)},maskDone);return true}
  if(E.mdraw===p.id){e.preventDefault();const {W,H}=geo(),L=Math.max(W,H),o={...p};let moved=false;
   drag(ev=>{const [x,y]=at(ev);if(!moved&&Math.hypot((x-x0)*W,(y-y0)*H)<L*.01)return;moved=true;
    if(p.kind==='linear')Object.assign(p,{x0,y0,x1:x,y1:y});else Object.assign(p,{cx:x0,cy:y0,rx:Math.max(.01,Math.abs(x-x0)*W/L),ry:Math.max(.01,Math.abs(y-y0)*H/L),angle:0});
-   E.mdraw='';maskHandles();E.mdraw=p.id;changed()},()=>{E.mdraw='';if(!moved)Object.assign(p,o);maskDone()});return true}
+   E.mdraw='';maskHandles();E.mdraw=p.id;changed(1)},()=>{E.mdraw='';if(!moved)Object.assign(p,o);maskDone()});return true}
  if(isStroke(p)){e.preventDefault();const q=npt(e);if(q.x<-.2||q.y<-.2||q.x>1.2||q.y>1.2)return true;
   const st={e:+(!!BR.e!==e.altKey),r:BR.r,h:p.kind==='object'?1:BR.h,f:p.kind==='object'?1:BR.f,a:p.kind==='object'?0:BR.a,p:[x0,y0]};let last=[x0,y0];
   // 数位笔：记下每个点的压力，越轻笔越细（鼠标、触摸板不记）

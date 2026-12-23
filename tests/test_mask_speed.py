@@ -1,6 +1,7 @@
 """蒙版只调「逐像素」的项目时，只算选中的那一块。前提是这些调整先裁再算和先算再裁完全一样。"""
 import numpy as np
 
+from attune import masks as M
 from attune.masks import POINTWISE, apply, clean
 from attune.server import _clean_ops
 from attune.styles import apply_ops
@@ -155,3 +156,23 @@ def test_styles_and_sliders_never_change_their_input():
         assert np.array_equal(x, x0), k
     apply_ops(x, {"vignette": 0.5, "grain": 0.5, "keep_hue": [30, 40]})
     assert np.array_equal(x, x0)
+
+
+def test_the_quick_picture_while_dragging_looks_the_same():
+    """拖滑块时先给小一点的画面：大小变了，明暗、颜色、选区的位置不能变。"""
+    import io
+    from types import SimpleNamespace
+    from PIL import Image
+    from attune.server import LIVE_SIZE, App
+    yy, xx = np.mgrid[0:933, 0:1400].astype(np.float32)
+    full = np.stack([0.15 + 0.6 * xx / 1400, 0.2 + 0.5 * yy / 933, 0.5 + 0.2 * np.sin(xx / 90)], -1).astype(np.float32)
+    masks = M.clean([dict(id="a", ops=dict(exposure=0.8), parts=[dict(id="p", kind="radial", cx=.3, cy=.4, rx=.15, ry=.15, soft=.5)])], lambda o: o)
+    app = SimpleNamespace(healed=lambda *a: full, finder=None, find_style=None, _style_cache=None, _mask_cache={}, _mask_big=None)
+    app._styled, app._masked = (lambda *a: App._styled(app, *a)), (lambda *a: App._masked(app, *a))
+    for crop in (None, dict(x=.1, y=.1, w=.85, h=.8, angle=3)):
+        for ops in (dict(exposure=.4), dict(clarity=.4), dict(dehaze=.3, contrast=.2)):
+            sharp, quick = (np.asarray(Image.open(io.BytesIO(App.look(app, 1, "本色", 1, 1400, ops, crop, masks, None, live=v))), np.float32)
+                            for v in (False, True))
+            assert max(quick.shape) == LIVE_SIZE
+            small = np.asarray(Image.fromarray(sharp.astype(np.uint8)).resize(quick.shape[1::-1], Image.BOX), np.float32)
+            assert np.abs(small - quick).mean() < 1.5, (crop, ops)

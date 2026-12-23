@@ -132,13 +132,20 @@ def _denoise(x, lum: float, col: float):
 
 def _local_contrast(x, amount: float, sigma: float, midtones: bool):
     """在亮度上加减局部反差：质感（细）和清晰度（粗）。只改亮度，颜色不跟着变脏。"""
-    L = _luma(x)
+    L = _luma_rows(x)
     b = cv2.GaussianBlur(L, (0, 0), sigma)
-    d = L - b
-    if midtones:                                      # 清晰度主要作用在中间调，避免高光、暗部出光晕
-        d = d * (1 - np.abs(2 * L - 1) ** 2)
-    L2 = np.clip(L + amount * (1.6 if amount > 0 else 1.0) * d, 0, 1)
-    return x * ((L2 + 1e-4) / (L + 1e-4))[..., None]
+    out = np.empty_like(x)
+
+    def adjust(rows):
+        l = L[rows]
+        d = l - b[rows]
+        if midtones:                                  # 清晰度主要作用在中间调，避免高光、暗部出光晕
+            d = d * (1 - np.abs(2 * l - 1) ** 2)
+        l2 = np.clip(l + amount * (1.6 if amount > 0 else 1.0) * d, 0, 1)
+        np.clip(x[rows] * ((l2 + 1e-4) / (l + 1e-4))[..., None], 0, 1, out=out[rows])
+
+    _by_rows(x, adjust)
+    return out
 
 
 def _dehaze(x, amount: float):
@@ -153,7 +160,9 @@ def _dehaze(x, amount: float):
     A = small.reshape(-1, 3)[np.argsort(dark.ravel())[-max(1, dark.size // 1000):]].mean(0)
     t = 1 - 0.9 * amount * cv2.erode((small / np.maximum(A, 1e-3)).min(-1), np.ones((9, 9), np.uint8))
     t = cv2.resize(cv2.GaussianBlur(t, (0, 0), 3), (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
-    return np.clip((x - A) / np.maximum(t, 0.25) + A, 0, 1)
+    out = np.empty_like(x)
+    _by_rows(x, lambda rows: np.clip((x[rows] - A) / np.maximum(t[rows], 0.25) + A, 0, 1, out=out[rows]))
+    return out
 
 
 SHARP_EDGE = 0.06      # 锐化蒙版拉满时，边缘要多陡才锐化（按 1400 像素预览里每像素的亮度变化）
@@ -179,15 +188,22 @@ def sharpen_mask(x, m: float):
 
 def _sharpen(x, amount: float, radius: float = 1.0, mask: float = 0.0):
     """锐化：只锐化亮度，带一点阈值，避免把平滑的天空和噪点也锐化。0..1。"""
-    L = _luma(x)
+    L = _luma_rows(x)
     b = cv2.GaussianBlur(L, (0, 0), max(0.5, radius * _detail_scale(x) * 0.8))
-    d = L - b
-    d = np.sign(d) * np.maximum(np.abs(d) - 0.004, 0)
     k = sharpen_mask(x, mask)
-    if k is not None:
-        d = d * k
-    L2 = np.clip(L + amount * 2.2 * d, 0, 1)
-    return x * ((L2 + 1e-4) / (L + 1e-4))[..., None]
+    out = np.empty_like(x)
+
+    def adjust(rows):
+        l = L[rows]
+        d = l - b[rows]
+        d = np.sign(d) * np.maximum(np.abs(d) - 0.004, 0)
+        if k is not None:
+            d = d * k[rows]
+        l2 = np.clip(l + amount * 2.2 * d, 0, 1)
+        np.clip(x[rows] * ((l2 + 1e-4) / (l + 1e-4))[..., None], 0, 1, out=out[rows])
+
+    _by_rows(x, adjust)
+    return out
 
 
 def _split(x, sp: dict):
@@ -246,6 +262,16 @@ def _by_rows(x, adjust):
         adjust(slice(None))
     else:
         list(_workers.map(adjust, (slice(i, i + rows) for i in range(0, len(x), rows))))
+
+
+def _luma_rows(x):
+    L = np.empty(x.shape[:2], x.dtype)
+
+    def adjust(rows):
+        L[rows] = _luma(x[rows])
+
+    _by_rows(x, adjust)
+    return L
 
 
 def _expose(x, o):
@@ -412,9 +438,9 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
     """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。"""
     x = _basic(x, o)
     if o.get("texture"):                                           # -1..1：细小纹理（皮肤、树叶、石头）
-        x = np.clip(_local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False), 0, 1)
+        x = _local_contrast(x, float(o["texture"]), 2.5 * _detail_scale(x), False)
     if o.get("clarity"):                                           # -1..1：中间调的大块反差
-        x = np.clip(_local_contrast(x, float(o["clarity"]), 18 * _detail_scale(x), True), 0, 1)
+        x = _local_contrast(x, float(o["clarity"]), 18 * _detail_scale(x), True)
     if o.get("keep_hue"):                                          # [色相, 半宽]：只留这个色相附近的颜色，其余变成同样亮度的灰
         center, width = o["keep_hue"]
         for block in _blocks(x):
@@ -446,7 +472,7 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
             if o.get("grade"):                                     # 三区着色
                 block[:] = _grade(block, o["grade"])
     if o.get("sharpen"):                                           # 0..1
-        x = np.clip(_sharpen(x, max(0.0, float(o["sharpen"])), mask=min(1.0, max(0.0, float(o.get("sharpen_mask", 0))))), 0, 1)
+        x = _sharpen(x, max(0.0, float(o["sharpen"])), mask=min(1.0, max(0.0, float(o.get("sharpen_mask", 0)))))
     if o.get("bw"):                                                # 黑白：按颜色加权混合（默认橙色滤镜）
         mix = np.array(o["bw"] if isinstance(o["bw"], list) else [0.35, 0.55, 0.10], np.float32)
         x = x @ mix
@@ -467,7 +493,8 @@ def apply_ops(x: np.ndarray, o: dict) -> np.ndarray:
             x[..., ch] += o["halation"] * k * ring * (1 - x[..., ch])
     if o.get("vignette") or o.get("grain"):
         _finish(x, o.get("vignette"), o.get("grain"))
-    return np.clip(x, 0, 1, out=x).astype(np.float32, copy=False)
+    _by_rows(x, lambda rows: np.clip(x[rows], 0, 1, out=x[rows]))
+    return x.astype(np.float32, copy=False)
 
 
 def apply_lut(x: np.ndarray, lut: np.ndarray) -> np.ndarray:

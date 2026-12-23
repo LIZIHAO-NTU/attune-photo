@@ -173,7 +173,7 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .seg{display:flex;flex-wrap:wrap;gap:4px}.seg button{font-size:12px;padding:3px 8px}.seg button.on{background:var(--tab-on);border-color:var(--tab-on-line)}.ratio{display:grid;grid-template-columns:auto auto repeat(5,1fr)}.ratio button{padding:3px 0;min-width:0}.ratio button:nth-child(-n+2){padding:3px 7px}
 .ai{display:flex;gap:8px;align-items:center;width:100%;justify-content:center;padding:8px;font-weight:600}
 .ai svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6}
-.cbox{position:absolute;outline:calc(1.5px*var(--inv,1)) solid #fff;box-shadow:0 0 0 99999px #000b;cursor:move;
+.cbox{position:absolute;outline:calc(1.5px*var(--inv,1)) solid #fff;box-shadow:0 0 0 99999px #0006;cursor:move;
  background-image:linear-gradient(#fff6,#fff6),linear-gradient(#fff6,#fff6),linear-gradient(90deg,#fff6,#fff6),linear-gradient(90deg,#fff6,#fff6);
  background-size:100% calc(1px*var(--inv,1)),100% calc(1px*var(--inv,1)),calc(1px*var(--inv,1)) 100%,calc(1px*var(--inv,1)) 100%;
  background-position:0 33.33%,0 66.67%,33.33% 0,66.67% 0;background-repeat:no-repeat}

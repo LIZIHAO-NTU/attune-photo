@@ -337,7 +337,7 @@ class Picture:
 
 def apply(x: np.ndarray, masks: list[dict], full: np.ndarray, crop: dict | None, find, problems=None) -> np.ndarray:
     """x：裁剪后的照片；full：同一张没裁剪的照片。返回叠加各蒙版调整后的照片。"""
-    from .styles import apply_ops
+    from .styles import _by_rows, apply_ops
     todo = [m for m in masks or [] if m["on"] and m["amount"] > 0 and m["ops"] and m["parts"]]
     if not todo:
         return x
@@ -345,6 +345,8 @@ def apply(x: np.ndarray, masks: list[dict], full: np.ndarray, crop: dict | None,
     x = np.array(x, np.float32)          # 下面原地改；传进来的可能就是缓存里的图
     for m in todo:
         a = np.clip(G.apply(pic.alpha(m, problems), crop), 0, 1) * m["amount"]
+        if a.shape != x.shape[:2]:       # 拖滑块时 x 是缩小过的：选区照样在原来的大小上算，再缩成一样大
+            a = cv2.resize(a, (x.shape[1], x.shape[0]), interpolation=cv2.INTER_AREA)
         on = a > 0.002
         if not on.any():
             continue
@@ -354,5 +356,11 @@ def apply(x: np.ndarray, masks: list[dict], full: np.ndarray, crop: dict | None,
             y = apply_ops(x[box].copy(), m["ops"])                      # 逐像素的调整：只算选中的那一块
         else:
             y = apply_ops(x.copy(), m["ops"])[box]                      # 降噪、清晰度、去雾等要看整张图
-        x[box] += a[box][..., None] * (y - x[box])
-    return np.clip(x, 0, 1).astype(np.float32)
+        part, k = x[box], a[box]
+
+        def blend(rows):
+            part[rows] += k[rows][..., None] * (y[rows] - part[rows])
+
+        _by_rows(part, blend)
+    _by_rows(x, lambda rows: np.clip(x[rows], 0, 1, out=x[rows]))
+    return x

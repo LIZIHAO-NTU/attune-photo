@@ -598,6 +598,17 @@ function cases() {
       maskOverlay(); assert.ok(E.mou, '涂过以后照常显示');
       maskNew('brush'); assert.equal(movColor(), MOVC[0], '新建选区回到红色');
     },
+    async dragging_asks_for_a_quick_picture_then_a_sharp_one() {
+      P = project(); render(); cards(); window.STY = styles; key('g'); await tick();
+      const real = edFetch, got = [];
+      edFetch = refit => {got.push([!!refit, LD.live]); LD.busy = 0;};
+      try {
+        LD.busy = 0; LD.pend = 0; Z.fit = true; TURN = null; E.tool = 'tone'; E.m = []; E.d = [];
+        setT('exposure', .3, true); setT('sharpen', .3, true); Z.fit = false; setT('exposure', .4, true);
+        Z.fit = true; setT('exposure', .5); edLoad(true, true);
+        assert.deepEqual(got, [[false, true], [false, false], [false, false], [false, false], [true, false]]);
+      } finally {edFetch = real; LD.live = false;}
+    },
     async numeric_export_size_and_fields() {
       await exporting();
       xSet('size', 2400);

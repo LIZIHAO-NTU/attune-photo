@@ -113,6 +113,7 @@ def _safe_name(name: str) -> str:
     return _safe(name)
 
 
+LIVE_SIZE = 1000            # 正在拖滑块时的画面长边：小一点才跟得上手，手一停就换回清晰的
 MASK_CACHE_PX = 3_000_000      # 只缓存预览大小的蒙版结果
 
 
@@ -1164,14 +1165,12 @@ class App:
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
              crop: dict | None = None, masks: list | None = None, spots: list | None = None, dust: bool = False,
-             view: str = "") -> bytes:
-        from . import geometry as G
-        from . import masks as M
-        from .styles import apply, apply_ops
+             view: str = "", live: bool = False) -> bytes:
+        from .styles import apply_ops
         from .denoise import split
         noise, tweak = split(tweak)
         full = self.healed(sid, size, spots, noise)
-        x = self._styled(sid, size, full, crop, masks, style, strength)
+        x = self._styled(sid, LIVE_SIZE if live else size, full, crop, masks, style, strength, live)
         if tweak:
             x = apply_ops(x, tweak)
         if view == "sharp":         # 拖「锐化蒙版」时：白的地方才锐化
@@ -1183,13 +1182,16 @@ class App:
             g = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
             d = cv2.GaussianBlur(g, (0, 0), size / 900) - cv2.GaussianBlur(g, (0, 0), size / 45)
             x = np.repeat(np.clip(0.55 + d * 7, 0, 1)[..., None], 3, -1)
-        buf = io.BytesIO()
+        if size <= 3200:            # 拖滑块时每一帧都要走这里：OpenCV 压缩快四倍，画质参数和 Pillow 的一样
+            import cv2
+            return cv2.imencode(".jpg", cv2.cvtColor(cv2.convertScaleAbs(x, alpha=255), cv2.COLOR_RGB2BGR),
+                                [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
         # 100% 看细节时用高画质：普通压缩会抹掉颜色噪点，看起来比导出的干净
-        fine = dict(quality=95, subsampling=0) if size > 3200 else dict(quality=90)
-        Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", **fine)
+        buf = io.BytesIO()
+        Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=95, subsampling=0)
         return buf.getvalue()
 
-    def _styled(self, sid, size, full, crop, masks, style, strength) -> np.ndarray:
+    def _styled(self, sid, size, full, crop, masks, style, strength, live=False) -> np.ndarray:
         """裁剪 → 局部调整 → 风格。拖曝光、对比度这些滑块时这三步都没变：留着最近一张的结果，
         每帧只用再算滑块那一步（带风格时一帧从约 190 毫秒降到约 40 毫秒）。
         只认同一个 full 对象（降噪、去污点、换照片都会给新的对象）；风格按内容认，改了同名风格也不会拿错。"""
@@ -1205,6 +1207,10 @@ class App:
             if hit is not None and hit[0] == key and hit[1] is full:
                 return hit[2]
         x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
+        k = size / max(x.shape[:2])
+        if live and k < 1:
+            import cv2
+            x = cv2.resize(x, (max(1, round(x.shape[1] * k)), max(1, round(x.shape[0] * k))), interpolation=cv2.INTER_AREA)
         if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
             x = self._masked(sid, size, full, x, masks, crop)
         if st is not None:
@@ -1690,7 +1696,7 @@ def make_handler(app: App):
                         ms, sp = (app.drafted(q.get("m", [""])[0], k) for k in (0, 1))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
                                                     w, ops, c, ms, sp,
-                                                    q.get("v", [""])[0] == "dust", q.get("v", [""])[0]), "image/jpeg", no_cache=True)
+                                                    q.get("v", [""])[0] == "dust", q.get("v", [""])[0], "live" in q), "image/jpeg", no_cache=True)
                 if u.path.startswith("/mask/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
