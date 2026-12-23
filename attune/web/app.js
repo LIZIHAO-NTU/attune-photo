@@ -1096,7 +1096,7 @@ async function aiRun(){const id=E.id,k=AIK;
   if(st.status!=='done'){closeM();return toast(st.status==='cancelled'?t("已取消，照片没有改动。"):(st.error||t("AI 降噪没有成功。")))}
   AIS[id]={...AIS[id],done:true};AIV[id]=(AIV[id]||0)+1}
  closeM();if(!E||E.id!==id)return;
- OPS().ai_denoise=k;commit();edPanel();LD.sharp=true;changed();toast(t("AI 降噪已开启，放大到 100% 看效果。"));setTimeout(noiseLook,600)}
+ OPS().ai_denoise=k;commit();edPanel();LD.sharp=true;changed();toast(t("AI 降噪已开启。"))}
 // 看完一张，趁空闲把胶片条里下一张（按你翻的方向）的 RAW 先解出来；只这一张，换页或离开就不再做
 function warmNext(id,k=0){if(!E||E.id!==id||PAGE!=='edit')return;if(LD.busy){if(k<20)setTimeout(()=>warmNext(id,k+1),500);return}const L=lookList(),i=L.findIndex(x=>x.id===id),n=L[i+(E.dir||1)];
  if(n&&!WARM.has(n.id)){WARM.add(n.id);fetch('/look/'+n.id+'?v=warm&w=1400').catch(()=>{})}}

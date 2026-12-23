@@ -1166,7 +1166,7 @@
   "「内容填充」用来去掉大一点的东西（草地上的路人、海边的垃圾桶）：用很多小块按四周的纹理重新拼出来，不是 AI 生成。草地、天空、水面、树叶效果好；楼、栏杆、台阶这类直线接不上。": "Content fill is for bigger things (a person on a lawn, a bin on the beach): it rebuilds the area from many small patches that match the surrounding texture. It isn't AI generation. Works well on grass, sky, water and foliage; straight lines such as buildings, railings and steps won't line up.",
   "<b style=\"color:var(--near)\">技术问题</b>：整张不清晰、明显抖动、大面积过曝等客观问题。这只是提醒，不代表照片不好——有时候你就是喜欢那种模糊。": "<b style=\"color:var(--near)\">Technical issue</b> flags things like missed focus, camera shake or blown highlights across much of the frame. It’s just a heads-up. You might love that blur.",
   "每张照片算一次，过程中随时可以取消。": "Runs once per photo. You can cancel at any time.",
-  "AI 降噪已开启，放大到 100% 看效果。": "AI noise reduction is on. Zoom to 100% to see it.",
+  "AI 降噪已开启。": "AI noise reduction is on.",
   "白平衡吸管：点一下，再点照片里本该是白色或灰色的地方（白墙、灰色路面、云）": "White balance picker: click it, then click something in the photo that should be white or gray (a white wall, gray pavement, clouds)",
   "点照片里本该是白色或灰色的地方": "Click something that should be white or gray",
   "重置": "Reset",
