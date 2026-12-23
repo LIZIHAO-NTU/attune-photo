@@ -1,29 +1,20 @@
 <!-- zh
-- 亮灯牌、霓虹灯、灯笼和大屏：「本色」不再把它们糊成一块纯色，颜色也不会跑偏。以前调过、导出过的照片不变。
-- AI 降噪：亮灯周围不再出现彩色方块。灯很多的夜景会算得久一些；以前降噪过的照片要重新算一次。
-- 开关 AI 降噪时，画面一直是清晰的，不会先变糊。
-- 裁剪里多了「画线拉直」：沿着地平线或楼边拖一条线就能转正。
-- 拖进来的照片既有 RAW 又有 JPG 时，会先问你导入哪一种。
-- 旋转有了动画，拖滑块更顺；用画笔做蒙版时照片一直看得见；调裁剪时框外更容易看清。
-- 设置里可以看到版本号，点一下就能检查有没有新版本。
+- 导出的 RAW 照片更清楚：按最大尺寸导出时，细节和相机直出差不多。天空等平坦处不动，高感光度照片会轻一些。
+- 镜头校正、拉直和透视校正损失的细节更少。
+- RAW 导出全程用高精度计算，大幅调整后天空不容易断层。
+- 以前调过的照片重新导出，也会更清楚，颜色不变。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
-A small update to 0.2.2, mostly for night photos.
+A small update to 0.2.3 that makes exported photos sharper.
 
 ### Improved
 
-- Bright signs, neon, lanterns and screens keep their shape and color in the Faithful look instead of turning into flat patches. Photos you already edited or exported do not change.
-- AI denoise no longer leaves colored blocks around bright lamps. Night photos with many lights take longer, and photos you denoised before need to be processed once more.
-- The photo stays sharp when you turn AI denoise on or off.
-- Turning a photo is animated, sliders move more smoothly, the photo stays visible while you paint a mask, and the area outside the crop is easier to see.
-
-### New
-
-- **Draw a line** in the crop panel: drag along the horizon or a building edge to straighten the photo.
-- When you drop in a mix of RAW and JPG files, the app asks which ones to import.
-- Settings show the app version and can check for updates when you click.
+- RAW photos exported at full size now show about as much fine detail as the camera's own JPEG. Skies and other flat areas are left alone, and high ISO photos are sharpened less.
+- Lens correction, straightening and perspective correction lose less detail.
+- RAW exports are calculated in high precision until the file is written, so strong edits are less likely to cause banding in skies.
+- Photos you already edited also come out sharper when you export them again. Their colors do not change.
 
 ### Install
 
