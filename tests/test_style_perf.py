@@ -107,12 +107,16 @@ def _old_basic(x, o):
     for key, lo, hi, sign in (("highlights", 0.5, 1.0, 1), ("shadows", 0.0, 0.5, 1)):
         v = o.get(key, 0.0)                                       # -1..1
         if v:
-            m = np.clip((L - lo) / (hi - lo), 0, 1) if key == "highlights" else np.clip((hi - L) / (hi - lo), 0, 1)
+            top = np.clip((L - 0.8) / 0.2, 0, 1)
+            keep = 1 - 0.85 * (top * top * (3 - 2 * top)) if key == "highlights" and v < 0 else 1    # 纯白归「白色」管
+            m = np.clip((L - lo) / (hi - lo), 0, 1) * keep if key == "highlights" else np.clip((hi - L) / (hi - lo), 0, 1)
             x = x + v * 0.25 * m * (1 - x if v > 0 else x)
-    if o.get("whites") or o.get("blacks") or o.get("fade"):
+    if o.get("blacks") or o.get("fade"):
         bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)    # fade：抬黑（胶片感）
-        wh = 1 + 0.06 * o.get("whites", 0.0)
-        x = bk + (wh - bk) * x
+        x = bk + (1 - bk) * x
+    if o.get("whites"):                                            # 只管最亮的一段
+        top = np.clip((_luma(x) - 0.6) / 0.35, 0, 1)
+        x = x * (1 + 0.06 * o["whites"] * (top * top * (3 - 2 * top)))[..., None]
     if o.get("contrast"):                                          # -1..1
         c = o["contrast"]
         s = 1 / (1 + np.exp(-(x - 0.5) * (4 + 6 * abs(c))))

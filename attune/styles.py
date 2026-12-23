@@ -288,6 +288,16 @@ def _expose(x, o):
     x[:] = _srgb(lin)
 
 
+# 「高光」主要管 70%–90% 的亮度，最亮的一段归「白色」：拉低高光不会把过曝的灯、白天空压成一片灰
+HIGH_TOP, HIGH_KEEP = (0.8, 1.0), 0.85       # 从多亮开始放手；纯白处放手多少
+WHITE_RANGE = (0.6, 0.95)                    # 「白色」从多亮开始起作用，到多亮用足
+
+
+def _ease(v, a, b):
+    t = np.clip((v - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
 def _contrast(x, c):
     if c < 0:
         return x + abs(c) * 0.5 * (0.5 - x) * (1 - np.abs(2 * x - 1))
@@ -344,10 +354,10 @@ def _basic(x, o):
             light = False
         x = _dehaze(x, float(o["dehaze"])).astype(np.float32, copy=False)
     high, low = o.get("highlights"), o.get("shadows")
-    levels = o.get("whites") or o.get("blacks") or o.get("fade")
+    whites = 0.06 * o.get("whites", 0.0)
+    levels = o.get("blacks") or o.get("fade")
     if levels:
         bk = -0.06 * o.get("blacks", 0.0) + o.get("fade", 0.0)
-        wh = 1 + 0.06 * o.get("whites", 0.0)
     contrast = o.get("contrast")
     curves = _curves(o)
 
@@ -366,10 +376,14 @@ def _basic(x, o):
             for v, direction in ((high, 2), (low, -2)):
                 if v:
                     m = np.clip((L - 0.5) * direction, 0, 1)
+                    if direction > 0 and v < 0:
+                        m = m * (1 - HIGH_KEEP * _ease(L, *HIGH_TOP))
                     # 参数可能是双精度标量，保留计算结果的精度直到曲线取整。
                     y = y + (v * 0.25 * m)[..., None] * (1 - y if v > 0 else y)
         if levels:
-            y = bk + (wh - bk) * y
+            y = bk + (1 - bk) * y
+        if whites:
+            y = y * (1 + whites * _ease(_luma(y), *WHITE_RANGE))[..., None]
         if contrast:
             y = _contrast(y, contrast)
         np.clip(y, 0, 1, out=y)
