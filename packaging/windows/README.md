@@ -33,7 +33,7 @@
 
 ### 可选模型
 
-安装包不含 SigLIP 画面分析模型（int8 版约 427 MB）。第一次打开时软件里会问一次，用户点「下载」后从本仓库 GitHub 发布页 `models-1` 下载到 `%LOCALAPPDATA%\AttunePhoto\models\siglip.onnx` 并核对 SHA-256；之前没有模型时导入的项目，下载后自动补上推荐。无模型也能启动、导入、手动选片和调色。模型文件由 `tools/export_siglip.py` 导出后做 int8 量化。也可用 `PHOTOASSIST_MODEL` 指定完整文件路径。环境变量优先于数据目录中 config.json 的 model 设置，指定文件不存在时尝试上述默认文件。
+安装包不含 AI 模型：自动选片 `siglip.onnx`（SigLIP int8 版，约 427 MB）、人物识别 `scene-upernet-swin-tiny.zip`（约 114 MB）、AI 降噪 `rawdenoise-okeinla.dtmodel`（约 104 MB）。第一次打开时软件里会问一次，用户点「下载」后前两个从本仓库 GitHub 发布页 `models-1` 下载，降噪模型从 darktable-org/darktable-ai 下载，都核对 SHA-256。默认放在 `%LOCALAPPDATA%\AttunePhoto\models`，用户可以换位置，记在数据目录的 `models.json`；之前没有模型时导入的项目，下载后自动补上推荐。无模型也能启动、导入、手动选片和调色。模型文件由 `tools/export_siglip.py` 导出后做 int8 量化。也可用 `PHOTOASSIST_MODEL` 指定完整文件路径。环境变量优先于数据目录中 config.json 的 model 设置，指定文件不存在时尝试上述默认文件。
 
 ### 推理库
 

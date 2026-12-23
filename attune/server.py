@@ -41,9 +41,9 @@ _WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"
 
 _TWEAK_KEYS = {"temp": 5, "tint": 4, "exposure": 2, "contrast": 1, "black": 2, "whites": 2, "highlights": 1,
                "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,
-               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1, "ai_denoise": 1,
+               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1, "ai_denoise": 1, "protect_off": 1,
                "defringe": 1, "defringe_green": 1, "sharpen_mask": 1, "skyglow": 1}
-_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "denoise_color", "ai_denoise", "defringe", "defringe_green", "skyglow"}
+_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "denoise_color", "ai_denoise", "defringe", "defringe_green", "skyglow", "protect_off"}
 
 
 def _clean_curve(c):
@@ -195,7 +195,9 @@ class App:
         ai_denoise.use(cfg.data)
         self._mask_big = None
         self._style_cache = None
-        self._finder = None
+        self._finder = self._full_style = None
+        from .people import People
+        self.people = People(cfg.data)
 
     # ---------- 档案 / 风格 ----------
     def switch_profile(self, name: str, create=False):
@@ -1032,10 +1034,25 @@ class App:
     # ---------- 蒙版 ----------
     @property
     def finder(self):
-        if self._finder is None:
+        models = self.people if self.people.ready() else None
+        if self._finder is None or self._finder.models is not models:       # 刚下载好模型：马上能用
             from .segment import Finder
-            self._finder = Finder()
+            self._finder = Finder(models)
         return self._finder
+
+    # ---------- 保护人物 ----------
+    def people_in(self, sid: int):
+        """这张照片里人在哪里（见 people.py）；没有人、模型没下载返回 None。预览和导出用同一份。"""
+        from . import lensdb, orient
+        r = self._shot_files(sid)
+        key = (sid, file_stamp(r, "jpg"), file_stamp(r, "raw"), orient.get(r["raw"] or r["jpg"]), lensdb.stamp())
+        return self.people.find(key, lambda: self.base_render(sid, 1400))
+
+    def with_style(self, sid: int, x, style, strength: float, full, crop, protect: bool = True, mixed: bool = True):
+        """给画面 x 套风格。full：没裁剪的同一张照片；protect：人跟得少一点；mixed=False：不按强度混合。"""
+        from . import people
+        a = people.alpha_for(self.people_in(sid), full, crop, x.shape) if protect and strength > 0 else None
+        return people.apply(x, style, strength, a) if mixed else people.full(x, style, a)
 
     def denoised(self, sid: int, size: int, noise=(0.0, 0.0)) -> np.ndarray:
         """「本色」结果，先降噪。拖别的滑块时降噪没变，所以留着最近几张的结果。"""
@@ -1174,8 +1191,9 @@ class App:
         from .styles import apply_ops
         from .denoise import split
         noise, tweak = split(tweak)
+        protect = not tweak.pop("protect_off", 0)
         full = self.healed(sid, size, spots, noise)
-        x = self._styled(sid, LIVE_SIZE if live else size, full, crop, masks, style, strength, live)
+        x = self._styled(sid, LIVE_SIZE if live else size, full, crop, masks, style, strength, live, protect)
         if tweak:
             x = apply_ops(x, tweak)
         if view == "sharp":         # 拖「锐化蒙版」时：白的地方才锐化
@@ -1196,21 +1214,27 @@ class App:
         Image.fromarray(np.rint(x * 255).astype(np.uint8)).save(buf, "JPEG", quality=95, subsampling=0)
         return buf.getvalue()
 
-    def _styled(self, sid, size, full, crop, masks, style, strength, live=False) -> np.ndarray:
+    def _styled(self, sid, size, full, crop, masks, style, strength, live=False, protect=True) -> np.ndarray:
         """裁剪 → 局部调整 → 风格。拖曝光、对比度这些滑块时这三步都没变：留着最近一张的结果，
         每帧只用再算滑块那一步（带风格时一帧从约 190 毫秒降到约 40 毫秒）。
         只认同一个 full 对象（降噪、去污点、换照片都会给新的对象）；风格按内容认，改了同名风格也不会拿错。"""
         from . import geometry as G
-        from .styles import apply
+        from .styles import mix
         st = self.find_style(style) if style and style != "本色" else None
         key = (sid, size, json.dumps(crop, sort_keys=True), json.dumps(masks, sort_keys=True), id(self.finder),
-               style, float(strength), None if st is None else (st.to_json(), None if st.lut is None else hash(st.lut.tobytes())))
+               style, None if st is None else (protect and self.people.ready(), st.to_json(), None if st.lut is None else hash(st.lut.tobytes())), float(strength))
         small = full.shape[0] * full.shape[1] <= MASK_CACHE_PX
         if small:
             with _CACHE_LOCK:
                 hit = self._style_cache
+                near = self._full_style         # 只改了强度：风格原样的结果还在，重新混合就行
             if hit is not None and hit[0] == key and hit[1] is full:
                 return hit[2]
+            if near is not None and near[0] == key[:-1] and near[1] is full and strength > 0:
+                x = mix(near[2], near[3], float(np.clip(strength, 0, 1.5)))
+                with _CACHE_LOCK:
+                    self._style_cache = (key, full, x)
+                return x
         x = G.apply(full, crop)     # 先裁剪：暗角、颗粒按裁剪后的画面算
         k = size / max(x.shape[:2])
         if live and k < 1:
@@ -1219,19 +1243,25 @@ class App:
         if masks:                   # 局部调整在整体风格之前做：压暗天空时高光还救得回来，黑白、颗粒也不会被打断
             x = self._masked(sid, size, full, x, masks, crop)
         if st is not None:
-            x = apply(x, st, strength)
+            y = self.with_style(sid, x, st, 1.0, full, crop, protect, mixed=False) if strength > 0 else x
+            if small and strength > 0:
+                with _CACHE_LOCK:
+                    self._full_style = (key[:-1], full, x, y)
+            x = mix(x, y, float(np.clip(strength, 0, 1.5)))
         if small:                   # 放大到 100% 的大图不留：一份就上百 MB
             with _CACHE_LOCK:
                 self._style_cache = (key, full, x)
         return x
 
-    def wb_pick(self, sid: int, style: str, strength: float, crop: dict | None, x: float, y: float) -> dict:
+    def wb_pick(self, sid: int, style: str, strength: float, crop: dict | None, x: float, y: float,
+                protect: bool = True) -> dict:
         """白平衡吸管：点一块本该是白色或灰色的地方，算出让它变中性的色温、色调。"""
         from . import geometry as G
-        from .styles import apply, wb_from_patch
-        im = G.apply(self.base_render(sid, 1400), crop)
+        from .styles import wb_from_patch
+        full = self.base_render(sid, 1400)
+        im = G.apply(full, crop)
         if style and style != "本色":
-            im = apply(im, self.find_style(style), strength)
+            im = self.with_style(sid, im, self.find_style(style), strength, full, crop, protect)
         H, W = im.shape[:2]
         r = max(2, round(min(H, W) * 0.006))
         cx, cy = round(min(max(x, 0), 1) * (W - 1)), round(min(max(y, 0), 1) * (H - 1))
@@ -1399,16 +1429,38 @@ class App:
                 raise ValueError(t("上一个还没做完，请稍等。"))
         return self._start_job(V.VisionJob(self, download=not V.ready(self.cfg)))
 
+    def start_models(self, keys) -> str:
+        """下载这几个模型（已经有的跳过），然后补上推荐。"""
+        from . import models as M
+        from . import vision_model as V
+        keys = [k for k in M.KEYS if k in keys and not M.ready(self, k)]
+        if not keys:
+            raise ValueError(t("模型已经下载好了。"))
+        M.check_space(self, keys)
+        with self._jobs_lock:
+            if M.MOVING.locked() or any(type(j).__name__ == "VisionJob" and j.finished_at is None for j in self.jobs.values()):
+                raise ValueError(t("上一个还没做完，请稍等。"))
+        return self._start_job(V.VisionJob(self, True, keys))
+
+    def models_changed(self):
+        """模型下载、删除或换了位置：正在用的软件马上跟着变。"""
+        from . import vision_model as V
+        from .models import path
+        mine = path(self.cfg.data, "cull")
+        if not V.ready(self.cfg):
+            V.use(self, mine if mine.is_file() else None)
+        self.people.reset()
+        with _CACHE_LOCK:                      # 有没有保护人物，画面不一样
+            self._style_cache = self._full_style = None
+
     def start_ai(self, kind: str, sid: int | None = None) -> str:
         from . import ai_denoise as A
-        path = None
-        if kind == "run":
-            if not A.ready():
-                raise ValueError(t("还没有下载 AI 降噪模型。"))
-            st = self.ai_state(int(sid))
-            if not st["supported"]:
-                raise ValueError(st["why"] or t("AI 降噪只支持常见的拜耳排列 RAW（大多数相机）；JPG 和富士 X-Trans 用普通降噪。"))
-            path = self._shot_files(int(sid))["raw"]
+        if not A.ready():
+            raise ValueError(t("还没有下载 AI 降噪模型。"))
+        st = self.ai_state(int(sid))
+        if not st["supported"]:
+            raise ValueError(st["why"] or t("AI 降噪只支持常见的拜耳排列 RAW（大多数相机）；JPG 和富士 X-Trans 用普通降噪。"))
+        path = self._shot_files(int(sid))["raw"]
         with self._jobs_lock:
             if any(type(j).__name__ == "AiJob" and j.finished_at is None and j.kind == kind for j in self.jobs.values()):
                 raise ValueError(t("上一个还没做完，请稍等。"))
@@ -1720,6 +1772,11 @@ def make_handler(app: App):
                     return self._json(dict(state=app.lens_state(int(q["id"][0]))))
                 if u.path == "/api/aidn":
                     return self._json(app.ai_state(int(q["id"][0])))
+                if u.path == "/api/people":
+                    return self._json({"people": app.people_in(int(q["id"][0])) is not None})
+                if u.path == "/api/models":
+                    from .models import state
+                    return self._json(state(app))
                 if u.path == "/api/vision":
                     return self._json(app.vision_state())
                 if u.path == "/api/mask/kinds":
@@ -1735,7 +1792,8 @@ def make_handler(app: App):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
                     return self._json(app.wb_pick(int(q["id"][0]), q.get("style", ["本色"])[0],
-                                                  float(q.get("s", ["1"])[0]), c, float(q["x"][0]), float(q["y"][0])))
+                                                  float(q.get("s", ["1"])[0]), c, float(q["x"][0]), float(q["y"][0]),
+                                                  "po" not in q))
                 if u.path == "/api/export/plans":
                     from .outfmt import FORMATS
                     return self._json(dict(app.export_plans().read(), downloads=str(app._downloads()), path_sep=os.sep,
@@ -1851,6 +1909,7 @@ def make_handler(app: App):
                             profile.require_writable()
                             old = str(b.get("style", "本色"))
                             tweak, strength = _clean_ops(b.get("tweak")), float(b.get("strength", 1.0))
+                            tweak.pop("protect_off", None)          # 这张照片的选择，不是风格的一部分
                             under = None if old == "本色" or strength <= 0 else app.find_style(old)
                             if under is None and not tweak:
                                 raise ValueError(t("现在就是本色，没有可以存的调整"))
@@ -1924,7 +1983,8 @@ def make_handler(app: App):
                             kinds = ("*.paprofile" if app.profile.settings.get("read_only") else
                                      "*.cube *.xmp *.jpg *.jpeg *.png *.heic *.heif *.hif *.tif *.tiff *.paprofile")
                             return self._json({"path": pick_folder(start, t("选择要导入的文件"), kinds)})
-                        return self._json({"path": pick_folder(start, t("选择照片所在的文件夹") if why == "import" else "")})
+                        return self._json({"path": pick_folder(start, t("选择照片所在的文件夹") if why == "import" else
+                                                                t("选择模型放在哪里") if why == "models" else "")})
                     except RuntimeError as e:
                         return self._json({"error": str(e)}, 500)
                 if u.path in ("/api/shot/remove", "/api/shot/restore", "/api/shot/reveal"):
@@ -2107,10 +2167,21 @@ def make_handler(app: App):
                 if u.path == "/api/rename":
                     app.projects.rename(b["id"], b["name"])
                     return self._json({"ok": True})
-                if u.path in ("/api/aidn/download", "/api/aidn/run"):
+                if u.path == "/api/aidn/run":
                     try:
-                        kind = u.path.rsplit("/", 1)[1]
-                        return self._json(dict(job=app.start_ai(kind, b.get("id"))))
+                        return self._json(dict(job=app.start_ai("run", b.get("id"))))
+                    except ValueError as e:
+                        return self._json(dict(error=str(e)))
+                if u.path in ("/api/models/start", "/api/models/delete", "/api/models/dir"):
+                    from . import models as M
+                    try:
+                        if u.path == "/api/models/start":
+                            return self._json(dict(job=app.start_models(b.get("keys") or ())))
+                        if u.path == "/api/models/delete":
+                            M.remove(app, str(b.get("key")))
+                        else:
+                            M.move(app, str(b.get("dir", "")))
+                        return self._json(M.state(app))
                     except ValueError as e:
                         return self._json(dict(error=str(e)))
                 if u.path == "/api/vision/start":

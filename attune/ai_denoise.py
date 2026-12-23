@@ -33,6 +33,7 @@ MODEL = "rawdenoise-okeinla"
 URL = "https://github.com/darktable-org/darktable-ai/releases/download/release-5.8.0/rawdenoise-okeinla.dtmodel"
 SHA256 = "57ff0cd566b0e4e9bd820c0772727388a9af85dcb4cc10c7597cf4600d3d23c8"
 SIZE = 108762386
+FILE = MODEL + ".dtmodel"
 T, O = 512, 32                  # 模型输入（打包后的半尺寸像素）、相邻两块重叠
 CAP = 0.25                      # 重算时送进模型的亮度上限（1 = 传感器饱和）：高于这个，暗处的亮灯就可能出方块
 ALGO = 2                        # 降噪的算法改了就加一：旧的缓存不再用
@@ -55,7 +56,8 @@ def _data() -> Path:
 
 
 def model_path() -> Path:
-    return _data() / "models" / f"{MODEL}.dtmodel"
+    from .models import path
+    return path(_data(), "denoise")
 
 
 def ready() -> bool:
@@ -371,7 +373,7 @@ def supported_path(path) -> bool:
 # ---------------------------------------------------------------- 后台任务：下载模型、算一张
 
 class AiJob(Job):
-    """kind = "download"（下载模型）或 "run"（算一张照片）。state 和其他后台任务一样，界面按它画进度。"""
+    """kind = "run"：算一张照片。state 和其他后台任务一样，界面按它画进度。"""
 
     def __init__(self, app, kind, path=None):
         from .i18n import source
@@ -391,22 +393,17 @@ class AiJob(Job):
     def _run(self):
         from .i18n import source, t
         try:
-            if self.kind == "download":
-                self.state["stage"] = source("下载中")
-                download(self._tick, lambda: self.cancelled)
-            else:
-                with self.heavy():
-                    self.state["stage"] = source("降噪中")
-                    self.state["t0"] = time.time()
-                    compute(self.path, self._tick, lambda: self.cancelled)
+            with self.heavy():
+                self.state["stage"] = source("降噪中")
+                self.state["t0"] = time.time()
+                compute(self.path, self._tick, lambda: self.cancelled)
             self.state["stage"] = source("完成")
         except Cancelled:
             self.state["stage"] = source("已取消")
         except Exception as e:
             self.state["stage"] = source("出错")
             from .imageio import OriginalError
-            self.state["error"] = str(e) if isinstance(e, OriginalError) else (t("模型没有下载成功，请检查网络后再试。") if self.kind == "download"
-                                   else t("AI 降噪没有成功。")) + f"（{type(e).__name__}）"
+            self.state["error"] = str(e) if isinstance(e, OriginalError) else t("AI 降噪没有成功。") + f"（{type(e).__name__}）"
             import logging
             logging.getLogger(__name__).exception("ai denoise %s failed", self.kind)
             from .feedback import note

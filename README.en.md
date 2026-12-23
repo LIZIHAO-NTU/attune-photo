@@ -50,7 +50,8 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - 15 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
 - The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), defringe.
 - Masks: sky detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
-- Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB, downloaded on first use).
+- Protect people: when you apply a style, people in the photo are found and affected less, so skin keeps a natural color. On by default; you can turn it off.
+- Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB).
 - Lens correction: Nikon Z data is read from the RAW file; other brands use the open Lensfun database (about 0.5 MB, downloaded on click).
 - Plain-language tweaks: "a bit warmer", "bluer sky", "less flat"; anything not understood is reported, never guessed.
 - Hold to see the original, side-by-side compare, undo / redo, history, copy / paste settings, sync to a group.
@@ -74,14 +75,14 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 1. **No beauty scores, only your taste.** It learns what you keep and how you grade, nothing more.
 2. **Originals are never touched.** Nothing is deleted, changed or moved, and nothing is exported into the originals folder.
 3. **Your photos stay on your computer.** No login, no uploads; no background scanning of your library, only the folders you import; GPS is never read.
-4. **The app never goes online by itself.** Large components (image analysis model about 427 MB, AI denoise model, lens database) are not in the installer; they download only when you click. Checking for updates happens only when you click, too. The two models are checked against a checksum; the lens database is checked to be readable.
+4. **The app never goes online by itself.** Large components (three AI models, about 645 MB in total, and the lens database) are not in the installer; they download only when you click. Checking for updates happens only when you click, too. The models are checked against a checksum; the lens database is checked to be readable.
 5. **A feature that doesn't work well is better left out.**
 
 ## Install
 
 1. Download the latest `AttunePhoto-…-win-x64-setup.exe` (about 65 MB) from the [releases page](https://github.com/LIZIHAO-NTU/attune-photo/releases) and run it.
 2. It isn't code-signed yet, so Windows may say it protected your PC: click "More info → Run anyway".
-3. On first launch, choose the interface language, then click "Download" for the image analysis model (about 427 MB, needed for automatic culling; downloaded once).
+3. On first launch, choose the interface language, then choose which AI models to download and where to keep them: automatic culling (about 427 MB), people detection (about 114 MB) and AI denoise (about 104 MB). You can also download them later in Settings → Models.
 
 The model is hosted on GitHub too. If it won't download, ask the person who invited you for the offline Windows test package, which already includes it.
 

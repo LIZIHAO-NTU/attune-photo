@@ -33,6 +33,7 @@ const context = vm.createContext({
       '/api/projects': {projects:[],profile:'default'},
       '/api/styles': [{name:'本色',builtin:true},{name:'高光'}],
       '/api/cache': {thumbs:0,ai:0},
+      '/api/models': {dir:'/m',free:9e9,job:null,items:[{key:'cull',size:1,ready:true,own:true},{key:'people',size:1,ready:false,own:false},{key:'denoise',size:1,ready:false,own:false}]},
       '/api/profile': {current:'照片',profiles:['照片'],users:[{name:'照片',label:'照片',avatar:''}],slots:['默认'],styles:[],settings:{}},
     };
     return {json: async () => data[url]};

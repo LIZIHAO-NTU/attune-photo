@@ -34,7 +34,6 @@ from .exportplan import long_side
 from .jobs import Cancelled, Job
 from .imageio import OriginalError, _raw_thumb, parse_shot_time
 from .style_pref import choices
-from .styles import apply
 from .xmp import sidecar_path, write_rating
 
 NAMINGS = ("stem", "seq", "date", "custom")
@@ -276,6 +275,7 @@ class ExportJob(Job):
             need = min(100000, int(self.size / max(geo["w"] * wn, geo["h"] * hn, 0.05)) + 1)
         from .denoise import denoise, split
         noise, tweak = split(c.get("tweak") if c else None)
+        protect = not tweak.pop("protect_off", 0)
         # AI 降噪：没算过的这里现算（慢，但导出的一定是降过噪的）
         kw = dict(ai=noise[2], ai_compute=True) if len(noise) > 2 else {}
         from .benshe import is_merged
@@ -300,12 +300,12 @@ class ExportJob(Job):
             x = M.apply(x, c["masks"], full, geo, app.finder, lost)
             if lost:
                 self.lost.append(row["stem"])
-        del full
         if c and c["style"] != "本色":
             try:
-                x = apply(x, app.find_style(c["style"]), c.get("strength", 1.0))
+                x = app.with_style(sid, x, app.find_style(c["style"]), c.get("strength", 1.0), full, geo, protect)
             except KeyError:
                 pass            # 风格已被删除：按本色导出
+        del full
         if tweak:
             from .styles import apply_ops
             x = apply_ops(x, tweak)

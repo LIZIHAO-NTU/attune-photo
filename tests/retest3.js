@@ -74,6 +74,7 @@ function cases() {
       settings: {experience: 'expert'}, edited: [], edits: {}, active_version: 'v1',
       versions: [{id: 'v1', name: '本色'}, {id: 'v2', name: 'Film'}], vedits: {v1: {edits: {}}, v2: {edits: {}}}};
   }
+  const models = () => ({dir:'/m',free:9e9,job:null,items:[{key:'cull',size:448182243,ready:false,own:false},{key:'people',size:119552900,ready:false,own:false},{key:'denoise',size:108762386,ready:true,own:true}]});
   const plans = () => ({formats: [['jpeg', 'JPEG']], saved: [], downloads: '/out', path_sep: '/'});
   const styles = [{name: '本色', builtin: true}];
   async function edit() {
@@ -386,9 +387,19 @@ function cases() {
       assert.ok(dialog || $('#toast').textContent, '经验没有保存，弹窗直接关了且没有提示');
     },
     async vision_error_not_a_download() {
-      const ask = visionAsk(); take('/api/vision').offline(); await ask;
-      assert.ok(!notice().includes('undefined MB') && !localStorage.getItem('vision_asked'),
-        '查询失败后出现 undefined MB，并把引导记作已经看过');
+      const ask = modelsAsk(); take('/api/models').offline(); await ask;
+      assert.ok(!dialog && !localStorage.getItem('models_asked'), '查询失败，却把引导记作已经看过');
+      const again = modelsAsk(); take('/api/models').reply(models()); await again;
+      assert.ok(dialog && localStorage.getItem('models_asked')); assert.match($('#mb').innerHTML,/427 MB[\s\S]*114 MB[\s\S]*已下载/);
+      closeM(); await modelsAsk(); assert.ok(!has('/api/models'), '问过一次还问');
+    },
+    async models_background_then_done() {
+      PAGE='home'; PEO[1]=false; const watch = mdWatch('m',true); await tick();
+      const items={cull:.5,people:0}; status('m').reply({status:'running',stage:'下载中',items,failed:[],done:5,total:10,eta:200}); await tick();
+      assert.ok(dialog && MDW); closeM(); assert.ok(!dialog && MDW, '关掉窗口后不再继续');
+      assert.equal(mdState('cull',MDW.st),'50%'); assert.equal(mdState('people',MDW.st),'等待中');
+      await advance(400); status('m').reply({status:'error',error:'x',items:{cull:1,people:0},failed:['people']}); await tick();
+      assert.ok(!MDW && !(1 in PEO)); assert.match(notice(),/人物识别没有下载成功/);
     },
     async vision_refresh_error() {
       P = project(); render();

@@ -12,6 +12,7 @@ Attune Photo's own code is licensed under GPL-3.0. The components below keep the
 | Microsoft DirectML（DirectML.dll，随 Windows 安装包 / shipped in the Windows installer） | 显卡加速，用不了时自动用 CPU / GPU acceleration, falls back to CPU | Microsoft DirectML 许可证，允许随 Windows 应用分发 / Microsoft DirectML license, redistributable with Windows apps |
 | rawpy | 读取 RAW 的接口 / RAW bindings | MIT |
 | SigLIP so400m patch14-384（Google；不随安装包，用户点击后从本仓库的 GitHub 发布页下载 / not bundled; downloaded from this repository's GitHub releases when the user asks） | 图像特征模型，由我们转换成 ONNX 并做 int8 量化 / image features, converted by us to ONNX and quantized to int8 | Apache-2.0 |
+| UPerNet + Swin Transformer Tiny（openmmlab/upernet-swin-tiny；不随安装包，用户点击后从本仓库的 GitHub 发布页下载 / not bundled; downloaded from this repository's GitHub releases when the user asks） | 人物识别，由我们转换成半精度 ONNX / people detection, converted by us to half-precision ONNX | MIT（Swin Transformer: Copyright (c) Microsoft Corporation）。模型用 ADE20K 数据集训练，该数据集的图片仅限非商业研究和教育使用；本项目不包含、不分发这些图片 / MIT. Trained on ADE20K, whose images are for non-commercial research and education only; this project does not include or distribute them |
 | LibRaw（随 rawpy 附带 / bundled with rawpy） | 解码 RAW / RAW decoding | LGPL-2.1 或 CDDL-1.0 / LGPL-2.1 or CDDL-1.0 |
 | pillow-heif | 读取 HEIC / HEIF（苹果手机照片） / HEIC / HEIF decoding | BSD-3-Clause |
 | pywebview | 桌面窗口 / desktop window | BSD-3-Clause |

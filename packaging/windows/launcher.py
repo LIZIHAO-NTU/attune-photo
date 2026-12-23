@@ -12,9 +12,8 @@ if __name__ == "__main__" and not getattr(sys, "frozen", False):
 
 from attune.config import Config
 from attune.i18n import read_language, t
+from attune.models import path as model_path
 from attune.server import _Server
-
-MODEL = Path("models") / "siglip.onnx"
 
 
 def system_language():
@@ -46,7 +45,7 @@ def desktop_config():
         raise RuntimeError(desktop_text("数据目录不能位于同调安装目录内。请将程序和数据分开放置。"))
     cfg = Config.load(data=data, cpu=not directml_enabled())
     cfg.accel = None
-    default = data / MODEL
+    default = model_path(data, "cull")
     if not cfg.model or not cfg.model.is_file():
         cfg.model = default if default.is_file() else None
     return cfg

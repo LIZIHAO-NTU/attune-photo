@@ -146,7 +146,6 @@ class NineJob(Job):
 
     def _run(self):
         import io
-        from .styles import apply
         try:
             app = self.app
             rec = app.projects.get(self.pid)
@@ -183,7 +182,7 @@ class NineJob(Job):
             shown = []
             for i in order:
                 x = apply_delta(imgs[i], deltas[i]) if self.unify_tone else imgs[i]
-                shown.append(apply(x, style, self.strength) if style else x)
+                shown.append(app.with_style(i, x, style, self.strength, imgs[i], None) if style else x)
             buf = io.BytesIO()
             grid(shown).save(buf, "JPEG", quality=88)
             self.preview = buf.getvalue()

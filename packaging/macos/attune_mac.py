@@ -19,8 +19,8 @@ import launcher as common                      # packaging/windows/launcher.py
 
 from attune.config import Config, default_data_dir
 from attune.i18n import read_language, t
+from attune.models import path as model_path
 
-MODEL = Path("models") / "siglip.onnx"
 TITLE = "同调 Attune Photo"
 BROWSERS = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
@@ -49,7 +49,7 @@ def desktop_config():
     # Apple 芯片上 CoreML 对量化模型支持不稳定，测试版先用 CPU（M 系列的 CPU 本身就很快）
     cfg = Config.load(data=data, cpu=True)
     cfg.accel = None
-    default = data / MODEL
+    default = model_path(data, "cull")
     if not cfg.model or not cfg.model.is_file():
         cfg.model = default if default.is_file() else None
     return cfg

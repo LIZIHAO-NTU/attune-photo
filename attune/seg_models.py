@@ -1,4 +1,4 @@
-"""场景识别模型（ADE20K 150 类，例如 UperNet Swin-Tiny 的 ONNX）接入蒙版。**模型还没下载，暂不启用。**
+"""场景识别模型（ADE20K 150 类，例如 UperNet Swin-Tiny 的 ONNX）接入蒙版。用在「保护人物」和「人物」蒙版（见 people.py）。
 
 模型给每个像素 150 类的分数；这里把相关的几类加起来，变成蒙版要的几种：
 天空、水、植物、建筑、山、地面、人物。类名优先读模型包里的标签文件（id2label），
@@ -57,8 +57,8 @@ class SceneModel:
 
     run(x[1,3,H,W]) -> logits[1,C,h,w]；size：送进模型的短边。同一张图只算一次。"""
 
-    def __init__(self, run, labels: dict[int, str] | None = None, size: int = 512):
-        self.run, self.size, self.ids = run, size, class_ids(labels)
+    def __init__(self, run, labels: dict[int, str] | None = None, size: int = 512, square: int = 0):
+        self.run, self.size, self.square, self.ids = run, size, square, class_ids(labels)
         self._key, self._prob = None, None
 
     def kinds(self):
@@ -70,6 +70,8 @@ class SceneModel:
             h, w = img.shape[:2]
             s = self.size / min(h, w)
             H, W = max(32, round(h * s / 32) * 32), max(32, round(w * s / 32) * 32)
+            if self.square:                 # 导出时固定了输入大小的模型
+                H = W = self.square
             x = cv2.resize(np.ascontiguousarray(img, np.float32), (W, H), interpolation=cv2.INTER_AREA)
             x = ((x - MEAN) / STD).transpose(2, 0, 1)[None]
             self._prob, self._key = softmax(np.asarray(self.run(np.ascontiguousarray(x, np.float32)), np.float32)[0]), key
@@ -85,7 +87,7 @@ class SceneModel:
         return np.clip(cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR), 0, 1)
 
 
-def load(path: Path) -> SceneModel:
+def load(path: Path, square: int = 0) -> SceneModel:
     """读模型包（ZIP：*.onnx + 可选的 config.json / labels.json，里面有 id2label）。"""
     import onnxruntime as ort
     labels = None
@@ -100,7 +102,7 @@ def load(path: Path) -> SceneModel:
                     labels = {int(k): v for k, v in d.items()}
         s = ort.InferenceSession(z.read(onnx), providers=["CPUExecutionProvider"])
     inp, out = s.get_inputs()[0].name, s.get_outputs()[0].name
-    return SceneModel(lambda x: s.run([out], {inp: x})[0], labels)
+    return SceneModel(lambda x: s.run([out], {inp: x})[0], labels, square=square)
 
 
 class SubjectModel:

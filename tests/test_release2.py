@@ -226,7 +226,7 @@ def test_mac_upgrade_data_and_picker(tmp):
     from attune import exportplan, i18n
     mac = _mac()
     data = tmp / "Library/Application Support/AttunePhoto"
-    model = data / mac.MODEL
+    model = data / "models" / "siglip.onnx"
     model.parent.mkdir(parents=True)
     model.touch()
     i18n.save_language(data, "en")

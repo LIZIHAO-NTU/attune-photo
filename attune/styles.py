@@ -773,10 +773,22 @@ def apply_lut(x: np.ndarray, lut: np.ndarray) -> np.ndarray:
 def apply(x: np.ndarray, style: Style, strength: float = 1.0) -> np.ndarray:
     """把风格叠加到「本色」结果上。strength 0 = 纯本色，1 = 风格原样，最多 1.5。"""
     strength = float(np.clip(strength, 0, 1.5))
-    if strength == 0:
-        return x
-    y = _layers(x, style.ops, style.base, style.lut)
-    return np.clip(x + strength * (y - x), 0, 1).astype(np.float32)
+    return x if strength == 0 else mix(x, full(x, style), strength)
+
+
+def full(x: np.ndarray, style: Style) -> np.ndarray:
+    """风格原样（强度 100%）的结果。"""
+    return _layers(x, style.ops, style.base, style.lut)
+
+
+def mix(x: np.ndarray, y: np.ndarray, strength: float) -> np.ndarray:
+    """按强度混合：拖强度时 y 不变，只用重算这一步。"""
+    out = np.empty(x.shape, np.float32)
+
+    def rows_(rows):
+        np.clip(x[rows] + strength * (y[rows] - x[rows]), 0, 1, out=out[rows])
+    _by_rows(x, rows_)
+    return out
 
 
 def _layers(x, ops, base, lut):

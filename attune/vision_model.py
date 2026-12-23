@@ -13,14 +13,15 @@ from pathlib import Path
 from .download import Cancelled, fetch_file
 from .jobs import Job
 
-FILE = Path("models") / "siglip.onnx"            # 安装版启动时就到这里找（见 packaging/windows/launcher.py）
+FILE = "siglip.onnx"            # 放在哪个文件夹见 models.py；安装版启动时也到那里找（见 packaging/windows/launcher.py）
 URL = "https://github.com/LIZIHAO-NTU/attune-photo/releases/download/models-1/siglip-so400m-384-int8.onnx"
 SHA256 = "32cdc505aade3ce5e078c55e1b0c96028273a7f5f8e197be0be83a8dd15557d8"
 SIZE = 448182243
 
 
 def path(data: Path) -> Path:
-    return Path(data) / FILE
+    from .models import path as where
+    return where(data, "cull")
 
 
 def ready(cfg) -> bool:
@@ -40,23 +41,26 @@ def waiting(app) -> list[dict]:
     return out
 
 
-def use(app, model: Path) -> None:
+def use(app, model: Path | None) -> None:
     """换上新模型：以后的导入都用它。"""
-    app.cfg.model = Path(model)
+    app.cfg.model = Path(model) if model else None
     from . import importer
     with importer._emb_lock:
         importer._emb_cache.clear()
 
 
 class VisionJob(Job):
-    """download=True：先下载再分析；False：模型已经有了，只分析还没推荐的项目。"""
+    """先下载 keys 里的模型（见 models.py），再给还没推荐的项目分析画面。
+    download=True：只下载画面分析模型；False：模型已经有了，只分析。"""
 
-    def __init__(self, app, download: bool):
+    def __init__(self, app, download: bool, keys=None):
         from .i18n import source
         from .server import job_app
-        self.app, self.download, self.cancelled = job_app(app), download, False
+        self.app, self.cancelled = job_app(app), False
+        self.keys = list(keys) if keys is not None else ["cull"] if download else []
+        self.main = app                      # 模型换好以后，正在用的软件（不只这个任务）也要知道
         self.state = dict(stage=source("排队中"), done=0, total=1, eta=None, error=None, kind="vision",
-                          projects=0, started=time.time())
+                          projects=0, started=time.time(), items={k: 0 for k in self.keys}, failed=[])
         super().__init__()
 
     def cancel(self):
@@ -70,21 +74,51 @@ class VisionJob(Job):
     def _run(self):
         from .i18n import source, t
         try:
-            self.fetching = self.download
-            if self.download:
-                self.state.update(stage=source("下载中"), t0=time.time())
-                use(self.app, download(self.app.cfg.data, self._tick, lambda: self.cancelled))
-            self.fetching = False
-            self._analyze()
-            self.state["stage"] = source("完成")
+            if self.keys:
+                self._fetch()
+            if not self.keys or ("cull" in self.keys and "cull" not in self.state["failed"]):
+                self._analyze()
+            if self.state["failed"]:
+                self.state.update(stage=source("出错"), error=t("模型没有下载成功，请检查网络后再试。"))
+            else:
+                self.state["stage"] = source("完成")
         except Cancelled:
             self.state["stage"] = source("已取消")
         except Exception as e:
             from .feedback import note
             note(e, "vision")
             self.state["stage"] = source("出错")
-            self.state["error"] = (t("模型没有下载成功，请检查网络后再试。") if self.fetching
-                                   else t("分析照片时出错了。")) + f"（{type(e).__name__}）"
+            self.state["error"] = t("分析照片时出错了。") + f"（{type(e).__name__}）"
+
+    def _fetch(self):
+        """一个一个下载；有一个没成功，别的照样下。"""
+        from . import ai_denoise, people
+        from .feedback import note
+        from .i18n import source
+        data = self.app.cfg.data
+        get = dict(cull=lambda *a: download(data, *a), people=lambda *a: people.download(data, *a),
+                   denoise=lambda *a: ai_denoise.download(*a))
+        size = dict(cull=SIZE, people=people.SIZE, denoise=ai_denoise.SIZE)
+        total, before = sum(size[k] for k in self.keys), 0
+        self.state.update(stage=source("下载中"), done=0, total=total, t0=time.time())
+        for key in self.keys:
+            self.check_cancel()
+
+            def tick(d, _n, key=key, before=before):
+                self.state["items"][key] = min(1, d / size[key])
+                self._tick(min(before + d, total), total)
+            try:
+                p = get[key](tick, lambda: self.cancelled)
+                self.state["items"][key] = 1
+                if key == "cull":
+                    use(self.app, p)
+                self.main.models_changed()
+            except Cancelled:
+                raise
+            except Exception as e:
+                note(e, "model " + key)
+                self.state["failed"].append(key)
+            before += size[key]
 
     def _analyze(self):
         """给这些项目的照片提取画面特征，再按新特征重新分组和推荐。你已经手动选上的照片保留。"""

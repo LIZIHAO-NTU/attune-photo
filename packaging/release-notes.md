@@ -1,36 +1,30 @@
 <!-- zh
-- 新风格「湖光秋色」：天空和水面深而偏青，秋叶橙红浓郁，适合晴天的山水和秋天。
-- 内置风格按新的滑块重新打磨，味道不变，画面更通透。
-- 明暗、对比、颜色这些主要滑块都重新做过，手感和效果向 Camera Raw 看齐。
-- 「阴影」提亮后，树叶、砖墙的纹理还在；「曝光」提亮时，日落和灯笼的颜色不容易丢。
-- 「高光」压低时，过曝的灯和天空仍是白色；灯周围的紫边也去掉了。
-- 「饱和度」「自然饱和度」不再让画面变暗，「自然饱和度」会照顾肤色。
-- 「黑色」改成往右提亮、往左压暗，和别的软件一样；「色温」「色调」能调的范围更大。
-- AI 降噪完成后不再自动放大画面。
-- 注意：以前用这些滑块或风格调过的照片，画面会有些变化。
+- 新功能「保护人物」：套风格时，照片里的人跟着变得少一点，肤色不再发橙、发暗。默认开启，在风格「强度」下面可以关掉。
+- 蒙版里可以一键选中人物。
+- 第一次打开会问要不要下载 AI 模型，写明每个的用途和大小，可以选存到哪个盘。
+- 「设置」里新增「模型」：随时下载、删除、换存放位置。
+- 拖动风格「强度」更流畅。
+- 注意：下载「人物识别」以后，以前套过风格、里面有人的照片也会开始保护人物，画面会有些变化。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
-This update reworks the editing sliders and the built-in styles.
+This update keeps people looking natural when you apply a style, and makes the AI models easier to manage.
 
 ### New
 
-- New style "Autumn Lake": deep teal-blue sky and water with rich orange-red foliage, for sunny landscapes and autumn.
+- Protect people: when you apply a style, people in the photo are affected less, so skin no longer turns orange or dark. On by default; turn it off below the style's Strength slider.
+- Select people in a mask with one click.
+- On first launch the app asks which AI models to download, shows what each one does and how big it is, and lets you choose the drive.
+- Settings has a new Models section to download, delete or move the models at any time.
 
 ### Improved
 
-- The built-in styles were re-tuned for the new sliders: same character, clearer pictures.
-- The main tone, contrast and color sliders were rebuilt to feel and look much closer to Camera Raw.
-- Shadows keeps the texture of leaves and brick walls, and raising Exposure keeps more color in sunsets and lanterns.
-- Lowering Highlights leaves blown lamps and skies white instead of gray, and purple fringes around lamps are removed.
-- Saturation and Vibrance no longer darken the picture, and Vibrance is gentle on skin.
-- Blacks now works like in other editors (right is lighter, left is darker), and Temperature and Tint reach further.
-- The view no longer zooms in by itself after AI denoise.
+- Dragging a style's Strength slider is much smoother.
 
 ### Good to know
 
-- Photos you already edited with these sliders or styles will look somewhat different.
+- After you download People detection, photos with people that already have a style will be protected too, so they will look somewhat different.
 
 ### Install
 
@@ -38,7 +32,7 @@ This update reworks the editing sliders and the built-in styles.
 2. Windows may show a blue "Windows protected your PC" screen, because the app is not code-signed yet. Click **More info → Run anyway**.
 3. Upgrading? Quit Attune Photo first, then install over the old version. Your projects and learned preferences are kept.
 
-Automatic culling needs an image analysis model (about 427 MB). The app asks before downloading it.
+Three optional AI models (about 645 MB in total) power automatic culling, people detection and AI denoise. The app asks before downloading them.
 
 On a Mac with Apple silicon? Look for the macOS test build on the [releases page](https://github.com/LIZIHAO-NTU/attune-photo/releases).
 

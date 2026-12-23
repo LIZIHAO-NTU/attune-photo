@@ -240,6 +240,7 @@ def queue(app, rec: dict, ids, version=None) -> None:
         e = V.edit_of(rec, i, version)
         if i in rows and rows[i]["raw"] and e.get("style", "本色") == "本色":
             tweak = split(e.get("tweak"))[1] or {}
+            tweak.pop("protect_off", None)
             if tweak.get("bw") or tweak.get("saturation", 0) <= -0.6:
                 continue                       # 黑白是一种风格，学进去会让所有照片褪色
             new[str(i)] = tweak
