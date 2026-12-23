@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from attune import capture, geometry
+from attune import benshe, capture, geometry
 
 
 def _scene(noise=0.0):
@@ -61,3 +61,28 @@ def test_only_the_develop_step_restores():
     import inspect
     from attune import benshe
     assert inspect.signature(benshe.decode_linear).parameters["sharp"].default is False
+
+
+def test_purple_fringe_around_blown_lamps_goes_away_but_real_colours_stay():
+    rng = np.random.default_rng(5)
+    x = np.full((400, 700, 3), 0.05, np.float32)
+    cv2.circle(x, (120, 200), 63, (0.8, 0.3, 0.7), -1)              # 过曝的灯，外面 3 像素紫边
+    cv2.circle(x, (120, 200), 60, (1.0, 1.0, 1.0), -1)
+    cv2.circle(x, (330, 200), 90, (0.5, 0.1, 0.6), -1)              # 紫色霓虹灯：中间过曝，紫色光晕很宽
+    cv2.circle(x, (330, 200), 40, (1.0, 1.0, 1.0), -1)
+    x[60:340, 460:680] = 1.0                                        # 过曝的白灯箱上的红字，带噪点
+    x[80:320, 540:570] = (0.6, 0.05, 0.05)
+    x[80:320, 620:625] = (0.6, 0.05, 0.05)                          # 很细的一笔
+    x = np.maximum(x * (1 + 0.12 * rng.standard_normal(x.shape).astype(np.float32)), 0)
+    z = capture.defringe(x.copy())
+    purple = lambda a: float((np.minimum(a[..., 0], a[..., 2]) - a[..., 1])[ring].mean())
+    yy, xx = np.mgrid[:400, :700]
+    ring = np.abs(np.hypot(xx - 120, yy - 200) - 62) < 1
+    assert purple(x) > 0.3 and purple(z) < 0.12
+    halo = np.abs(np.hypot(xx - 330, yy - 200) - 65) < 20
+    for a in (halo, np.s_[100:300, 545:565], np.s_[100:300, 621:624]):
+        assert np.abs(z[a].mean(0) / x[a].mean(0) - 1)[[0, 2]].max() < 0.05
+    y = benshe.luminance
+    assert np.abs(y(z) - y(x)).max() < 1e-4                         # 亮度不变
+    dark = np.full((50, 50, 3), 0.2, np.float32)
+    assert capture.defringe(dark) is dark                           # 没有过曝的照片直接跳过

@@ -110,6 +110,8 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
         if lens is None and (h, w) != x.shape[:2]:
             y0, x0 = (x.shape[0] - h) // 2, (x.shape[1] - w) // 2
             x = np.ascontiguousarray(x[y0:y0 + h, x0:x0 + w])
+        from .capture import defringe, restore
+        x = defringe(x, half)
         h, w = x.shape[:2]
         s = size / max(h, w)
         sharp = sharp and not half
@@ -129,7 +131,6 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
         except Exception:
             pass
         if sharp:
-            from .capture import restore
             x = restore(x, white, iso_of(p), ai)
             if s < 1:                      # 先还原再缩小
                 h, w = x.shape[:2]

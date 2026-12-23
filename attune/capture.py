@@ -20,6 +20,54 @@ QUIET, NOISY = 800, 6400     # 感光度：低于前者全力，高于后者只�
 EDGE = 32                    # 分条算时上下多带几行，接缝处才和整张一起算一样
 
 
+BLOWN = 0.6                  # 三个通道都超过这么多（传感器满格算 1）才算过曝的白光
+FRINGE = 4                   # 紫边最多多宽（像素，完整解码时）
+
+
+def defringe(x: np.ndarray, half: bool = False) -> np.ndarray:
+    """去掉过曝白光边上一圈很细的紫边、蓝边、红边（镜头色差加上去马赛克在这里算不准）。
+
+    x：刚解码、校正过镜头的线性 RGB，传感器满格是 1；原地改。half：半尺寸解码的，边也只有一半宽。
+    真实的亮边是灯光和旁边背景混在一起，偏色不会比背景更重，多出来的才是假的。
+    所以灯本来的光晕、紫色霓虹灯、白灯箱上的红字都不受影响。亮度不变，只收颜色。
+    """
+    from .benshe import by_rows
+    h, found = x.shape[0], []
+
+    def strip(r):                                         # 一条一条算，没有过曝的整条跳过
+        a = max(0, r.start - EDGE)
+        change = _fringe(x[a:min(h, r.stop + EDGE)], FRINGE // 2 if half else FRINGE)
+        if change is not None:
+            found.append((r, change[r.start - a:r.stop - a]))
+
+    by_rows(strip, h)
+    for r, change in found:                               # 全部算完再改，免得相邻的条读到改过的
+        x[r] += change
+    return x
+
+
+def _fringe(x: np.ndarray, r: int) -> np.ndarray | None:
+    from .benshe import luminance
+    core = (x.min(-1) > BLOWN).astype(np.uint8)
+    if not core.any():
+        return None
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    around = (4 * r + 1, 4 * r + 1)
+    near = cv2.dilate(core, np.ones(around, np.uint8)).astype(np.float32)
+    near = cv2.GaussianBlur(near, (0, 0), r / 2)
+    dark = 1 / (luminance(x) + 0.01) ** 4                 # 旁边的背景：附近越暗的地方越算数
+    total = cv2.blur(dark, around)
+    thin = []
+    for c in (0, 2):
+        over = np.maximum(x[..., c] - x[..., 1], 0)
+        behind = cv2.blur(dark * over, around) / total
+        wide = cv2.morphologyEx(cv2.medianBlur(over, 5), cv2.MORPH_OPEN, disk)      # 成片的颜色
+        thin.append(np.maximum(over - 1.25 * np.maximum(behind, wide) - 0.004, 0) * near)
+    red, blue = thin
+    keep = 0.2126 * red + 0.0722 * blue                   # 减掉的亮度平均补回三个通道
+    return np.dstack([keep - red, keep, keep - blue])
+
+
 def _ramp(v, a, b):
     t = np.clip((v - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
