@@ -188,11 +188,12 @@ def _with_deleted(projects):
     return SimpleNamespace(all=lambda: recs)
 
 
-def before_new_tone(data: Path, profiles: Path, projects) -> set[int]:
-    """「本色」换高光处理之前就调过、导出过的照片，继续用以前的算法。升级后第一次打开时记一次。"""
+def before_new_tone(data: Path, profiles: Path, projects, name: str = "old_tone.json") -> set[int]:
+    """「本色」换算法之前就调过、导出过的照片，继续用以前的算法。升级后第一次打开时记一次。
+    old_tone.json：换高光处理；old_jpg.json：JPG 改成默认保持原样。"""
     from .exportfiles import write_text
     from .prefs import Profile, list_profiles
-    path = data / "old_tone.json"
+    path = data / name
     try:
         return {int(i) for i in json.loads(path.read_text("utf-8"))["shots"]}
     except (OSError, ValueError, KeyError, TypeError):

@@ -93,9 +93,10 @@ def test_raw_8bit_exports_match_old_pixels(tmp):
                 assert np.array_equal(np.asarray(a), np.asarray(b)), fmt
 
 
-def test_jpeg_source_tiff16_matches_old_pixels(tmp):
+def test_jpeg_source_tiff16_keeps_the_photo(tmp):
     src = tmp / "a.jpg"
     Image.fromarray(np.random.default_rng(7).integers(0, 256, (64, 128, 3), dtype=np.uint8)).save(src)
     with _project(src) as project:
         actual = _read16(_export(project, tmp / "out", "tiff16"))
-        assert np.array_equal(actual, np.rint(_old_base(src) * 65535).astype(np.uint16))
+        with Image.open(src) as im:                                       # 没调过的 JPG 导出来就是原样
+            assert np.array_equal(actual, np.asarray(im).astype(np.uint16) * 257)

@@ -159,7 +159,7 @@ def test_export_page_preview_uses_saved_masks():
         pid = _import(request, root)
         sid = request("/api/project?id=" + pid)["items"][0]["id"]
         mask = dict(id="m", name="", on=True, invert=False, amount=1, ops={"exposure": -2},
-                    parts=[dict(id="p", kind="luma", on=True, invert=False, mode="add")])
+                    parts=[dict(id="p", kind="luma", on=True, invert=False, mode="add", lo=0, hi=1)])
         request("/api/look/choose", {"project": pid, "shot": sid, "style": "本色", "masks": [mask]})
         saved = request("/api/project?id=" + pid)
         edit = saved["edits"][str(sid)]

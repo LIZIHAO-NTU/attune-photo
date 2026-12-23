@@ -161,6 +161,7 @@ const HELP={
  look:()=>`<h2>${t("「本色」和「风格」")}</h2>
  <p>${t("<b>本色</b>：还原你拍摄时看到的颜色和明暗，只修正过曝、欠曝和偏色，不额外加风格。它会根据你的习惯慢慢微调，越用越像你想要的样子。")}</p>
  <p>${t("它调了多少，会直接显示在下面的滑块上，你可以接着调。全部拉回 0 就是没调过的样子，双击回到本色的值。")}</p>
+  <p>${t("JPG 已经由相机调过颜色，默认保持原样；想自动调整，点「明暗」旁边的「自动」。")}</p>
  <p>${t("<b>风格</b>：调好的胶片、电影、日系、夜景、黑白等风格，效果固定，每次都一样稳定。用强度滑块控制浓淡。我们会记住你在什么画面下喜欢用哪个风格，但不会改变风格本身。")}</p>`
 };
 let MODAL=0;
@@ -928,6 +929,13 @@ async function autoLoad(id){if(!E||E.id!==id||E.au)return;const e=E;e.au={};
  const r=await api('/api/auto?id='+id);if(r.error||E!==e){e.au=null;return}
  e.au=r;if(e.tool==='mask')return;
  for(const s of SL())for(const [p,,,,st,sc] of s[1])if(r[p]){const v=((getP(p)||0)+r[p])/sc,el=$('#r_'+p),o=$('#o_'+p);if(el)el.value=v;if(o)o.textContent=fmt(v,st)}}
+// JPG 默认保持原样；点「自动」才把建议的数值填进滑块，可以撤销，也可以接着调
+const AUTOK=['exposure','contrast','highlights','shadows','temp','tint','saturation'];
+async function autoTone(b){const current=editCurrent();b.disabled=true;const r=await api('/api/auto?suggest=1&id='+E.id);
+ if(!current()||E.tool==='mask')return;b.disabled=false;if(r.error)return toast(r.error);
+ for(const k of AUTOK)setPv(k,r[k]||0);
+ commit();edPanel();changed();if(!Object.keys(r).length)toast(t("这张不需要自动调整。"))}
+const autoBtn=()=>E.tool!=='mask'&&(P.items.find(i=>i.id===E.id)||{}).plain?`<button class="hend" title="${t("JPG 默认保持原样，点一下自动调整明暗和颜色")}" onclick="event.stopPropagation();autoTone(this)">${t("自动")}</button>`:'';
 const autoV=p=>E.tool!=='mask'&&E.au&&E.au[p]||0;
 function slIn(p,el,st,sc){const a=autoV(p),lim=+el.max*sc,want=el.value*sc-a,v=Math.max(-lim,Math.min(lim,want));
  if(a&&v!==want)el.value=(v+a)/sc;setT(p,v,1,st,sc)}
@@ -1178,7 +1186,7 @@ function tonePanel(){const note=(STY.find(s=>s.name===E.style)||{}).note||'';con
  +sec('同步',t("同步"),`<div class="syncb"><button onclick="lookSync()" ${others?'':'disabled'} title="${t("把这张的风格、强度和所有滑块同步到勾选的照片（裁剪不同步）")}">${others?t("同步到勾选的 {others} 张",{others}):t("在下方勾选要同步的照片")}</button>
   <button onclick="clipOpen()" title="${keyNames('Ctrl+Shift+C')}">${t("复制调整")}</button> <button onclick="clipPaste()" title="${keyNames('Ctrl+Shift+V')}">${t("粘贴")}</button></div>
   <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad" ${E.so.lad?'checked':''} onchange="E.so.lad=this.checked"> ${t("按每张适配（实验）")}</label></p>${E.m.length?`<p><label class="mut small" title="${t("天空、主体等会在每张照片上重新识别；画笔和渐变按同样的位置复制")}"><input type="checkbox" id="lmk" ${E.so.lmk?'checked':''} onchange="E.so.lmk=this.checked"> ${t("连同蒙版（{n} 个）",{n:E.m.length})}</label></p>`:''}${E.d.length?`<p><label class="mut small" title="${t("污点位置一样，干净的来源在每张照片上重新找")}"><input type="checkbox" id="lhl" ${E.so.lhl?'checked':''} onchange="E.so.lhl=this.checked"> ${t("连同去污点（{n} 处）",{n:E.d.length})}</label></p>`:''}`,QH('sync')+(lookList().length>1?`<button class="hend" onclick="event.stopPropagation();msAll(${!others})">${others?t("清除"):t("全选")}</button>`:''))}
-function toneSections(){return sec('明暗',t("明暗"),rows('明暗'))
+function toneSections(){return sec('明暗',t("明暗"),rows('明暗'),autoBtn())
  +sec('白平衡与色彩',t("白平衡与色彩"),rows('白平衡与色彩'),(E.tool==='mask'?'':`<button id="wbp" class="hico${E.pick?' on':''}" ${pressed(!!E.pick)} aria-label="${t("白平衡吸管")}" title="${t("白平衡吸管：点一下，再点照片里本该是白色或灰色的地方（白墙、灰色路面、云）")}" onclick="event.stopPropagation();wbPick(event.detail===0)">${ICON.drop}</button>`)+QH('wb'))
  +sec('曲线',t("曲线"),`<div class="seg" style="margin-bottom:6px">${[['curve',t("亮度")],['curve_r',t("红")],['curve_g',t("绿")],['curve_b',t("蓝")]].map(([k,label])=>`<button class="${CCH===k?'on':''}" ${pressed(CCH===k)} aria-label="${t("{label}曲线",{label})}" onclick="CCH='${k}';edPanel()">${label}${OPS()[k]?' ·':''}</button>`).join('')}</div>
   <canvas id="crv" width="300" height="300" style="width:100%;aspect-ratio:1;background:#111;border-radius:6px;touch-action:none;cursor:crosshair" role="group" tabindex="0" aria-label="${t("曲线，方向键移动控制点，向上翻页和向下翻页切换点，回车加点，删除键删点")}"></canvas>

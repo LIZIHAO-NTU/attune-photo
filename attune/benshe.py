@@ -305,10 +305,13 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
 
 
 def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False,
-                  auto: dict | None = None, **kw) -> tuple[np.ndarray, Params, bool]:
+                  auto: dict | None = None, jpg_auto: bool = False, **kw) -> tuple[np.ndarray, Params, bool]:
     """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
-    auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。"""
+    auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。
+    JPG、HEIC 这类已经由相机或作者调过一次颜色，默认保持原样；jpg_auto：照样自动调（以前就调好的照片）。"""
     x, raw = decode_linear(path, size, **kw)
+    if not raw and not jpg_auto:
+        return linear_to_srgb(x), Params(), raw
     p = analyze(x, raw)
     p.legacy = legacy
     if bias is not None:

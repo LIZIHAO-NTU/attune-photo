@@ -71,6 +71,7 @@ def test_new_taste_leaves_finished_photos_alone():
         done, fresh = shots[0]["id"], shots[1]["id"]
         request("/api/look/choose", {"project": pid, "shot": done, "style": "本色", "ops": {"exposure": 0.3}})
         app = App(Config(root, cpu=True), "测试")
+        app._old_jpg = {done, fresh}                                  # 测试照片是 JPG：让它们像 RAW 一样用「本色」
         try:
             before = {i: app.base_render(i, 400).copy() for i in (done, fresh)}
             with app.cat.lock:

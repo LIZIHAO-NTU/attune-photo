@@ -172,6 +172,7 @@ class App:
         self.projects = Projects(cfg.data)
         from .color_learn import before_new_tone
         self._old_tone = before_new_tone(cfg.data, cfg.profiles, self.projects)
+        self._old_jpg = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_jpg.json")
         self.jobs = {}
         self._jobs_lock = threading.Lock()
         from . import orient
@@ -202,6 +203,11 @@ class App:
 
     def old_tone(self, sid: int) -> bool:
         return int(sid) in self._old_tone
+
+    def keeps_original(self, s) -> bool:
+        """默认保持原样的照片：没有 RAW，也不是自己合成的全景、HDR，改规则之前也没调过、导出过。"""
+        from .benshe import is_merged
+        return not s["raw"] and not is_merged(s["jpg"]) and int(s["id"]) not in self._old_jpg
 
     def active_slot(self):
         return self._job_slot or self.profile.settings.get("active_style") or "默认"
@@ -609,7 +615,7 @@ class App:
             s = meta.get(p["id"])
             if not s:
                 continue
-            items.append(dict(p, name=s["stem"], time=s["shot_time"], raw=bool(s["raw"]),
+            items.append(dict(p, name=s["stem"], time=s["shot_time"], raw=bool(s["raw"]), plain=self.keeps_original(s),
                               stars=stars.get(str(p["id"]), s["rating"] if (s["rating"] or 0) > 0 else 0),
                               exif=f"{s['focal'] or '?'}mm f/{s['fnum'] or '?'} {_shutter(s['exposure'])} ISO{s['iso'] or '?'}"))
         from . import versions as V
@@ -855,6 +861,8 @@ class App:
                 return cached
         from .benshe import develop, develop_float
         kw["legacy"] = self.old_tone(sid)
+        if int(sid) in self._old_jpg:
+            kw["jpg_auto"] = True
         if emb is not None and not fixed:
             bias = model.predict(emb)
         if raw16 and r["raw"]:
@@ -878,6 +886,13 @@ class App:
     def auto_ops(self, sid: int) -> dict:
         """「本色」给这张调了多少，换算成滑块的数值。打开照片时已经顺带算好。"""
         return self.base_render(sid, auto_only=True)
+
+    def suggest_ops(self, sid: int) -> dict:
+        """默认保持原样的照片，点「自动」时该把滑块调到哪。只返回数值，不改动任何东西。"""
+        from .benshe import develop_float
+        r, auto = self._shot_files(sid), {}
+        develop_float(r["raw"] or r["jpg"], None, 1400, auto=auto, jpg_auto=True)
+        return auto
 
     def style_hint(self, sid: int) -> list[dict]:
         from .style_pref import choices, suggest
@@ -1644,7 +1659,7 @@ def make_handler(app: App):
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
                 if u.path == "/api/auto":
-                    return self._json(app.auto_ops(int(q["id"][0])))
+                    return self._json((app.suggest_ops if "suggest" in q else app.auto_ops)(int(q["id"][0])))
                 if u.path == "/api/denoise_hint":
                     return self._json(app.denoise_hint(int(q["id"][0])) or {})
                 if u.path.startswith("/nine/"):
