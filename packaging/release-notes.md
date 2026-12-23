@@ -1,23 +1,16 @@
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
-A bug-fix update to 0.2.0. If you installed 0.2.0, please update.
+A small update to 0.2.1. If you edit JPG or HEIC photos, please update.
 
-### Fixed
+### Changed
 
-- Reopening a cropped photo and dragging an edge no longer switches a vertical crop back to horizontal.
-- Picking a ratio before the photo has loaded no longer saves a thin strip.
-- Straightening keeps the crop you already chose, and resetting a crop also resets its ratio.
-- Fine-tuning the perspective of a cropped photo keeps your framing, and a perspective you reset stays reset.
-- Turning a photo twice in a row keeps the crop in the right place.
-- Keyboard shortcuts keep working after you switch filters or remove the last photo in the list.
-- Plugging a drive back in and choosing **Find them** reloads the photo.
-- Upgrading from 0.1 no longer adds an empty user when a user name contains spaces.
-- Starting a new preference slot no longer fails when the app is in Chinese and Windows is in English.
-- Closing the app just as an export finishes no longer shows an error.
+- JPG and HEIC photos now open exactly as they are, with every slider at 0. Before, the app adjusted them automatically, which could wash out sunsets and mist.
+- Want an automatic adjustment? Click **Auto** next to **Light**. You can undo it or carry on from there.
+- RAW files work as before. Photos you already edited or exported keep their look.
 
 ### Install
 
-1. Download `AttunePhoto-0.2.1-win-x64-setup.exe` below and run it.
+1. Download `AttunePhoto-0.2.2-win-x64-setup.exe` below and run it.
 2. Windows may show a blue "Windows protected your PC" screen, because the app is not code-signed yet. Click **More info → Run anyway**.
 3. Upgrading? Quit Attune Photo first, then install over the old version. Your projects and learned preferences are kept.
 
