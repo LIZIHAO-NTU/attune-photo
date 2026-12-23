@@ -26,6 +26,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - The default "Faithful" look restores what you saw. It is not a filter, and what it changed is shown on the sliders, so you can carry on from there.
 - 14 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
 - RAW files leave the most room for editing. JPG and HEIC photos open unchanged and can be edited too, but AI denoise, lens correction and learning your editing taste are RAW only for now.
+- The focus so far is landscapes and everyday photos. **Portrait features are not available yet** (such as blemish removal, people masks and closed-eye checks); they are planned for the future.
 
 <img src="assets/screenshots/compare.en.jpg" alt="Side-by-side compare: straight from the camera on the left, the Vivid Landscape style on the right">
 
