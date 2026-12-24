@@ -1,22 +1,18 @@
 <!-- zh
-- 导出时内存不够或原片暂时读不到，会自动重试；还不行可以点「重新导出」，只补没成功的那几张。
-- 修图页点开照片会自动变清楚，不用先放大；前后几张和刚同步过的照片，点开就是调好的颜色。
-- 同步调整时可以勾选「连同降噪」，也包括 AI 降噪。
-- 选片时点照片看大图，点圆圈才是选中；「对比这一组」显示整张照片。
-- 高分屏上，选文件夹的窗口不再发糊。
-- 修好了放大后马上调色，画面可能一直模糊的问题。
+- 新增「场景」风格：日照金山、朝霞晚霞、雪境、星河、森林、春樱、海盐、朱墙。
+- 新增「节日」风格：白天用的圣诞红绿，晚上用的圣诞暖灯。
+- 这两组在「修图」的风格列表下面，默认收起，点一下展开。
+- 以前用分享码导入过同名风格的，继续用你自己那份，调好的照片不会变。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
 ### New and improved
 
-- Exports that run out of memory, or can't read a photo for a moment, are retried automatically. If some still fail, one click exports just those.
-- Photos in Edit sharpen by themselves, without zooming in first. Nearby and just-synced photos open with their final colors.
-- Syncing adjustments can now include noise reduction, including AI denoise.
-- In Cull, click a photo to view it large and click the circle to select it. Comparing a group now shows whole photos.
-- The folder picker is no longer blurry on high-DPI screens.
-- Fixed a photo sometimes staying blurry when you adjusted it right after zooming in.
+- New Scenes styles: Alpenglow, Sunrise & Sunset, Snowfield, Starry Sky, Forest, Cherry Blossom, Sea Salt and Vermilion Walls.
+- New Holidays styles: Christmas Red & Green for daytime, and Christmas Lights for the evening.
+- Both groups sit below the other styles in Edit. They start collapsed; click to open them.
+- If you imported a style with the same name from a share code, yours is still used, and photos you already edited don't change.
 
 ### Install
 
