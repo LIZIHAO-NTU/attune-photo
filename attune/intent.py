@@ -28,6 +28,7 @@ _LIMIT = {"exposure": 2.0, "temp": 1.0, "tint": 1.0, "contrast": 1.0, "saturatio
 # 在开发者 120 对真实修图上扫过：0.7 时只有 27% 比照搬参数更接近真实修图，0.2 / 0 时约 43%（见待办文档）
 # 同场景 120 对再测：拉齐越多越差（0 → 53%，1.0 → 23%），所以实验选项只搬变化量。
 W_ABS = {"L": 0.0, "a": 0.0, "b": 0.0, "contrast": 0.0, "chroma": 0.0}
+DENOISE = ("denoise", "denoise_color", "ai_denoise")
 _SCALE = {"L": 1.0, "a": 1.0, "b": 1.0, "contrast": 1.0, "chroma": 1.0}
 
 
@@ -120,12 +121,14 @@ class SyncJob(Job):
     """从发起同步时的版本读取调整，完成后只写回这个版本。"""
 
     def __init__(self, app, pid: str, src: int, targets: list[int], adapt: bool = False,
-                 version: str | None = None, masks: bool = False, heal: bool = False):
+                 version: str | None = None, masks: bool = False, heal: bool = False,
+                 denoise: bool = False):
         """adapt=False（默认）：照搬参数。在开发者 240 对真实修图上，照搬最接近本人的修法；
         按意图适配是实验选项（见待办文档里的评测）。"""
         from .server import job_app
         self.app, self.pid, self.src, self.adapt = job_app(app), pid, int(src), adapt
         self.heal = heal            # 连同去污点：灰尘总在传感器的同一处，来源在每张上重新找
+        self.denoise = denoise      # 连同降噪；不勾就每张保留自己的
         self.masks = masks          # 连同蒙版：天空、主体这类选区会在每张照片上重新识别
         self.targets = [int(t) for t in targets if int(t) != int(src)]
         rec = app.projects.get(pid)
@@ -161,6 +164,10 @@ class SyncJob(Job):
                     raise ValueError(t("同步时使用的调色版本已删除，未写入调整")) from None
                 for sid, ed in out.items():
                     old = edits.get(str(sid)) or {}
+                    if not self.denoise:
+                        own = old.get("tweak") or {}
+                        ed["tweak"] = {**{k: v for k, v in ed["tweak"].items() if k not in DENOISE},
+                                       **{k: own[k] for k in DENOISE if k in own}}
                     if old.get("crop"):                     # 裁剪是每张自己的，不跟着同步
                         ed = dict(ed, crop=old["crop"])
                     ms = e.get("masks") if self.masks else old.get("masks")
@@ -174,14 +181,41 @@ class SyncJob(Job):
             app.projects.update(self.pid, write_edits)
             app.profile.log("sync", project=self.pid, src=self.src, n=len(out), said=self.state["said"])
             # 写了什么也告诉页面：正开着其中一张在改的话，自动保存可能刚好把同步的盖掉，页面要能补回来
-            self.state.update(stage=source("完成"), wrote={str(i): {k: ed[k] for k in ("style", "strength", "tweak")}
-                                                         for i, ed in out.items()})
+            self.state["wrote"] = {str(i): {k: ed[k] for k in ("style", "strength", "tweak")} for i, ed in out.items()}
+            if self.denoise and tweak.get("ai_denoise"):
+                self._denoise_all(list(out))
+            self.state.update(stage=source("完成"), done=len(out), total=len(out), part=0)
         except Cancelled:                                # 全部算完才一次写回，中途取消等于没同步过
             self.state.update(stage=source("已取消"))
         except Exception as ex:
             from . import feedback
             feedback.note(ex, "sync")
             self.state.update(stage=source("出错"), error=str(ex))
+
+    def _denoise_all(self, ids):
+        """调整已经写好，再把每张的 AI 降噪算出来，打开就能看到。中途取消只是不再算，剩下的导出时会算。"""
+        from . import ai_denoise as A
+        from . import feedback
+        states = {i: self.app.ai_state(i) for i in ids}
+        todo = [i for i in ids if states[i]["supported"] and not states[i]["done"]]
+        self.state.update(ai_ids=todo, ai_left=len(todo), ai_no=sum(not states[i]["supported"] for i in ids))
+        if not todo or not A.ready():
+            return
+        self.state.update(stage=source("AI 降噪"), done=0, total=len(todo))
+        try:
+            with self.heavy():
+                for k, i in enumerate(todo):
+                    self.tick(done=k, part=0)
+                    try:
+                        A.compute(self.app._shot_files(i)["raw"], lambda d, n: self.state.update(part=d / n),
+                                  lambda: self.cancelled)
+                        self.state["ai_left"] -= 1
+                    except Cancelled:
+                        raise
+                    except Exception as ex:              # 一张算不了（原片读不到、磁盘满），别的接着算
+                        feedback.note(ex, "sync ai")
+        except Cancelled:
+            pass
 
 
 def explain(a_before: np.ndarray, a_ops: dict) -> list[str]:

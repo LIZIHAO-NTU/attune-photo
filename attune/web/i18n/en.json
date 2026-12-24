@@ -1,4 +1,8 @@
 {
+  "不勾选时，每张保留自己的降噪。AI 降噪要给每张各算一次，张数多时要等一会儿": "If unticked, each photo keeps its own noise reduction. AI denoise runs once per photo, so many photos take a while.",
+  "连同降噪（包括 AI 降噪）": "Include noise reduction (and AI denoise)",
+  "{n} 张的 AI 降噪还没算，导出时会自动算好。": "AI denoise is still pending for {n} photo[s:n]. It will run on export.",
+  "{n} 张不支持 AI 降噪（JPG 或特殊排列的 RAW），画面不会变。": "{n} photo[s:n] can’t use AI denoise (JPG or unusual RAW layout) and will look the same.",
   "看大图：{name}": "View large: {name}",
   "看大图": "View large",
   "选中 / 取消（空格）": "Select / deselect (Space)",

@@ -510,6 +510,19 @@ function cases() {
       r.reply({job: 's'}); await pending;
       assert.deepEqual([r.body.masks, r.body.adapt], [false, true]);
     },
+    async sync_denoise_keeps_edits_made_while_computing() {
+      await edit(); setT('ai_denoise', .7); msTick(2); $('#ldn').checked = true;
+      const start = lookSync(); take(saveUrl).reply({ok: true}); await tick();
+      const r = take('/api/sync'); assert.equal(r.body.denoise, true); r.reply({job: 's'}); await start;
+      const wrote = {2: {style: '本色', strength: 1, tweak: {ai_denoise: .7}}};
+      take('/api/import/status?job=s').reply({status: 'running', stage: 'AI 降噪', done: 0, total: 1, wrote}); await tick();
+      const fresh = project(); fresh.edits[2] = wrote[2];
+      take('/api/project?id=A').reply(fresh); await tick();
+      assert.equal(P.edits[2].tweak.ai_denoise, .7, '还在算的时候，调整就应该收进来');
+      closeM(); await lookOpen(2); setT('contrast', .1);
+      const body = await saved(() => edSave(true));
+      assert.deepEqual([body.tweak.ai_denoise, body.tweak.contrast], [.7, .1]);
+    },
     async sync_close_same_project() {
       await edit(); setT('exposure', .5); msTick(2);
       const start = lookSync(); take(saveUrl).reply({ok: true}); await tick();

@@ -384,7 +384,7 @@ const stopBtn=(job,s={})=>`<button class="stop" ${s.cancelling?'disabled':''} on
 function jobStop(job,b){b.disabled=true;b.textContent=t("正在取消…");api('/api/job/cancel',{job})}
 // 每次轮询只改文字和进度条，不重画按钮：重画会让正按下的那一下点不上
 function progM(job,title,s,note='',bg=false){const k=`#mb [data-job="${job}"]`;
- const line=`${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}`,pct=s.total?Math.min(100,100*s.done/s.total):0;
+ const line=`${esc(s.stage_label||t(s.stage))}${s.total?t("：{done} / {total}",{done:s.done,total:s.total}):''}`,pct=s.total?Math.min(100,100*(s.done+(s.part||0))/s.total):0;
  if(!$(k))renderM(`<div class="dlg" data-job="${job}"><h2>${title}</h2><p class="pgl"></p><div class="bar"><i style="width:0"></i></div>${note?`<p class="mut small">${note}</p>`:''}<div class="mfoot">${bg?`<button class="ghost" onclick="closeM()">${t("放到后台")}</button>`:''}${stopBtn(job,s)}</div></div>`,'.mfoot button');
  const box=$(k);if(!box)return;box.querySelector('.pgl').innerHTML=line;box.querySelector('.bar i').style.width=pct+'%';
  const b=box.querySelector('.stop');b.disabled=!!s.cancelling;b.textContent=stopIn(s)}
@@ -980,7 +980,23 @@ function zoomAt(f,mx,my){if(!Z.W)return;const lo=fitS()*.5,hi=Math.max(fitS()*1.
  const s=Math.max(lo,Math.min(hi,Z.s*f));Z.x=mx-(mx-Z.x)*s/Z.s;Z.y=my-(my-Z.y)*s/Z.s;Z.s=s;Z.fit=false;Z.cb=null;applyZ();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,250)}
 function zoom100(mx,my){if(!Z.W)return;const r=$('#stage').getBoundingClientRect();if(mx===undefined){mx=r.width/2;my=r.height/2}
  const go=()=>zoomAt((Z.nat/Z.W)/Z.s,mx,my);if(Z.hi)go();else{go();loadHi(go)}}
-function maybeHi(){if(E&&Z.W&&!Z.hi&&Z.s*Z.W>Z.nat*1.1)loadHi()}
+// 先用 1400 的图很快显示出来，屏幕上放得下更多像素（按屏幕缩放算）就自动换成 2780 的；放大，或者裁得很小时才要原尺寸
+const MID=2780;
+function maybeHi(){if(!E||!Z.W||Z.hi)return;const k=Z.s*Z.W*(window.devicePixelRatio||1)/Z.nat;
+ if(!Z.fit){if(k>1.1)loadHi()}else if(k>1.05&&!Z.mid)loadMid();else if(k>1.25)loadHi()}
+// 停在这张上了：把原尺寸的也先取好，放大时直接就是清晰的。排在下一张的预读后面；一动滑块、一翻页就不等它了
+let PRE=null,WARMB=0;
+function preDrop(){clearTimeout(Z.p);if(PRE){PRE.im.onload=PRE.im.onerror=null;PRE.im.src='';PRE=null}}
+function preHi(k=0){clearTimeout(Z.p);const id=E.id;Z.p=setTimeout(()=>{if(!E||E.id!==id||PAGE!=='edit'||Z.hi||Z.hiBusy||TURN||E.tool==='crop')return;
+ if(LD.busy||Z.midB||WARMB)return k<60&&preHi(k+1);
+ const u=edURL(true);if(hiGet(u)||PRE?.u===u)return;preDrop();const im=new Image(),p=PRE={u,im},end=()=>{if(PRE===p)PRE=null};
+ im.onload=()=>{end();if(E&&E.id===id)hiKeep(u,im)};im.onerror=end;im.src=u},k?500:1200)}
+function loadMid(){if(Z.midB===E.id)return;const id=Z.midB=E.id,u=edURL(MID),gk=geoK(),im=new Image(),end=()=>{if(Z.midB===id)Z.midB=0};
+ im.onload=()=>{end();if(!E||E.id!==id||PAGE!=='edit'||!$('#eimg')||Z.hi)return;
+  // 等的时候又调过：这张是旧的，等画面定下来再取
+  if(u!==edURL(MID)||TURN||LD.busy||Z.k!==gk||gk!==geoK()){clearTimeout(Z.t);Z.t=setTimeout(maybeHi,300);return}
+  Z.mid=true;Z.midK=gk;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(MID);applyZ();maybeHi();preHi()};
+ im.onerror=end;im.src=u}
 // 等原尺寸图时又缩放、拖动过，就按最后那次的来（Z.cb），不跳回去
 // 放大时看过的几张清晰画面先留着：开关降噪、撤销以后回到看过的样子，直接换上，不用再从模糊等到清晰
 const HI=[],hiGet=u=>HI.find(x=>x[0]===u)?.[1];
@@ -988,13 +1004,13 @@ function noAi(){const o=Object.assign({},E.t);delete o.ai_denoise;return edURL(t
 function hiKeep(u,im){const i=HI.findIndex(x=>x[0]===u);if(i>=0)HI.splice(i,1);HI.push([u,im]);if(HI.length>3){const off=noAi();HI.splice(HI.findIndex(x=>x[0]!==off),1)}}
 // 开着 AI 降噪放大看：趁空闲把没降噪的那张也准备好，取消时马上换回去
 function hiWarm(){const id=E.id;if(!E.t.ai_denoise)return;clearTimeout(LD.w);LD.w=setTimeout(()=>{if(!E||E.id!==id||!Z.hi||!E.t.ai_denoise||LD.busy||Z.hiBusy)return;const u=noAi();if(hiGet(u))return;const im=new Image();im.onload=()=>{if(E&&E.id===id)hiKeep(u,im)};im.src=u},500)}
-function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy===E.id)return;const id=Z.hiBusy=E.id,key=snap()+E.tool,gk=geoK(),u=edURL(true),im=new Image();$('#busy').classList.add('on');
+function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy===E.id)return;const id=Z.hiBusy=E.id,key=snap()+E.tool,gk=geoK(),u=edURL(true),had=hiGet(u),pre=!had&&PRE?.u===u,im=had||(pre?PRE.im:new Image());if(pre)PRE=null;if(!had)$('#busy').classList.add('on');
  const end=()=>{if(Z.hiBusy===id){Z.hiBusy=0;$('#busy')?.classList.remove('on')}};
  im.onload=()=>{end();if(!E||E.id!==id||snap()+E.tool!==key||TURN||gk!==geoK()||!$('#eimg'))return;
   // 等的时候自动补光算好了：这张是旧的，重新取
   if(u!==edURL(true))return loadHi();
   hiKeep(u,im);hiWarm();Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);const f=Z.cb;Z.cb=null;applyZ();f&&f()};
- im.onerror=end;im.src=u}
+ im.onerror=end;if(had)im.onload();else if(!pre)im.src=u}
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
  if(E.tool==='mask'&&maskDown(e)||E.tool==='heal'&&healDown(e))return;
  if(E.pick&&E.tool!=='crop'){e.preventDefault();return wbAt(e)}
@@ -1008,11 +1024,11 @@ addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE===
 // 预览的大小由哪张、转了几次、怎么裁决定：对不上就是旧的预览，不能拿来算裁剪框
 const geoK=()=>E.id+rv(E.id)+geoQ();
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
-function edURL(hi,ops=E.t){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(AIV[E.id]?'&av='+AIV[E.id]:'')+(MDV?'&mv='+MDV:'')+(Object.keys(ops).length?'&t='+enc(JSON.stringify(ops)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+(E.au&&E.au.fill?'&fl=1':'')+geoQ()+`&nw=1&w=${hi?'full':1400}`}
-function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+rv(E.id)+geoQ()}
+function edURL(hi,ops=E.t){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(AIV[E.id]?'&av='+AIV[E.id]:'')+(MDV?'&mv='+MDV:'')+(Object.keys(ops).length?'&t='+enc(JSON.stringify(ops)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&hi!==true?'&v=dust':'')+(E.smv&&hi!==true?'&v=sharp':'')+(E.au&&E.au.fill?'&fl=1':'')+geoQ()+`&nw=1&w=${hi===true?'full':hi||1400}`}
+function origURL(hi){return `/orig/${E.id}?w=${hi===true?'full':hi||1400}`+rv(E.id)+geoQ()}
 // live：正在拖滑块，先要小一点的画面，跟得上手；手一停（60 毫秒没有新的数值）就换回清晰的。放大看细节时一直用清晰的
 const LD={busy:0,pend:0,live:false,t:0};
-function edLoad(refit,live){if(!E)return;clearTimeout(LD.t);LD.live=!!live&&!refit&&Z.fit&&!TURN&&E.tool!=='crop';if(LD.swap){LD.swap.onload=LD.swap.onerror=null;LD.swap=null;LD.busy=0}if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
+function edLoad(refit,live){if(!E)return;clearTimeout(LD.t);preDrop();LD.live=!!live&&!refit&&Z.fit&&!TURN&&E.tool!=='crop';if(LD.swap){LD.swap.onload=LD.swap.onerror=null;LD.swap=null;LD.busy=0}if(LD.busy){LD.pend=Math.max(LD.pend,refit?2:1);return}
  LD.busy=1;$('#busy')&&$('#busy').classList.add('on');
  if((E.m.length||E.d.length)&&draftOf(E)!==E.mj)maskSync().then(()=>edFetch(refit));else edFetch(refit)}
 // 已经在看清晰的画面：新的清晰画面好了再换，中间不退回模糊的。等的时候又改了别的，就不等它了
@@ -1021,8 +1037,10 @@ function edSwap(u){const id=E.id,gk=geoK(),old=hiGet(u),im=old||new Image(),end=
  if(old)return show();LD.swap=im;im.onload=show;im.onerror=()=>{end();if(E&&E.id===id)edLoad(false)};im.src=u}
 function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const sharp=LD.sharp;LD.sharp=false;
  if(!refit&&Z.hi&&!Z.fit&&!TURN&&E.tool!=='crop'&&!E.smv&&Z.k===geoK()){const u=edURL(true);if(sharp||hiGet(u))return edSwap(u)}
- const id=E.id,live=LD.live&&!refit,u=edURL(false)+(live?'&live=1':''),im=new Image(),gk=geoK();
- const next=()=>{LD.busy=0;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r,LD.live)}else if(live){clearTimeout(LD.t);LD.t=setTimeout(()=>{if(E&&E.id===id&&!LD.busy)edLoad(false)},60)}};
+ const id=E.id,live=LD.live&&!refit,gk=geoK(),mid=!refit&&!live&&!TURN&&E.tool!=='crop'&&Z.midK===gk&&Z.k===gk,u=edURL(mid&&MID)+(live?'&live=1':''),im=new Image();
+ // 又动了滑块就不等这张了，见 edLoad
+ if(mid)LD.swap=im;
+ const next=()=>{LD.busy=0;if(LD.swap===im)LD.swap=null;$('#busy')&&$('#busy').classList.remove('on');if(LD.pend){const r=LD.pend===2;LD.pend=0;edLoad(r,LD.live)}else if(live){clearTimeout(LD.t);LD.t=setTimeout(()=>{if(E&&E.id===id&&!LD.busy)edLoad(false)},60)}};
  im.onload=async()=>{
   // 正在转：等动画走完、新图解码好再换上，中间不留空；后面还有没转完的，这张就不用了
   if(TURN){if(TURN.id===id){await turnRest();await im.decode().catch(()=>{})}if(TURN&&E&&(TURN.left||gk!==geoK()))return next()}
@@ -1031,7 +1049,7 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const sharp=LD.shar
    if(refit||turned||!Z.W||Z.k!==gk||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;Z.k=gk;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}const oi=$('#oimg');if(turned){oi.style.visibility='hidden';oi.addEventListener('load',()=>{if(E&&E.id===id)oi.style.visibility=''},{once:true})}oi.src=origURL(false);zoomFit()}
    if(E.tool==='crop'&&!E.cz&&gk===geoK()){cropReady();edPanel()}
-   ei.src=u;autoLoad(id);Z.nat=live?Z.W:im.naturalWidth;Z.hi=false;setTimeout(()=>{if(E&&E.id===id&&PAGE==='edit')peopleAsk(id);warmNext(id)},700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,600)}
+   ei.src=u;autoLoad(id);Z.nat=live?Z.W:im.naturalWidth;Z.hi=false;Z.mid=mid;if(refit)Z.midK='';setTimeout(()=>{if(E&&E.id===id&&PAGE==='edit')peopleAsk(id);warmNext(id)},700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,Z.fit?300:600);if(!live)preHi()}
   next()};
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
   let r={};try{r=await (await fetch(u)).json()}catch{}
@@ -1242,8 +1260,8 @@ async function aiRun(){const id=E.id,k=AIK,current=modalCurrent();
  closeM();if(!E||E.id!==id)return;
  OPS().ai_denoise=k;commit();edPanel();LD.sharp=true;changed();toast(t("AI 降噪已开启。"))}
 // 看完一张，趁空闲把胶片条里下一张（按你翻的方向）的 RAW 先解出来；只这一张，换页或离开就不再做
-function warmNext(id,k=0){if(!E||E.id!==id||PAGE!=='edit')return;if(LD.busy){if(k<20)setTimeout(()=>warmNext(id,k+1),500);return}const L=lookList(),i=L.findIndex(x=>x.id===id),n=L[i+(E.dir||1)];
- if(n&&!WARM.has(n.id)){WARM.add(n.id);fetch('/look/'+n.id+'?v=warm&w=1400').catch(()=>{})}}
+function warmNext(id,k=0){if(!E||E.id!==id||PAGE!=='edit')return;if(LD.busy||Z.midB===id){if(k<20)setTimeout(()=>warmNext(id,k+1),500);return}const L=lookList(),i=L.findIndex(x=>x.id===id),n=L[i+(E.dir||1)];
+ if(n&&!WARM.has(n.id)){WARM.add(n.id);WARMB++;fetch('/look/'+n.id+'?v=warm&w=1400').then(()=>{if(E&&E.id===id&&Z.midK)return fetch('/look/'+n.id+'?v=warm&w='+MID)}).catch(()=>{}).finally(()=>WARMB--)}}
 const WARM=new Set();
 function aiOff(){delete OPS().ai_denoise;commit();closeM();edPanel();LD.sharp=true;changed()}
 function aiCancel(b){if(b){b.disabled=true;b.textContent=t("正在取消…")}if(AIJOB)api('/api/job/cancel',{job:AIJOB}).then(r=>{if(r.error&&b){b.disabled=false;b.textContent=t("取消")}})}
@@ -1368,7 +1386,7 @@ function tonePanel(){const others=syncIds().length;
  +sec('效果',t("效果"),rows('效果'))
  +sec('同步',t("同步"),`<div class="syncb"><button onclick="lookSync()" ${others?'':'disabled'} title="${t("把这张的风格、强度和所有滑块同步到勾选的照片（裁剪不同步）")}">${others?t("同步到勾选的 {others} 张",{others}):t("在下方勾选要同步的照片")}</button>
   <button onclick="clipOpen()" title="${keyNames('Ctrl+Shift+C')}">${t("复制调整")}</button> <button onclick="clipPaste()" title="${keyNames('Ctrl+Shift+V')}">${t("粘贴")}</button></div>
-  <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad" ${E.so.lad?'checked':''} onchange="E.so.lad=this.checked"> ${t("按每张适配（实验）")}</label></p>${E.m.length?`<p><label class="mut small" title="${t("天空、主体等会在每张照片上重新识别；画笔和渐变按同样的位置复制")}"><input type="checkbox" id="lmk" ${E.so.lmk?'checked':''} onchange="E.so.lmk=this.checked"> ${t("连同蒙版（{n} 个）",{n:E.m.length})}</label></p>`:''}${E.d.length?`<p><label class="mut small" title="${t("污点位置一样，干净的来源在每张照片上重新找")}"><input type="checkbox" id="lhl" ${E.so.lhl?'checked':''} onchange="E.so.lhl=this.checked"> ${t("连同去污点（{n} 处）",{n:E.d.length})}</label></p>`:''}`,QH('sync')+(lookList().length>1?`<button class="hend" onclick="event.stopPropagation();msAll(${!others})">${others?t("清除"):t("全选")}</button>`:''))}
+  <p><label class="mut small" title="${t("实验功能：按每张照片自己的亮度和颜色重新计算调整量")}"><input type="checkbox" id="lad" ${E.so.lad?'checked':''} onchange="E.so.lad=this.checked"> ${t("按每张适配（实验）")}</label></p><p><label class="mut small" title="${t("不勾选时，每张保留自己的降噪。AI 降噪要给每张各算一次，张数多时要等一会儿")}"><input type="checkbox" id="ldn" ${localStorage.getItem('sync_dn')==='1'?'checked':''} onchange="localStorage.setItem('sync_dn',this.checked?'1':'0')"> ${t("连同降噪（包括 AI 降噪）")}</label></p>${E.m.length?`<p><label class="mut small" title="${t("天空、主体等会在每张照片上重新识别；画笔和渐变按同样的位置复制")}"><input type="checkbox" id="lmk" ${E.so.lmk?'checked':''} onchange="E.so.lmk=this.checked"> ${t("连同蒙版（{n} 个）",{n:E.m.length})}</label></p>`:''}${E.d.length?`<p><label class="mut small" title="${t("污点位置一样，干净的来源在每张照片上重新找")}"><input type="checkbox" id="lhl" ${E.so.lhl?'checked':''} onchange="E.so.lhl=this.checked"> ${t("连同去污点（{n} 处）",{n:E.d.length})}</label></p>`:''}`,QH('sync')+(lookList().length>1?`<button class="hend" onclick="event.stopPropagation();msAll(${!others})">${others?t("清除"):t("全选")}</button>`:''))}
 function toneSections(){return sec('明暗',t("明暗"),rows('明暗'),autoBtn())
  +sec('白平衡与色彩',t("白平衡与色彩"),rows('白平衡与色彩'),(E.tool==='mask'?'':`<button id="wbp" class="hico${E.pick?' on':''}" ${pressed(!!E.pick)} aria-label="${t("白平衡吸管")}" title="${t("白平衡吸管：点一下，再点照片里本该是白色或灰色的地方（白墙、灰色路面、云）")}" onclick="event.stopPropagation();wbPick(event.detail===0)">${ICON.drop}</button>`)+QH('wb'))
  +sec('曲线',t("曲线"),`<div class="seg" style="margin-bottom:6px">${[['curve',t("亮度")],['curve_r',t("红")],['curve_g',t("绿")],['curve_b',t("蓝")]].map(([k,label])=>`<button class="${CCH===k?'on':''}" ${pressed(CCH===k)} aria-label="${t("{label}曲线",{label})}" onclick="CCH='${k}';edPanel()">${label}${OPS()[k]?' ·':''}</button>`).join('')}</div>
@@ -1638,29 +1656,33 @@ async function lookTweak(){const v=$('#ltw').value.trim();if(!v)return;const cur
  for(const k of new Set([...Object.keys(sent),...Object.keys(r.ops)]))if(JSON.stringify(sent[k])!==JSON.stringify(r.ops[k])&&JSON.stringify(sent[k])===JSON.stringify(E.t[k])){if(r.ops[k]===undefined)delete E.t[k];else E.t[k]=r.ops[k]}
  E.tw='';E.said=E.said.concat(r.understood);E.unk=r.unknown;commit();edPanel();changed()}
 async function lookSync(){const back=dialogOpener(),tg=syncIds();if(!tg.length)return;
- const masks=!!($('#lmk')&&$('#lmk').checked),heal=!!($('#lhl')&&$('#lhl').checked),adapt=!!($('#lad')&&$('#lad').checked),project=P.id,src=E.id,version=P.active_version,edit=editCurrent(),m=MODAL;
+ const masks=!!($('#lmk')&&$('#lmk').checked),heal=!!($('#lhl')&&$('#lhl').checked),adapt=!!($('#lad')&&$('#lad').checked),denoise=!!($('#ldn')&&$('#ldn').checked),ai=denoise&&!!E.t.ai_denoise,project=P.id,src=E.id,version=P.active_version,edit=editCurrent(),m=MODAL;
  if(!(await edSave(true))||!edit()||E.dirty||MODAL!==m)return;
  showM(`<h2>${t("同步中…")}</h2>`,null,back);
  const current=modalCurrent(),same=()=>P&&P.id===project&&P.active_version===version;
- const r=await api('/api/sync',{project,src,targets:tg,adapt,masks,heal,version});
+ const r=await api('/api/sync',{project,src,targets:tg,adapt,masks,heal,denoise,version});
  if(r.error)return current()?modal(`<p>${esc(r.error)}</p>`):toast(r.error);
  // 窗口关了同步还在继续，做完要把结果收进来：不然再改那几张时，会用旧的盖掉刚同步的
  const take=(p,s)=>{Object.assign(P,p);if(PAGE!=='edit'||!E||E.id===src||!s.wrote?.[E.id])return;
   if(!E.dirty&&E.tool!=='crop'&&snap()===E.hist[0])return lookOpen(E.id,true);
   const from=P.edits[src]||{};rebase({...P.edits[E.id],...s.wrote[E.id],...(masks?{masks:from.masks}:{}),...(heal?{heal:(from.heal||[]).map(({dx,dy,...x})=>x)}:{})})};
- const late=(p,s)=>{if(p.error||!same()||p.active_version!==version)return;take(p,s);if(PAGE==='export'&&!dialog){xGrid();xSide()}toast(t("同步好了"))};
+ // AI 降噪要算一阵子，调整在那之前就写好了：先收进来，这期间改别的照片不会盖掉。算好以后再把正开着的那张换成降噪后的
+ let took=false;const early=async s=>{if(took||!s.wrote)return;const p=await api('/api/project?id='+encodeURIComponent(project));if(p.error||took||!same()||p.active_version!==version)return;took=true;take(p,s)};
+ const fresh=s=>{for(const id of s.ai_ids||[]){delete AIS[id];AIV[id]=(AIV[id]||0)+1;if(PAGE==='edit'&&E&&E.id===id){edPanel();LD.sharp=true;edLoad(false)}}};
+ const late=(p,s)=>{if(p.error||!same()||p.active_version!==version)return;if(!took)take(p,s);fresh(s);if(PAGE==='export'&&!dialog){xGrid();xSide()}toast(t("同步好了"))};
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
-  if(!current()){if(jobStatus(s)==='running')return setTimeout(poll,600);
+  if(!current()){if(jobStatus(s)==='running'){await early(s);return setTimeout(poll,600)}
    if(!same()||jobStatus(s)==='cancelled')return;if(jobStatus(s)==='error')return toast(t("没有完成：{error}",{error:s.error}));
    return late(await api('/api/project?id='+encodeURIComponent(project)),s)}
   const said=s.said&&s.said.length?`<p>${t("我理解你想要：")}<b>${esc(s.said.join(t("、")))}</b></p>`:'';
   if(jobStatus(s)==='done'){const p=await api('/api/project?id='+encodeURIComponent(project));if(!current())return late(p,s);
    if(p.error)return modal(`<p>${t("同步完成，刷新项目失败。{error}",{error:esc(p.error)})}</p>`);
    if(p.active_version!==version)return modal(`<p>${t("同步完成，当前调色版本已变更，请重新打开项目查看结果。")}</p>`);
-   take(p,s);renderM(`<h2>${t("同步好了")}</h2>${said}<p>${t("{done} 张已同步（裁剪不同步，每张保留自己的）。每张都可以再单独微调。",{done:s.done})}</p><p><button onclick="closeM()">${t("好")}</button></p>`);return}
+   if(!took)take(p,s);fresh(s);renderM(`<h2>${t("同步好了")}</h2>${said}<p>${t("{done} 张已同步（裁剪不同步，每张保留自己的）。每张都可以再单独微调。",{done:s.done})}</p>${s.ai_left?`<p>${t("{n} 张的 AI 降噪还没算，导出时会自动算好。",{n:s.ai_left})}</p>`:''}${s.ai_no?`<p class="mut">${t("{n} 张不支持 AI 降噪（JPG 或特殊排列的 RAW），画面不会变。",{n:s.ai_no})}</p>`:''}<p><button onclick="closeM()">${t("好")}</button></p>`);return}
   if(jobStatus(s)==='error'){renderM(`<h2>${t("没有完成")}</h2><p>${esc(s.error)}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="closeM()">${t("知道了")}</button></p>`);return}
   if(jobStatus(s)==='cancelled'){closeM();return toast(t("已取消，没有同步任何照片。"))}
-  progM(r.job,t("同步中…"),s);setTimeout(poll,600)};poll()}
+  await early(s);if(!current())return setTimeout(poll,600);
+  progM(r.job,t("同步中…"),s,'',ai);setTimeout(poll,600)};poll()}
 // ---- 看原片、左右对比 ----
 function hold(on){if(!E||on&&E.tool==='crop')return;const st=$('#stage');if(!st)return;st.classList.toggle('hold',on);$('#bhold').classList.toggle('on',on)}
 function cmpToggle(){if(!E||E.tool==='crop')return;E.cmp=E.cmp==='split'?'single':'split';edBar();splitPos()}

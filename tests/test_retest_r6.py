@@ -204,7 +204,7 @@ def test_sync_versions_restart_learning_and_xmp():
         pid = app.projects.create([1, 2, 3])["id"]
         tweak = dict(fill=-1.7, denoise_color=-.3, exposure=-.15)
         _api(app, "/api/look/choose", dict(project=pid, shot=2, style="本色", tweak=tweak))
-        sync = SyncJob(app, pid, 2, [3])
+        sync = SyncJob(app, pid, 2, [3], denoise=True)
         sync._run()
         assert not sync.state["error"]
         rec = app.projects.update(pid, lambda r: versions.create(r, "复制", copy_from="v1"))

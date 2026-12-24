@@ -117,6 +117,7 @@ def _safe_name(name: str) -> str:
 
 
 LIVE_SIZE = 1000            # 正在拖滑块时的画面长边：小一点才跟得上手，手一停就换回清晰的
+MID_CACHE_PX = 8_000_000       # 修图页自动换上的清晰图（长边 2780）
 MASK_CACHE_PX = 3_000_000      # 只缓存预览大小的蒙版结果
 
 
@@ -199,7 +200,7 @@ class App:
         from . import ai_denoise
         ai_denoise.use(cfg.data)
         self._mask_big = None
-        self._style_cache = None
+        self._style_cache = self._style_mid = None
         self._finder = self._full_style = None
         from .people import People
         self.people = People(cfg.data)
@@ -911,6 +912,9 @@ class App:
         if not cache:
             return x
         with _CACHE_LOCK:
+            if x.nbytes > 1e8:                       # 原尺寸的一张两百多 MB，只留最后一张，别把前后几张的预览挤掉
+                for k in [k for k, v in self._base_cache.items() if v.nbytes > 1e8]:
+                    del self._base_cache[k]
             self._base_cache[key] = x
             _trim(self._base_cache, 12, lambda v: v.nbytes)
         return auto if auto_only else x
@@ -1333,7 +1337,13 @@ class App:
         st = self.find_style(style, sid) if style and style != "本色" else None
         key = (sid, size, json.dumps(crop, sort_keys=True), json.dumps(masks, sort_keys=True), id(self.finder),
                style, None if st is None else (protect and self.people.ready(), st.to_json(), None if st.lut is None else hash(st.lut.tobytes())), float(strength))
-        small = full.shape[0] * full.shape[1] <= MASK_CACHE_PX
+        px = full.shape[0] * full.shape[1]
+        small = px <= MASK_CACHE_PX
+        if not small and px <= MID_CACHE_PX:            # 自动换上的清晰图单独留一份，不和拖滑块的小图互相顶掉
+            with _CACHE_LOCK:
+                hit = self._style_mid
+            if hit is not None and hit[0] == key and hit[1] is full:
+                return hit[2]
         if small:
             with _CACHE_LOCK:
                 hit = self._style_cache
@@ -1361,6 +1371,9 @@ class App:
         if small:                   # 放大到 100% 的大图不留：一份就上百 MB
             with _CACHE_LOCK:
                 self._style_cache = (key, full, x)
+        elif px <= MID_CACHE_PX:
+            with _CACHE_LOCK:
+                self._style_mid = (key, full, x)
         return x
 
     def wb_pick(self, sid: int, style: str, strength: float, crop: dict | None, x: float, y: float,
@@ -1563,7 +1576,7 @@ class App:
         from .masks import forget
         forget()                               # 天空、人物的选区要用新的办法重新找
         with _CACHE_LOCK:                      # 有没有保护人物，画面不一样
-            self._style_cache = self._full_style = self._mask_big = None
+            self._style_cache = self._style_mid = self._full_style = self._mask_big = None
             for c in (self._mask_cache, self._noise_cache, self._heal_cache, self._extras, self._fill_cache):
                 c.clear()
 
@@ -2239,7 +2252,7 @@ def make_handler(app: App):
                     targets = [int(x) for x in b.get("targets", [])]
                     try:
                         job = SyncJob(app, pid, src, targets, bool(b.get("adapt")), version=b.get("version"),
-                                      masks=bool(b.get("masks")), heal=bool(b.get("heal")))
+                                      masks=bool(b.get("masks")), heal=bool(b.get("heal")), denoise=bool(b.get("denoise")))
                     except KeyError:
                         return self._json({"error": t("这个调色版本已不存在，请刷新项目后再试")}, 409)
                     return self._json({"job": app._start_job(job)})

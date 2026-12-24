@@ -46,3 +46,53 @@ def test_explain():
     assert explain(a, {}) == ["变化很小"]
     said = explain(_scene(1.0), {"exposure": 0.3, "contrast": -0.4})
     assert "反差更柔" in said and "反差更大" not in said and "更暖" not in said
+
+
+def _sync_dn(app, pid, ids, **kw):
+    from attune.intent import SyncJob
+    job = SyncJob(app, pid, ids[0], ids[1:], **kw)
+    job._run()
+    edits = app.projects.get(pid)["versions"][0]["edits"]
+    return job, [edits[str(i)]["tweak"] for i in ids[1:]]
+
+
+def test_sync_denoise_is_a_choice():
+    from unittest.mock import patch
+    from attune import ai_denoise as A
+    from test_retest2 import _edit
+    from test_retest3 import _album
+    with _album() as (app, pid, ids, _):
+        _edit(app, pid, ids[0], {"exposure": .3, "denoise": .4, "ai_denoise": .7})
+        _edit(app, pid, ids[1], {"contrast": .2, "denoise": .1})
+        ran = []
+
+        def compute(path, progress=None, cancel=None):
+            ran.append(path)
+            progress(1, 2)
+            if len(ran) == stop:
+                job[0].cancel()
+                if cancel():
+                    raise A.Cancelled()
+
+        state = dict(supported=True, done=False)
+        with patch.object(A, "compute", compute), patch.object(A, "ready", return_value=True), \
+                patch.object(app, "ai_state", lambda i: state):
+            stop = 0
+            # 没勾：每张保留自己的降噪，也不去算
+            j, got = _sync_dn(app, pid, ids)
+            assert got[0] == {"exposure": .3, "denoise": .1} and got[1] == {"exposure": .3} and not ran
+            assert j.state["wrote"][str(ids[1])]["tweak"] == got[0]
+            # 勾了：数值跟过去，每张都算好
+            j, got = _sync_dn(app, pid, ids, denoise=True)
+            assert all(x == {"exposure": .3, "denoise": .4, "ai_denoise": .7} for x in got)
+            assert len(ran) == len(ids) - 1 and j.state["ai_left"] == 0 and j.state["stage"] == "完成"
+            # 算到一半停下：已经同步的调整还在，剩几张说清楚
+            from attune.intent import SyncJob
+            ran.clear()
+            stop = 1
+            job = [SyncJob(app, pid, ids[0], ids[1:], denoise=True)]
+            job[0]._run()
+            assert job[0].state["stage"] == "完成" and job[0].state["ai_left"] == len(ids) - 1 and len(ran) == 1
+            state = dict(supported=False, done=False)
+            j, _ = _sync_dn(app, pid, ids, denoise=True)
+            assert j.state["ai_no"] == len(ids) - 1 and j.state["ai_left"] == 0

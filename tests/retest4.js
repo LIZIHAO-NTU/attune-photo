@@ -206,6 +206,36 @@ function cases() {
       await review;
       assert.ok($('#mb').innerHTML.includes('nineGo'),'晚到的拍摄复盘替换了正在填写的九图窗口');
     },
+    async sharp_without_zooming() {
+      hist=clipDraw=peakDraw=()=>{};
+      const last=w=>images.findLast(i=>i.src?.includes('/look/1?')&&i.src.includes('w='+w)), n=()=>images.filter(i=>i.src?.includes('w=2780')&&i.src.includes('/look/')).length;
+      await edit(); Object.assign(last(1400),{naturalWidth:1400,naturalHeight:933}); await last(1400).onload();
+      window.devicePixelRatio=1; $('#stage').getBoundingClientRect=()=>({left:0,top:0,width:1200,height:900}); zoomFit();
+      maybeHi(); assert.equal(n(),0,'屏幕放不下更多像素时不用换');
+      window.devicePixelRatio=1.5; maybeHi(); assert.equal(n(),1);
+      // 等的时候又调了：旧的不能换上来
+      setT('exposure',.3); const old=last(2780); Object.assign(old,{naturalWidth:2780,naturalHeight:1853}); old.onload();
+      assert.ok(!Z.mid);
+      LD.busy=0; maybeHi(); const im=last(2780); assert.notEqual(im,old);
+      Object.assign(im,{naturalWidth:2780,naturalHeight:1853}); im.onload();
+      assert.ok(Z.mid && Z.fit && $('#eimg').src===im.src && !images.some(i=>i.src?.includes('w=full')));
+      // 换上以后再调，直接出清晰的；还没出来又拖滑块，就不等它
+      setT('contrast',.2); edLoad(false); const next=last(2780); assert.ok(next!==im && LD.swap===next);
+      edLoad(false,true); assert.ok(!next.onload && images.at(-1).src.includes('live=1'));
+    },
+    async full_size_ready_before_zooming() {
+      hist=clipDraw=peakDraw=()=>{};
+      const full=()=>images.filter(i=>i.src?.includes('/look/1?')&&i.src.includes('w=full')), size={naturalWidth:5400,naturalHeight:3600};
+      await edit(); const im=images.findLast(i=>i.src?.includes('/look/1?')&&i.src.includes('w=1400'));
+      Object.assign(im,{naturalWidth:1400,naturalHeight:933}); await im.onload();
+      runTimer(Z.p); assert.equal(full().length,1); assert.ok(!Z.hi && !Z.hiBusy);
+      // 还没取完就放大：接着用这一次的，不重新取
+      const f=full()[0]; loadHi(); assert.equal(full().length,1); Object.assign(f,size); f.onload();
+      assert.ok(Z.hi && $('#eimg').src===f.src);
+      Z.hi=false; loadHi(); assert.ok(Z.hi && full().length===1,'取好的要直接换上');
+      Z.hi=false; setT('exposure',.4); LD.busy=0; preHi(); runTimer(Z.p); assert.equal(full().length,2);
+      const g=full()[1]; edLoad(false,true); assert.ok(!PRE && !g.onload,'拖滑块时让路');
+    },
     async zoom_back_before_full_image() {
       await edit(); Z.nat=900; zoomFit(); key('z');
       const full=images.find(i=>i.src?.includes('w=full')); assert.ok(full);
