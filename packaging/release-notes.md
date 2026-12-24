@@ -1,23 +1,25 @@
 <!-- zh
-- 「本色」重做了：颜色和明暗先对齐相机直出，肤色不再偏黄。
-- 「本色」按每张照片的需要压高光、提阴影、修曝光：曝光准的几乎不动，过曝很严重的会一直压到合适。
-- 六个内置风格的红色和橙色收了一点，配合新的「本色」。
-- 注意：以前调过的照片保持原样。打开照片会慢一点点，导出一张大约多 1.5 秒。
+- 富士和索尼的 RAW 会按相机记录的数据自动校正镜头（畸变、暗角、紫边）。
+- 富士 X-Trans 照片的预览不再出现彩色小点；没有内嵌预览图的 RAW 也能看了。
+- 尼康 Z5 II、Z50 II 和富士 X-E5、GFX100RF 的颜色改对了。
+- 全尺寸导出每张快约 0.5 秒。
+- 尼康「高效率」压缩的 RAW 目前只能选片、不能修图，软件会直接说明该怎么改相机设置。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
-This update rebuilds Faithful, the default look: true colors first, then only the light each photo needs.
+This update improves support for other camera brands. It was tested with sample RAW files from Fujifilm, Sony, Canon, Nikon, Panasonic and more.
 
 ### Improved
 
-- Faithful now matches the color and brightness of the camera's own JPEG, so skin no longer turns yellow.
-- Faithful adjusts highlights, shadows and exposure as much as each photo needs. Well exposed photos barely change; badly overexposed ones are pulled down as far as it takes.
-- Six built-in styles have slightly calmer reds and oranges to suit the new Faithful look.
+- Fujifilm and Sony RAW files now get automatic lens correction (distortion, vignetting, color fringing) from the data the camera stored.
+- Previews of Fujifilm X-Trans photos no longer show colored dots, and RAW files without an embedded preview now display.
+- Colors are now correct for the Nikon Z5 II and Z50 II and the Fujifilm X-E5 and GFX100RF.
+- Full-size exports are about half a second faster per photo.
 
 ### Good to know
 
-- Photos you edited before keep their look. Opening a photo takes slightly longer, and exporting one takes about 1.5 seconds more.
+- Nikon High Efficiency RAW files can be culled but not edited yet. The app now says so and explains which camera setting to change.
 
 ### Install
 
