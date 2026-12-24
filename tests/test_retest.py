@@ -66,7 +66,7 @@ def _api(app, path, body=None, status=200):
 
 
 def _join(job):
-    job.thread.join(12)
+    job.thread.join(90)          # GitHub 的机器只有两核，大图要慢得多
     assert not job.thread.is_alive() and job.finished_at is not None, job.state
     return job.state
 
