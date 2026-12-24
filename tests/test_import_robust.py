@@ -274,7 +274,7 @@ def test_reimport_refreshes_thumb_crop_and_base_render():
         os.utime(jpg, ns=(original_time, original_time))
         first = _import(request, src)
         sid = request("/api/project?id=" + first["project"])["items"][0]["id"]
-        urls = [f"/thumb/{sid}", f"/crop/{sid}", f"/look/{sid}"]
+        urls = [f"/thumb/{sid}", f"/full/{sid}", f"/look/{sid}"]
 
         def colors():
             out = []
@@ -291,26 +291,6 @@ def test_reimport_refreshes_thumb_crop_and_base_render():
         second = _import(request, src)
         assert request("/api/project?id=" + second["project"])["items"][0]["id"] == sid
         assert all(b > 200 and r < 40 for r, _, b in colors())
-
-
-def test_crop_cache_tracks_the_reference_photo(tmp):
-    src = tmp / "照片"
-    src.mkdir()
-    jpg, ref = src / "照片.jpg", src / "参考.jpg"
-    Image.new("RGB", (480, 320), "red").save(jpg)
-    Image.new("RGB", (480, 320), "blue").save(ref)
-    app = App(Config(tmp), "测试")
-    with closing(app.cat) as cat:
-        scan(cat, src, "import", log=lambda *_: None)
-        ids = {row["stem"]: row["id"] for row in cat.shots()}
-        with patch.object(app, "_region", wraps=app._region) as region:
-            app.crop(ids[jpg.stem], ids[ref.stem])
-            app.crop(ids[jpg.stem], ids[ref.stem])
-            region.assert_called_once()
-            Image.new("RGB", (640, 480), "green").save(ref)
-            scan(cat, src, "import", log=lambda *_: None)
-            app.crop(ids[jpg.stem], ids[ref.stem])
-            assert region.call_count == 2
 
 
 def test_concurrent_thumb_publishes_one_complete_jpeg(tmp):

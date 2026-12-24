@@ -139,7 +139,7 @@ const HELP={
  <p>${t("<b style=\"color:var(--pick)\">推荐</b>：同一组相似照片里，最符合你以往选片习惯的那一张。卡片下面会写出理由。")}</p>
  <p>${t("<b style=\"color:var(--near)\">差一点入选</b>：排名紧挨着入选线的照片。系统最拿不准的就是它们，你加回来或者不加，都能帮它更懂你。")}</p>
  <p>${t("<b style=\"color:var(--near)\">技术问题</b>：整张不清晰、明显抖动、大面积过曝等客观问题。这只是提醒，不代表照片不好——有时候你就是喜欢那种模糊。")}</p>
- <p>${t("点击照片可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（不想要的话，可以在「设置」里关掉。）")}</p>
+ <p>${t("点照片右上角的圆圈可以选中 / 取消。你每一次加回或去掉，都会被记下来，下次推荐会更像你。（不想要的话，可以在「设置」里关掉。）")}</p>
  <p class="mut">${t("我们不评判照片美不美，只学习你喜欢什么。")}</p>`,
  median:()=>`<h2>${t("去掉走动的人")}</h2><p>${t("站在同一个位置连拍几张（越多越好，隔几秒拍一张更好），每个地方取「大多数时候的样子」，走过的游客、车就消失了，只留下建筑和风景。")}</p><p>${t("一直站着不动的人去不掉；人多到某个地方一直有人挡着，也去不干净。手持可以，软件会对齐。")}</p>`,
  mean:()=>`<h2>${t("慢门效果")}</h2><p>${t("连拍几张叠在一起取平均，效果像长时间曝光：流水和海浪变成丝绸一样，云和人流变得柔和。不用带减光镜。")}</p><p>${t("张数越多越顺滑（十张以上比较明显）；快门本身太快、间隔太长时，会看出一张张叠加的痕迹。")}</p>`,
@@ -147,8 +147,7 @@ const HELP={
  hdr:()=>`<h2>${t("合成 HDR")}</h2><p>${t("同一个画面拍暗、正常、亮几张（相机的「包围曝光」，每张差 1–2 档），合成一张天空不过曝、暗部也看得清的照片。")}</p><p>${t("会自动对齐（手持也行）、按每张曝光合适的地方合并、动了的东西只用正常那张，再把高光压回来、保留细节。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("合不好的情况：大片移动的东西（人群、车流、海浪）可能有残影；几张之间换了位置或变了焦。")}</p>`,
  hdrpano:()=>`<h2>${t("HDR 全景")}</h2><p>${t("日出日落、室内带窗户的大场景：一张装不下宽度，也装不下明暗。每个位置用包围曝光拍一组（比如 -2、0、+2），拍完一个位置再转到下一个，相邻位置重叠三成左右。")}</p><p>${t("会先把每个位置合成一张 HDR，再拼成全景。每个位置的张数和档位要一样。比单独做 HDR、全景慢，照片多时每张会读小一点。")}</p>`,
  pano:()=>`<h2>${t("合成全景")}</h2><p>${t("站在同一个位置，转动相机拍几张，相邻两张重叠三成左右，就能拼成一张更宽（或更高）的照片。")}</p><p>${t("会自动对齐、拉直地平线、统一亮度、找不显眼的接缝，再裁掉四周的空白。结果是一张 16 位的新照片，加进这个项目，可以和别的照片一样调色、导出。原片不动。")}</p><p>${t("拼不好的情况：画面里有走动的人或车（会有重影、半截）；手持拍很近的东西（转动时前后景错位）；变了焦或换了位置。")}</p>`,
- compare:()=>`<h2>${t("主体放大对比")}</h2><p>${t("把这一组每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准，不用一张张点开看。")}</p>`,
- keys:()=>`<h2>${t("快捷键")}</h2>${kTable(t("← →|移动 · 空格|选中 / 取消 · P|选中 · X 或 U|取消 · 1–5|打星，0 清除 · 加按 Shift|做完跳到下一张 · C|放大对比当前组 · G|打开「修图」 · Ctrl+[ / Ctrl+]|向左 / 向右转 90° · ?|这个列表"))}<p>${t("「修图」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
+ keys:()=>`<h2>${t("快捷键")}</h2>${kTable(t("← →|移动 · 空格|选中 / 取消 · P|选中 · X 或 U|取消 · 1–5|打星，0 清除 · 加按 Shift|做完跳到下一张 · 回车|看大图 · C|对比当前组 · G|打开「修图」 · Ctrl+[ / Ctrl+]|向左 / 向右转 90° · ?|这个列表"))}<p>${t("「修图」页里还有更多快捷键，点那里的 ⌨ 查看。")}</p>`,
  migrate:()=>`<h2>${t("从老照片学习")}</h2><p>${t("你以前留下了哪些照片、怎么修的，本身就是最好的偏好数据。我们按拍摄时间把「原片」和「成片」一一对上：进了成片的就是你留下的，没进的就是你淘汰的。")}</p>
  <p>${t("学到的只是你自己的习惯，存在你的档案里；不会上传，也不会给别人用。之后你在界面里的每次增删还会继续更新它，新的不如旧的就不启用。")}</p>`,
  nine:()=>`<h2>${t("九图")}</h2><p>${t("从你已选的照片里挑出一组：优先你更可能喜欢的，同时避开太像的（同一组连拍最多一张）。分数最高的放在正中间，其余按冷暖排开。")}</p>
@@ -690,10 +689,10 @@ function render(){
  let k=0;h+='<div class="groups">';
  for(const g of G){const vis=g.filter(visible); if(!vis.length)continue;
   h+=`<div class="group"><div class="ghead"><span class="gt" title="${t("第 {n} 组 · {m} 张 · {k}",{n:g[0].group+1,m:g.length,k:esc(shotTime(g[0].time))})}">${g.length>1?t("{k} · {n} 张",{k:esc(shotShort(g[0].time)),n:g.length}):esc(shotShort(g[0].time))}</span>
-  ${g.length>1?`<button onclick="cmp(${g[0].group})" title="${t("放大看这一组的主体，挑最清楚的（C）")}">${t("放大对比")}</button>`:''}</div><div class="row">`;
+  ${g.length>1?`<button onclick="cmp(${g[0].group})" title="${t("把这一组并排放在一起看（C）")}">${t("对比这一组")}</button>`:''}</div><div class="row">`;
   for(const it of vis){const b={pick:t("推荐"),near:t("差一点入选"),reject:t("技术问题")}[it.status];
    h+=`<div class="card ${sel.has(it.id)?'sel':''}" data-k="${k++}" data-id="${it.id}" oncontextmenu="cardMenu(event,${it.id})" title="${esc(it.name)}">
-   <img loading="lazy" src="/thumb/${it.id}?s=440" alt="${esc(it.name)}" ${action([t("选中照片：{name}",{name:it.name}),b].filter(Boolean).join(t("，")))} ${pressed(sel.has(it.id))} data-focus="card-${it.id}" onclick="tog(${it.id})">${b?`<span class="badge b-${it.status}">${b}</span>`:''}<span class="chk">${sel.has(it.id)?ICON.check:''}</span>${it.stars?`<span class="stars" aria-label="${t("{n} 星",{n:it.stars})}">${starText(it.stars)}</span>`:''}<span class="oa"><span class="lk oi${P.edited.includes(it.id)?' on':''}" title="${t("{n}（G）",{n:P.edited.includes(it.id)?t("这组调色里已调过"):t("打开「修图」")})}" ${action(t("修图：{name}{m}",{name:it.name,m:P.edited.includes(it.id)? t("，已调整"):""}))} data-focus="adjust-${it.id}" onclick="event.stopPropagation();lookOpen(${it.id})">${ICON.tone}</span>${moreBtn(it.name,`cardMenu(event,${it.id})`)}</span>
+   <img loading="lazy" src="/thumb/${it.id}?s=440" alt="${esc(it.name)}" ${action([t("看大图：{name}",{name:it.name}),b].filter(Boolean).join(t("，")))} data-focus="card-${it.id}" onclick="bigOpen(${it.id})">${b?`<span class="badge b-${it.status}">${b}</span>`:''}${pickBtn(it)}${it.stars?`<span class="stars" aria-label="${t("{n} 星",{n:it.stars})}">${starText(it.stars)}</span>`:''}<span class="oa"><span class="lk oi${P.edited.includes(it.id)?' on':''}" title="${t("{n}（G）",{n:P.edited.includes(it.id)?t("这组调色里已调过"):t("打开「修图」")})}" ${action(t("修图：{name}{m}",{name:it.name,m:P.edited.includes(it.id)? t("，已调整"):""}))} data-focus="adjust-${it.id}" onclick="event.stopPropagation();lookOpen(${it.id})">${ICON.tone}</span><button class="oi" title="${t("看大图")}" aria-label="${esc(t("看大图：{name}",{name:it.name}))}" onclick="bigOpen(${it.id})">${ICON.zoom}</button>${moreBtn(it.name,`cardMenu(event,${it.id})`)}</span>
    <div class="info"><span class="fn">${esc(it.name)}${it.raw?' <span class="raw">RAW</span>':''}</span><span class="ex">${esc(exifShort(it.exif))}</span><div class="why">${(it.reasons||[]).map(reasonTag).join('')}</div></div></div>`}
   h+='</div></div>'}
  if(!k)h+=`<p class="mut none">${filter==='star'?t("还没有打星的照片。"):t("这一类没有照片。")}</p>`;
@@ -707,7 +706,7 @@ async function shotReveal(id){const r=await api('/api/shot/reveal',{project:P.id
 function cardMenu(e,id){const it=P.items.find(i=>i.id===id);if(!it)return;const b=e.currentTarget,c=b.closest('.card');
  focusIdx=+c.dataset.k;mark();
  ctxMenu(e,[[P.selected.includes(id)?t("取消选中"):t("选中"),()=>tog(id)],{stars:it.stars||0,run:n=>setStars(id,n)},'-',
-  [t("打开「修图」"),()=>lookOpen(id)],...(P.items.filter(i=>i.group===it.group).length>1?[[t("放大对比这一组"),()=>cmp(it.group)]]:[]),
+  [t("看大图"),()=>bigOpen(id)],[t("打开「修图」"),()=>lookOpen(id)],...(P.items.filter(i=>i.group===it.group).length>1?[[t("对比这一组"),()=>cmp(it.group)]]:[]),
   [t("在文件夹中显示"),()=>shotReveal(id)],'-',
   [t("从项目里删除…"),()=>shotDel(it)]]);
  if(b===c)POPBACK=c.querySelector('img')}
@@ -727,7 +726,7 @@ function verMenu(btn){const cur=P.versions.find(x=>x.id===P.active_version)||P.v
   {label:t("调色版本是什么？"),run:()=>helpM('versions')}])}
 function cullTools(btn){popMenu(btn,[
  ...(EXP()?[{label:t("合成…"),run:mergeMenu}]:[]),{label:t("拍摄复盘"),run:reviewOpen},{label:t("九图"),run:nineOpen},{label:t("构图小测"),run:quizStart},
- '-',{label:t("选片标签说明"),run:()=>helpM('status')},{label:t("主体放大对比说明"),run:()=>helpM('compare')},{label:t("选片快捷键"),run:()=>helpM('keys')}])}
+ '-',{label:t("选片标签说明"),run:()=>helpM('status')},{label:t("选片快捷键"),run:()=>helpM('keys')}])}
 // small dropdown menu under a button; Esc / click outside closes it
 function popMenu(btn,items){document.querySelector('.pmenu')?.remove();
  const m=document.createElement('div');m.className='pmenu';m.setAttribute('role','menu');
@@ -760,12 +759,88 @@ async function tog(id){const p=P,on=!p.selected.includes(id),r=await api('/api/t
  if(P!==p)return;
  if(r.error)return modal('<p>'+esc(r.error)+'</p>');
  picked(p,id,on);if(!on)X.off.delete(id);if(PAGE==='cull')render();else if(PAGE==='export'){xGrid();xSide()}else if(PAGE==='edit')edStrip()}
-async function cmpTogglePhoto(id,g){const current=dialog;await tog(id);if(dialog===current)cmp(g)}
-function cmp(g){const its=P.items.filter(i=>i.group===g);const s=P.settings||{};
- const ref=(its.find(i=>i.status==='pick')||its[0]).id;
- const tip=(s.experience!=='expert'&&!localStorage.getItem('seen_compare'))?`<p class="mut">${t("把每张照片里最清晰的区域裁出来并排放大，一眼看出哪张对焦最准。点一张可以选中或取消。")}</p>`:'';
- localStorage.setItem('seen_compare',1);
- modal(`<h2>${t("主体放大对比")}</h2>${tip}<div class="cmp" style="--n:${Math.min(its.length,3)}">`+its.map(i=>`<div ${action(t("选中照片：{name}",{name:i.name}))} ${pressed(P.selected.includes(i.id))} onclick="cmpTogglePhoto(${i.id},${g})" style="cursor:pointer"><img src="/crop/${i.id}?ref=${ref}" alt="${esc(i.name)}"><span>${esc(i.name)} ${{pick:t("· 推荐"),near:t("· 差一点"),reject:t("· 技术问题")}[i.status]||''} ${P.selected.includes(i.id)?'✓':''}</span></div>`).join('')+'</div>')}
+// 照片右上角的圆圈：选中 / 取消
+const pickBtn=it=>{const on=P.selected.includes(it.id);return `<button class="chk" title="${t("选中 / 取消（空格）")}" aria-label="${esc(t("选中照片：{name}",{name:it.name}))}" ${pressed(on)} data-focus="pick-${it.id}" onclick="pickTog(${it.id})">${on?ICON.check:''}</button>`};
+async function pickTog(id){await tog(id);cmpMarks();bigBar()}
+const badgeOf=it=>({pick:t("推荐"),near:t("差一点入选"),reject:t("技术问题")}[it.status]);
+// 对比这一组：整张并排，大小按窗口算，尽量一屏放下；点一张看大图
+let CMP=[];
+function cmp(g){const its=P.items.filter(i=>i.group===g);if(its.length<2)return its[0]&&bigOpen(its[0].id);CMP=its.map(i=>i.id);
+ modal(`<h2>${t("对比这一组")}</h2><div class="gcmp">`+its.map(i=>{const b=badgeOf(i);
+  return `<div class="gc ${P.selected.includes(i.id)?'sel':''}" data-cmp="${i.id}"><img src="/thumb/${i.id}?s=1200" alt="${esc(i.name)}" ${action([t("看大图：{name}",{name:i.name}),b].filter(Boolean).join(t("，")))} data-focus="cmp-${i.id}" onload="cmpFit()" onclick="bigOpen(${i.id},CMP)">${pickBtn(i)}<div><span class="fn">${esc(i.name)}</span>${b?`<span class="mut">${b}</span>`:''}</div></div>`}).join('')+'</div>');cmpFit()}
+function cmpFit(){const el=$('.gcmp');if(!el)return;const W=el.clientWidth-2,H=innerHeight*.92-96;
+ const r=[...el.children].map(c=>{const i=c.querySelector('img');return i.naturalWidth?i.naturalWidth/i.naturalHeight:1.5});
+ const fits=h=>{let rows=1,x=0;for(const a of r){const w=a*h+4;if(w>W)return false;if(x&&x+w>W){rows++;x=0}x+=w+10}return rows*(h+40)<=H};
+ let h=Math.floor(H-40);while(h>200&&!fits(h))h-=4;
+ // 一行排得下、又没有小太多，就排一行：左右挨着最好比
+ const one=Math.floor((W-14*r.length)/r.reduce((s,a)=>s+a,0));if(one<h&&one>h*.8)h=one;el.style.setProperty('--h',h+'px')}
+// 从对比里点开大图时，对比那一页收在 dialog.content 里，也要跟着改
+function cmpMarks(){for(const root of [$('#mb'),...(dialog?.content||[])])for(const c of root.querySelectorAll?.('[data-cmp]')||[]){
+ const id=+c.dataset.cmp,on=P.selected.includes(id),b=c.querySelector('.chk');c.classList.toggle('sel',on);b.setAttribute('aria-pressed',on);b.innerHTML=on?ICON.check:''}}
+// 看大图：左右翻，空格选中，点一下看 100%。翻到下一张时放大的位置不变，方便比同一处的对焦
+let BG=null;
+const bigOn=()=>BG&&dialog&&$('#mb .big');
+function bigOpen(id,ids){BG={ids:ids||[...document.querySelectorAll('.card')].map(c=>+c.dataset.id),id,zoom:false,x:.5,y:.5,long:0,pre:new Map(),full:new Map()};
+ const html=`<div class="big"><div class="bhead"><h2 id="bgn"></h2><span class="mut" id="bgi"></span></div>
+  <div class="bstage" id="bgst" tabindex="0" role="group" aria-label="${t("大图")}" onpointerdown="bigDown(event)"></div>
+  <button class="bnav bl" id="bgl" aria-label="${t("上一张")}" title="${t("上一张（←）")}" onclick="bigStep(-1,event)">${ICON.left}</button><button class="bnav br" id="bgr" aria-label="${t("下一张")}" title="${t("下一张（→）")}" onclick="bigStep(1,event)">${ICON.right}</button>
+  <div class="bfoot" id="bgf"></div></div>`;
+ if(ids)nestM(html,'#bgst');
+ else showM(html,'#bgst',()=>{const c=document.querySelector(`.card[data-id="${BG.id}"]`);if(!c)return pageFocus();focusIdx=+c.dataset.k;mark();c.scrollIntoView({block:'nearest'});return c.querySelector('img')});
+ bigShow()}
+function bigBar(){if(!bigOn())return;const it=P.items.find(i=>i.id===BG.id);if(!it)return closeM();
+ const on=P.selected.includes(it.id),k=BG.ids.indexOf(it.id),b=badgeOf(it);
+ $('#bgn').textContent=it.name;$('#bgi').textContent=[`${k+1} / ${BG.ids.length}`,b,exifShort(it.exif),starText(it.stars)].filter(Boolean).join(' · ');
+ $('#bgl').disabled=k<=0;$('#bgr').disabled=k>=BG.ids.length-1;
+ put($('#bgf'),`<button id="bgz" ${pressed(BG.zoom)} title="${t("点照片也可以（Z）")}" onclick="bigZoom()">${BG.zoom?t("适应窗口"):t("放大到 100%")}</button><button id="bge" title="${t("打开「修图」（G）")}" onclick="bigEdit()">${t("修图")}</button><button id="bgs" class="${on?'':'primary'}" ${pressed(on)} title="${t("选中 / 取消（空格）")}" onclick="pickTog(${it.id})">${on?t("✓ 已选中"):t("选中")}</button>`)}
+function bigShow(){const id=BG.id,o=BG;bigBar();
+ const pre=o.pre.get(id),full=o.zoom&&o.full.get(id);
+ if(full||pre)bigPut(full||pre);
+ else{const s=new Image();s.src=`/thumb/${id}?s=440`;s.onload=()=>{if(BG===o&&o.id===id)bigPaint()};bigPut(s);bigGet(o,'pre',id,`/thumb/${id}?s=2000`)}
+ if(o.zoom&&!full)bigGet(o,'full',id,`/full/${id}`);
+ const n=o.ids[o.ids.indexOf(id)+1];if(n!=null&&!o.pre.has(n))bigGet(o,'pre',n,`/thumb/${n}?s=2000`)}
+// 取好的留几张：来回翻不用再等；原始大小的占内存，只留三张
+function bigGet(o,kind,id,u){const im=new Image();im.onload=()=>{const m=o[kind];m.set(id,im);while(m.size>(kind==='full'?3:12))m.delete(m.keys().next().value);
+  if(kind==='full')o.long=Math.max(im.naturalWidth,im.naturalHeight);
+  if(BG===o&&o.id===id&&bigOn()&&(kind==='full'?o.zoom:!(o.zoom&&o.full.has(id))))bigPut(im)};
+ im.onerror=()=>{if(kind==='full'&&BG===o&&o.id===id&&o.zoom&&bigOn()){o.zoom=false;bigBar();bigPaint();toast(t("原片找不到了（移动硬盘没插上，或者文件被移走了）"))}};
+ im.src=u}
+function bigPut(im){const st=$('#bgst');if(!st)return;im.alt=P.items.find(i=>i.id===BG.id)?.name||'';im.draggable=false;st.replaceChildren(im);bigPaint()}
+// 现在这张应该多大：适应窗口，或者照片的真实像素（照片本身很小时至少比适应窗口大一半）
+function bigSize(im){const st=$('#bgst'),W=st.clientWidth,H=st.clientHeight,nw=im.naturalWidth||3,nh=im.naturalHeight||2,fit=Math.min(W/nw,H/nh);
+ const real=BG.full.get(BG.id)===im?1:BG.long/Math.max(nw,nh),k=BG.zoom&&real?Math.max(real/(devicePixelRatio||1),fit*1.5):fit;
+ return {W,H,w:nw*k,h:nh*k,big:!!(BG.zoom&&real)}}
+function bigPaint(){const st=$('#bgst'),im=st?.querySelector('img');if(!im||!BG)return;const {W,H,w,h,big}=bigSize(im);
+ const at=(room,len,c)=>len<=room?(room-len)/2:Math.min(0,Math.max(room-len,room/2-c*len));
+ Object.assign(im.style,{width:w+'px',height:h+'px',left:at(W,w,BG.x)+'px',top:at(H,h,BG.y)+'px'});
+ st.classList.toggle('in',big);st.classList.toggle('wait',BG.zoom&&!BG.full.has(BG.id))}
+function bigZoom(x=.5,y=.5){if(!bigOn())return;BG.zoom=!BG.zoom;if(BG.zoom){BG.x=x;BG.y=y}bigShow()}
+function bigStep(d,e){if(!bigOn())return;const n=BG.ids[BG.ids.indexOf(BG.id)+d];if(n==null)return;BG.id=n;bigShow();
+ // 用鼠标点的箭头：焦点还给照片，接着按空格是选中，不是再翻一张
+ if(e&&e.detail)focusEl($('#bgst'))}
+function bigEdit(){const id=BG.id;closeM();if(dialog)closeM();lookOpen(id)}
+function bigDown(e){const st=$('#bgst'),im=st.querySelector('img');if(e.button!==0||!im)return;e.preventDefault();focusEl(st);
+ const x0=e.clientX,y0=e.clientY,s=bigSize(im),r=im.getBoundingClientRect(),in01=v=>Math.min(1,Math.max(0,v));let moved=false;
+ // 从现在真正显示的中心开始拖：靠边时记着的位置可能在画面外
+ const c=[(s.W/2-parseFloat(im.style.left))/s.w,(s.H/2-parseFloat(im.style.top))/s.h];
+ const mv=ev=>{const dx=ev.clientX-x0,dy=ev.clientY-y0;if(!moved&&Math.hypot(dx,dy)<5)return;moved=true;if(!s.big)return;
+  st.classList.add('drag');BG.x=in01(c[0]-dx/s.w);BG.y=in01(c[1]-dy/s.h);bigPaint()};
+ const end=ev=>{st.classList.remove('drag');removeEventListener('pointermove',mv);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);
+  if(ev.type==='pointerup'&&!moved&&bigOn())bigZoom(in01((x0-r.left)/r.width),in01((y0-r.top)/r.height))};
+ addEventListener('pointermove',mv);addEventListener('pointerup',end);addEventListener('pointercancel',end)}
+function bigKey(e){if(!bigOn()||e.ctrlKey||e.metaKey||e.altKey)return false;
+ const k=e.key.toLowerCase(),id=BG.id,on=P.selected.includes(id),btn=e.target.matches?.('button');let job;
+ if(k==='arrowleft')bigStep(-1);else if(k==='arrowright')bigStep(1);
+ else if(k==='z'||k==='enter'&&!btn){if(!e.repeat)bigZoom()}
+ else if(k==='g'){if(!e.repeat)bigEdit()}
+ else if(k===' '&&!btn)job=e.repeat?null:pickTog(id);
+ else if(k==='p')job=on?null:pickTog(id);else if(k==='x'||k==='u')job=on?pickTog(id):null;
+ else if(/^(Digit|Numpad)[0-5]$/.test(e.code))job=setStars(id,+e.code.slice(-1)).then(()=>{cmpMarks();bigBar()});
+ else return false;
+ e.preventDefault();
+ if(job!==undefined&&e.shiftKey)Promise.resolve(job).then(()=>{if(BG?.id===id)bigStep(1)});
+ return true}
+addEventListener('resize',()=>{if(!dialog)return;cmpFit();if(bigOn())bigPaint()});
 // 导出以后：选片偏好自己在后台更新，变准了才说一声；「本色」要读原片、花几分钟，先问
 async function afterExport(s){
  if(s.color&&!dialog)learnAsk(s.color);
@@ -845,6 +920,9 @@ const ICON={
  gear:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M10.300 3h3.400l.5 2.600 1.900 1.100 2.500-.9 1.700 2.900-2 1.700v2.300l2 1.700-1.700 2.900-2.500-.9-1.900 1.100-.5 2.600h-3.400l-.5-2.600-1.900-1.100-2.500.9-1.700-2.900 2-1.700v-2.300l-2-1.700 1.700-2.900 2.500.9 1.900-1.100z"/></svg>',
  keys:'<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8"/></svg>',
  hist:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+ zoom:'<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M10.5 8v5M8 10.5h5"/></svg>',
+ left:'<svg viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>',
+ right:'<svg viewBox="0 0 24 24"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg>',
  check:'<svg viewBox="0 0 24 24"><path d="M5.5 12.5l4.2 4.2 8.8-9.2"/></svg>'};
 // 修图页只列打了勾的照片，和选片页正在看哪一类无关；正在看的这张总在（可能是从选片页直接点进来的，或刚取消勾选）
 function lookList(){const on=new Set(P.selected);return P.items.filter(i=>on.has(i.id)||(PAGE==='edit'&&E&&i.id===E.id))}
@@ -1966,13 +2044,15 @@ function controlKey(e){
  if(k!=='Enter'&&k!==' ')return false;
  if(t.matches('#bhold')){
   e.preventDefault();hold(true);return true}
+ // 选片页的照片：空格是选中（由页面处理），回车才是看大图
+ if(k===' '&&t.matches('.card img'))return false;
  if(t.matches('[role="button"]:not(button):not(input):not(a)')){
   e.preventDefault();if(!e.repeat)t.click();return true}
  return t.matches('button, a[href], input:not([type="range"]), select, textarea, summary, [contenteditable="true"]')}
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||ime(e))return;
  if(dialog){
-  dialogKey(e);if(!e.defaultPrevented)controlKey(e);return}
+  if(bigKey(e))return;dialogKey(e);if(!e.defaultPrevented)controlKey(e);return}
  if(PAGE==='edit'&&editorControlKey(e))return;
  if(controlKey(e)||!P)return;
  if(PAGE==='edit')return edKey(e);if(PAGE!=='cull')return;
@@ -1987,6 +2067,7 @@ document.addEventListener('keydown',e=>{
    focusIdx=Math.max(0,Math.min(cs2.length-1,focusIdx+(+cs2[focusIdx]?.dataset.id===id?1:0)));mark();
    if(e.target.closest('.card'))focusEl(cs2[focusIdx]?.querySelector('img'));cs2[focusIdx]&&cs2[focusIdx].scrollIntoView({block:'nearest'})});return}
  else if(e.key==='c'||e.key==='C'){const c=cs[focusIdx];if(c){const it=P.items.find(i=>i.id==c.dataset.id);cmp(it.group)}return}
+ else if(e.key==='Enter'){const c=cs[focusIdx];if(c&&!e.repeat){e.preventDefault();bigOpen(+c.dataset.id)}return}
  else if(e.key==='g'||e.key==='G'){const c=cs[focusIdx];if(c)lookOpen(+c.dataset.id);return}
  else if(e.key==='?'){modal(HELP.keys());return}else return;
  if(e.target.closest('.card'))focusEl(cs[focusIdx]?.querySelector('img'));

@@ -1671,47 +1671,13 @@ class App:
             self._drafts.clear()
         return dict(ok=True, orient=k)
 
-    def _region(self, path: str) -> tuple[float, float, float]:
-        """在参考照片上找「主体」区域：中等尺度的清晰结构 × 偏向画面中心，避开树叶这类细碎纹理。
-        返回相对坐标 (cx, cy, 半边长)。"""
-        import cv2
-        im = load_preview(path, 1000)
-        y = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2GRAY).astype(np.float32)
-        dog = np.abs(cv2.GaussianBlur(y, (0, 0), 2) - cv2.GaussianBlur(y, (0, 0), 6))
-        fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1))
-        h, w = y.shape
-        k = max(24, min(h, w) // 4)
-        score = cv2.boxFilter(dog, -1, (k, k)) / (cv2.boxFilter(fine, -1, (k, k)) + 2)  # 结构清晰、纹理不过碎
-        yy, xx = np.mgrid[0:h, 0:w]
-        score *= np.exp(-(((xx - w / 2) / (0.4 * w)) ** 2 + ((yy - h / 2) / (0.4 * h)) ** 2))
-        cy, cx = np.unravel_index(np.argmax(score), score.shape)
-        return cx / w, cy / h, k / max(h, w)
-
-    def crop(self, sid: int, ref: int | None = None) -> bytes:
-        """主体放大：整组用同一块区域（在参考照片上选），放大后并排比较对焦和细节。"""
-        ref = ref or sid
+    def full(self, sid: int) -> bytes:
+        """选片时看 100%：照片的真实像素。一张好几 MB，不放进磁盘缓存。"""
         row = self._shot_files(sid)
-        ref_row = row if ref == sid else self._shot_files(ref)
         stamp = file_stamp(row, "jpg") or file_stamp(row, "raw")
-        ref_stamp = file_stamp(ref_row, "jpg") or file_stamp(ref_row, "raw")
-
-        def render():
-            cx, cy, r = self._region(ref_stamp[0])
-            im = load_preview(stamp[0], 2400)
-            s = r * max(im.size)
-            box = (int(max(0, cx * im.width - s)), int(max(0, cy * im.height - s)),
-                   int(min(im.width, cx * im.width + s)), int(min(im.height, cy * im.height + s)))
-            c = im.crop(box)
-            c.thumbnail((360, 360), Image.Resampling.LANCZOS)
-            return c
-
-        from . import orient
-        def turned():
-            return orient.turns(stamp[0]), orient.turns(ref_stamp[0])
-
-        n = turned()
-        return self._cached_jpeg(f"{sid}_crop_{ref}", (stamp, ref_stamp, orient.get(stamp[0]), orient.get(ref_stamp[0])),
-                                 render, 90, lambda: turned() == n)
+        buf = io.BytesIO()
+        load_preview(stamp[0], 20000).save(buf, "JPEG", quality=92)
+        return buf.getvalue()
 
 
 def _read_cached_jpeg(path: Path) -> bytes | None:
@@ -1939,9 +1905,8 @@ def make_handler(app: App):
                     except ValueError:
                         return self._json({"error": t("裁剪参数无效，请检查照片编号、裁剪范围和大小")}, 400)
                     return self._send(200, crop, "image/jpeg")
-                if u.path.startswith("/crop/"):
-                    ref = int(q["ref"][0]) if "ref" in q else None
-                    return self._send(200, app.crop(int(u.path.split("/")[2]), ref), "image/jpeg", no_cache=True)
+                if u.path.startswith("/full/"):
+                    return self._send(200, app.full(int(u.path.split("/")[2])), "image/jpeg", no_cache=True)
                 self._json({"error": "not found"}, 404)
             except OriginalMissing as e:
                 self._json({"error": str(e), "missing": True}, 404)

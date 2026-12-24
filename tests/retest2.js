@@ -24,7 +24,7 @@ function page() {
         closest: () => null, matches: () => false, getClientRects: () => [{}],
         getBoundingClientRect: () => ({left: 0, top: 0, bottom: 600, width: 900, height: 600}),
         getContext: () => ({beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}}),
-        setAttribute(k, v) {this[k] = v;}, removeAttribute(k) {delete this[k];},
+        setAttribute(k, v) {this[k] = v;}, replaceChildren(...c) {this.children = c;}, removeAttribute(k) {delete this[k];},
         remove() {}, appendChild(c) {this.children.push(c);},
         addEventListener(k, fn) {listeners[k] = fn;}, listeners,
         querySelector: el, querySelectorAll(q) {return q === 'button' ? this.children.filter(c => c.tagName === 'BUTTON') : [];},
@@ -590,7 +590,8 @@ function cases() {
       }
       key('5', {code: 'Digit5'}); take('/api/stars').reply({stars: 5, selected: P.selected}); await tick();
       assert.equal(P.items[1].stars, 5);
-      key('c'); assert.ok(dialog); closeM(); key('?'); assert.ok(dialog); closeM();
+      key('c'); assert.ok(dialog); closeM(); focusIdx = 1;
+      key('Enter'); assert.equal(BG.id, 2); assert.equal(P.selected.includes(2), true); closeM(); focusIdx = 1; key('?'); assert.ok(dialog); closeM();
       key('g'); await tick(); assert.equal(E.id, 2);
       key('j'); assert.ok(CLIP); key('f'); assert.ok(PEAK);
       key('m'); maskNew('brush'); key('o'); assert.ok(!E.ov); key('O', {shiftKey: true});
