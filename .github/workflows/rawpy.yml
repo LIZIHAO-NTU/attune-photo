@@ -1,0 +1,74 @@
+name: rawpy with a newer LibRaw
+
+# PyPI 上的 rawpy 还带着旧的 LibRaw，读不了 Sony A7 V、佳能 PowerShot V1 和尼康「高效率」压缩。
+# 这里用官方源码编译：rawpy 0.28.0 不改，只把 LibRaw 换成固定的新版本。推送 rawpy-* 标签时运行，平时用不到。
+on:
+  push:
+    tags: ["rawpy-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RAWPY_COMMIT: 2705f5b223c162c3cbc48474fe1a01c3cf09fa4f      # v0.28.0
+  LIBRAW_COMMIT: 2dba47617082c23ac149d4840457c468f0f5e632     # snapshot 202611 and later fixes
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: letmaik/rawpy
+          ref: ${{ env.RAWPY_COMMIT }}
+          submodules: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Switch LibRaw to the pinned commit
+        run: |
+          git -C external/LibRaw fetch --depth 1 https://github.com/LibRaw/LibRaw $env:LIBRAW_COMMIT
+          git -C external/LibRaw checkout --detach $env:LIBRAW_COMMIT
+          if ((git -C external/LibRaw rev-parse HEAD) -ne $env:LIBRAW_COMMIT) { throw "wrong LibRaw commit" }
+          $v = [IO.File]::ReadAllText("$PWD/rawpy/_version.py")
+          $n = $v.Replace("0.28.0", "0.28.0+libraw202611")
+          if ($n -eq $v) { throw "version not found" }
+          [IO.File]::WriteAllText("$PWD/rawpy/_version.py", $n)
+
+      - name: Build the wheel
+        env:
+          PYTHON_VERSION: "3.11"
+          PYTHON_ARCH: x86_64
+        run: ./.github/scripts/build-windows.ps1
+
+      - name: Install it and check the build options
+        run: |
+          python -m pip install (Get-ChildItem dist/*.whl).FullName
+          cd $env:RUNNER_TEMP
+          python -c "import rawpy; print(rawpy.__version__, rawpy.libraw_version, rawpy.flags); f = rawpy.flags; assert f['OPENMP'] and f['DNGLOSSYCODEC'] and f['DNGDEFLATECODEC'] and not f['DEMOSAIC_PACK_GPL2'] and not f['DEMOSAIC_PACK_GPL3']"
+          if ($LASTEXITCODE) { throw "check failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rawpy-win-x64
+          path: dist/*.whl
+
+      - name: Publish the wheel
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $whl = Get-ChildItem dist/*.whl
+          $sha = (Get-FileHash $whl.FullName -Algorithm SHA256).Hash.ToLower()
+          $notes = "Build input for the Attune Photo installer, not an app download.`n`nrawpy 0.28.0 (MIT) built with an unmodified, newer LibRaw (LGPL-2.1 or CDDL-1.0).`n`n- rawpy: https://github.com/letmaik/rawpy/tree/$env:RAWPY_COMMIT`n- LibRaw: https://github.com/LibRaw/LibRaw/tree/$env:LIBRAW_COMMIT`n- SHA-256: ``$sha```n"
+          [IO.File]::WriteAllText("$PWD/notes.md", $notes)
+          gh release create $env:GITHUB_REF_NAME $whl.FullName --repo $env:GITHUB_REPOSITORY --prerelease --title "rawpy with LibRaw 202611 (build input)" --notes-file notes.md
+          if ($LASTEXITCODE) { throw "publishing failed" }
