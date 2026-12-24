@@ -1,41 +1,23 @@
 <!-- zh
-- 天空蒙版准了很多：日落、夜景、被桥和树枝隔开的天空都能找到，也不会把水面当成天空。要先下载「天空和人物识别」模型；下载过「人物识别」的不用再下。
-- 高感光度照片压暗天空，不再出现方块和麻点。
-- 去雾更自然，山和树的边上不再有一圈白边。
-- HDR 合成里，窗户、灯和反光的层次保留得更好；超宽全景可以按原尺寸拉直。
-- 少占内存：识别模型少约 2 GB，AI 降噪少约 1 GB。
-- 旋转照片不再偶尔一直横着；导出的时候旋转，裁剪也不会错。
-- 软件正忙（旋转、同步、切换版本）时继续调，调整不会再丢。
-- 从别的比例的照片粘贴来的裁剪，预览和导出一致。
-- 广色域的 16 位 TIFF 颜色准确。
-- 注意：用过天空蒙版、去雾的照片，还有以前打开特别暗的月夜照片，画面会有些变化。
+- 「本色」重做了：颜色和明暗先对齐相机直出，肤色不再偏黄。
+- 「本色」按每张照片的需要压高光、提阴影、修曝光：曝光准的几乎不动，过曝很严重的会一直压到合适。
+- 六个内置风格的红色和橙色收了一点，配合新的「本色」。
+- 注意：以前调过的照片保持原样。打开照片会慢一点点，导出一张大约多 1.5 秒。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
-This update is about landscapes: a much better sky mask, cleaner dehaze, and many fixes to rotation, HDR, panoramas and export.
-
-### New
-
-- A much better sky mask. It finds sunsets, night skies and sky behind bridges and branches, and no longer mistakes water for sky. It needs the "Sky and people detection" model; if you already downloaded People detection, you have it.
+This update rebuilds Faithful, the default look: true colors first, then only the light each photo needs.
 
 ### Improved
 
-- Darkening the sky in high-ISO photos no longer leaves blocks and specks.
-- Dehaze no longer leaves a pale outline around hills and trees.
-- HDR merges keep more detail in windows, lamps and reflections. Very wide panoramas can be straightened at full size.
-- Less memory: about 2 GB less for detection and 1 GB less for AI denoise.
-
-### Fixed
-
-- Turning a photo back and forth could leave it sideways, and turning it during an export could crop the wrong part.
-- Edits made while the app was busy turning, syncing or switching versions could be lost.
-- A crop pasted from a photo with another shape could differ between the preview and the export.
-- Wide-gamut 16-bit TIFF files now open with the right colors.
+- Faithful now matches the color and brightness of the camera's own JPEG, so skin no longer turns yellow.
+- Faithful adjusts highlights, shadows and exposure as much as each photo needs. Well exposed photos barely change; badly overexposed ones are pulled down as far as it takes.
+- Six built-in styles have slightly calmer reds and oranges to suit the new Faithful look.
 
 ### Good to know
 
-- Photos that already use a sky mask or dehaze, and very dark moonlit photos, will look somewhat different.
+- Photos you edited before keep their look. Opening a photo takes slightly longer, and exporting one takes about 1.5 seconds more.
 
 ### Install
 
