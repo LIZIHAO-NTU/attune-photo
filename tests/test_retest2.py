@@ -477,11 +477,12 @@ def test_old_and_new_tone_pixels():
         before = app.base_render(sid).copy()
         _edit(app, pid, sid, {})
         (app.cfg.data / "old_tone.json").unlink()
+        (app.cfg.data / "old_base.json").unlink()
         old = App(app.cfg, app.profile.name)
         old._dl = app._dl
         try:
             assert old.old_tone(sid) and not old.old_tone(ids[-1])
-            reference = np.asarray(benshe.develop(raw, legacy=True)[0], float)
+            reference = np.asarray(benshe.develop(raw, legacy=True, old=True)[0], float)
             assert np.mean(np.abs(reference - before * 255)) > 1
             for size in ("440", "1400", "full"):
                 jpg = _api(old, f"/look/{sid}?w={size}&p={pid}&ver=v1")

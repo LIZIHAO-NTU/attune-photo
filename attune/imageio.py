@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import math
 import threading
 import re
 from contextlib import contextmanager
@@ -90,6 +91,21 @@ def iso_of(path: str | Path) -> int | None:
         except Exception:
             pass
     return iso
+
+
+def light_of(path: str | Path) -> float | None:
+    """拍摄现场有多亮（ISO 100 的曝光值）：晴天约 15，室内约 7，夜景 5 以下。参数不全时返回 None。"""
+    def value(e):
+        n, s, iso = e["fnum"] or 5.6, e["exposure"], e["iso"]         # 手动镜头不记光圈：按 f/5.6 估，分得清白天夜里就够
+        return math.log2(n * n / s * 100 / iso) if s and iso and min(n, s, iso) > 0 else None
+    ev = value(exif_summary(path))
+    if ev is None and Path(path).suffix.lower() in RAW_EXT:        # CR3、RAF：看内嵌的 JPEG
+        try:
+            with Image.open(io.BytesIO(_raw_thumb(Path(path))[0])) as im:
+                ev = value(_exif_summary(im))
+        except Exception:
+            pass
+    return ev
 
 
 class OriginalError(OSError):

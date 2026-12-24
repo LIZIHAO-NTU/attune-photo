@@ -176,6 +176,7 @@ class App:
         self._old_tone = before_new_tone(cfg.data, cfg.profiles, self.projects)
         self._old_jpg = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_jpg.json")
         self._old_glow = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_glow.json")
+        self._old_base = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_base.json")
         self.jobs = {}
         self._jobs_lock = threading.Lock()
         from . import orient
@@ -212,6 +213,9 @@ class App:
     def old_glow(self, sid: int) -> bool:
         return int(sid) in self._old_glow
 
+    def old_base(self, sid: int) -> bool:
+        return int(sid) in self._old_base
+
     def keeps_original(self, s) -> bool:
         """默认保持原样的照片：没有 RAW，也不是自己合成的全景、HDR，改规则之前也没调过、导出过。"""
         from .benshe import is_merged
@@ -220,11 +224,12 @@ class App:
     def active_slot(self):
         return self._job_slot or self.profile.settings.get("active_style") or "默认"
 
-    def style_list(self) -> list:
-        """界面上列出的风格（不含本色），顺序和按钮一致。"""
+    def style_list(self, sid: int | None = None) -> list:
+        """界面上列出的风格（不含本色），顺序和按钮一致。sid：这张照片用的配方，见 find_style。"""
         from .sharing import load_styles
-        from .styles import BUILTIN
-        return [(s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
+        from .styles import BUILTIN, before
+        old = sid is not None and self.old_base(sid)
+        return [(before(s) if old else s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
 
     def style_sheet(self, sid: int, crop: dict | None = None, protect: bool = True) -> bytes:
         """这张照片套上每个风格的小图，从上到下拼成一张，第一格是本色。给风格按钮当背景。"""
@@ -243,18 +248,19 @@ class App:
             top, left = (v.shape[0] - H) // 2, (v.shape[1] - W) // 2
             return np.ascontiguousarray(v[top:top + H, left:left + W], np.float32)
         x, a = cell(x), None if a is None else cell(a)
-        cells = [x] + [people.apply(x.copy(), s, 1.0, a) for s, _ in self.style_list()]
+        cells = [x] + [people.apply(x.copy(), s, 1.0, a) for s, _ in self.style_list(sid)]
         buf = io.BytesIO()
         Image.fromarray(np.rint(np.clip(np.concatenate(cells), 0, 1) * 255).astype(np.uint8)).save(buf, "JPEG", quality=88)
         return buf.getvalue()
 
-    def find_style(self, name: str):
+    def find_style(self, name: str, sid: int | None = None):
+        """sid：给哪张照片用。「本色」换算法以前就调好的照片，内置风格也用当时的配方。"""
         from .sharing import load_styles
-        from .styles import BUILTIN, RENAMED
+        from .styles import BUILTIN, RENAMED, before
         name = RENAMED.get(name, name)
         for s in list(BUILTIN) + load_styles(self.profile):
             if s.name == name:
-                return s
+                return before(s) if sid is not None and self.old_base(sid) else s
         raise KeyError(name)
 
     def profile_info(self) -> dict:
@@ -851,8 +857,8 @@ class App:
         sb, emb = profile.slot_dir(slot) / "benshe_scene.npz", None
         model = None
         if sb.exists():          # 「自动学习」关掉只是不再学新的，已学到的照样用
-            from .color_learn import _model
-            model = _model(profile, slot)
+            from .color_learn import _model, fits
+            model = fits(_model(profile, slot), self.old_base(sid))
         if model is not None:
             try:
                 with self.cat.lock:
@@ -874,7 +880,7 @@ class App:
             if cached is not None and cache and not auto_only:     # 导出不用预览的：原片可能刚被别的软件改过
                 return cached
         from .benshe import develop, develop_float
-        kw["legacy"], kw["clip"] = self.old_tone(sid), self.old_glow(sid)
+        kw["legacy"], kw["clip"], kw["old"] = self.old_tone(sid), self.old_glow(sid), self.old_base(sid)
         if int(sid) in self._old_jpg:
             kw["jpg_auto"] = True
         if emb is not None and not fixed:
@@ -1233,7 +1239,7 @@ class App:
         只认同一个 full 对象（降噪、去污点、换照片都会给新的对象）；风格按内容认，改了同名风格也不会拿错。"""
         from . import geometry as G
         from .styles import mix
-        st = self.find_style(style) if style and style != "本色" else None
+        st = self.find_style(style, sid) if style and style != "本色" else None
         key = (sid, size, json.dumps(crop, sort_keys=True), json.dumps(masks, sort_keys=True), id(self.finder),
                style, None if st is None else (protect and self.people.ready(), st.to_json(), None if st.lut is None else hash(st.lut.tobytes())), float(strength))
         small = full.shape[0] * full.shape[1] <= MASK_CACHE_PX
@@ -1274,7 +1280,7 @@ class App:
         full = self.base_render(sid, 1400)
         im = G.apply(full, crop)
         if style and style != "本色":
-            im = self.with_style(sid, im, self.find_style(style), strength, full, crop, protect)
+            im = self.with_style(sid, im, self.find_style(style, sid), strength, full, crop, protect)
         H, W = im.shape[:2]
         r = max(2, round(min(H, W) * 0.006))
         cx, cy = round(min(max(x, 0), 1) * (W - 1)), round(min(max(y, 0), 1) * (H - 1))
@@ -1938,7 +1944,7 @@ def make_handler(app: App):
                             old = str(b.get("style", "本色"))
                             tweak, strength = _clean_ops(b.get("tweak")), float(b.get("strength", 1.0))
                             tweak.pop("protect_off", None)          # 这张照片的选择，不是风格的一部分
-                            under = None if old == "本色" or strength <= 0 else app.find_style(old)
+                            under = None if old == "本色" or strength <= 0 else app.find_style(old, b.get("shot"))
                             if under is None and not tweak:
                                 raise ValueError(t("现在就是本色，没有可以存的调整"))
                             return self._json({"name": save_style(profile, compose(name, under, strength, tweak))})

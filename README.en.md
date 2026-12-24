@@ -45,7 +45,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - Lightroom-style keys: P pick, X / U unpick, 1–5 stars; existing Lightroom ratings are read on import.
 
 **Edit**
-- Default "Faithful" look: anchored to the camera's metering, it restores what you saw, recovers highlights and keeps night scenes dark. It is not a filter. What it changed is shown on the sliders, so you can carry on from there.
+- Default "Faithful" look: colour and brightness match the camera's own JPEG, then highlights, shadows and exposure are adjusted as much as each photo needs, and night scenes stay dark. It is not a filter. What it changed is shown on the sliders, so you can carry on from there.
 - Once you have exported enough photos, the app asks whether Faithful should learn your editing taste (from RAW files only for now). The result is used only if it gets closer to your own edits, and photos you have already edited do not change.
 - 15 fixed styles with a strength slider; import `.cube` LUTs, Lightroom presets, or make a style from a reference photo; save your own styles and share them as a short code.
 - The usual tools: light, white balance, curves, HSL, colour grading, texture / clarity / dehaze, sharpening, vignette, grain, crop and straighten (with auto-straighten and perspective), defringe.

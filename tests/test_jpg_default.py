@@ -77,8 +77,9 @@ def test_upgrade_keeps_finished_jpgs():
 
 def test_raw_and_own_merges_still_get_the_default_look(tmp):
     _gradient(tmp / "a.dng")
-    _, p, raw = develop(tmp / "a.dng", size=400)
-    assert raw and p.sat == 1.15
+    new, _, raw = develop(tmp / "a.dng", size=400)
+    old, p, _ = develop(tmp / "a.dng", size=400, old=True)
+    assert raw and p.sat == 1.15 and np.asarray(new).std() > 5 and np.asarray(old).std() > 5
     app = App(Config(tmp, cpu=True), "测试")
     try:
         row = dict(id=9, raw=None, jpg=str(tmp / "merged" / "pano_x_3.tif"))

@@ -13,13 +13,12 @@ import json
 import time
 from collections import OrderedDict
 from contextlib import closing
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from .benshe import Bias, analyze, decode_linear, implied_bias, lab_stats, render
+from .benshe import Bias, implied_bias, lab_stats, prepare, show
 from .catalog import Catalog
 from .exportfiles import keep_broken
 from .i18n import source
@@ -30,7 +29,7 @@ MIN_NEW = 10           # 新导出的至少这么多张才值得再学一次
 MIN_TWEAKED = 5        # 其中至少这么多张动过滑块；全都没动说明现在的偏好就合适
 MARGIN = 0.97          # 误差至少小 3% 才算更好，免得来回换
 SIZE = 500
-_EMPTY = dict(pins={}, samples={}, pending={}, trained=0.0, sec=None)
+_EMPTY = dict(pins={}, samples={}, pending={}, trained=0.0, sec=None, redone=0.0)
 _seen: OrderedDict = OrderedDict()
 _models: OrderedDict = OrderedDict()
 
@@ -133,6 +132,17 @@ def _model(prof, slot):
     return hit[1]
 
 
+def fits(model, old: bool):
+    """这张照片能不能用学到的偏好：偏好是相对哪一版「本色」学的，就只用在那一版上。"""
+    return model if model is not None and (model.base == 1) == bool(old) else None
+
+
+def _stale(d: dict) -> list[str]:
+    """相对旧「本色」量的样本：成片还作数，「本色」那一半要重新量。"""
+    from .benshe_learn import BASE
+    return [i for i, s in d["samples"].items() if s.get("v", 1) != BASE and i not in d["pending"]]
+
+
 def stamp(prof, slot):
     """现在用的是哪一份偏好：换了档位或学了新的就会变。"""
     try:
@@ -190,7 +200,8 @@ def _with_deleted(projects):
 
 def before_new_tone(data: Path, profiles: Path, projects, name: str = "old_tone.json") -> set[int]:
     """「本色」换算法之前就调过、导出过的照片，继续用以前的算法。升级后第一次打开时记一次。
-    old_tone.json：换高光处理；old_jpg.json：JPG 改成默认保持原样；old_glow.json：灯牌的颜色不再直接截掉。"""
+    old_tone.json：换高光处理；old_jpg.json：JPG 改成默认保持原样；old_glow.json：灯牌的颜色不再直接截掉；
+    old_base.json：「本色」改成对齐相机直出、按需要调光影。"""
     from .exportfiles import write_text
     from .prefs import Profile, list_profiles
     path = data / name
@@ -217,7 +228,8 @@ def activate(prof, slot: str, model, cat, projects) -> None:
         old = _model(prof, slot)
         ids = touched(_with_deleted(projects), prof.read_events(), prof.name) - {int(i) for i in read(prof, slot)["pins"]}
         E = _features(cat, ids) if old is not None else {}
-        pins = {str(i): _values(old.predict(E[i])) if i in E else None for i in ids}
+        before = before_new_tone(projects.dir.parent, prof.dir.parent, projects, "old_base.json")
+        pins = {str(i): _values(old.predict(E[i])) if i in E and fits(old, i in before) else None for i in ids}
         update(prof, slot, lambda d: d["pins"].update(pins))
         path = prof.slot_dir(slot) / "benshe_scene.npz"
         if old is None and path.exists():
@@ -259,12 +271,15 @@ def queue(app, rec: dict, ids, version=None) -> None:
 def offer(app) -> dict | None:
     """值得问用户要不要学时，返回张数和大约要多久。"""
     d = read(app.profile, app.active_slot())
-    p = d["pending"]
-    if len(p) < MIN_NEW or sum(bool(v) for v in p.values()) < MIN_TWEAKED:
+    p, stale = d["pending"], _stale(d)
+    # 「本色」换过算法：以前学到的要重新量一遍才能接着用，只提一次
+    again = bool(stale) and not d["redone"] and _model(app.profile, app.active_slot()) is not None
+    if not again and (len(p) < MIN_NEW or sum(bool(v) for v in p.values()) < MIN_TWEAKED):
         return None
     if len(set(p) | set(d["samples"])) < MIN_SAMPLES:
         return None
-    return dict(n=len(p), minutes=max(1, round(len(p) * (d["sec"] or 2.0) / 60)))
+    n = len(p) + len(stale)
+    return dict(n=n, minutes=max(1, round(n * (d["sec"] or 2.0) / 60)))
 
 
 # ---------------------------------------------------------------- 学习和检验
@@ -327,21 +342,30 @@ class ColorLearnJob(Job):
         super().__init__()
 
     def _sample(self, cat, sid: int, tweak: dict):
+        from .benshe_learn import BASE
         from .styles import apply_ops
         row = next(iter(cat.shots(f"id = {int(sid)}")), None)
         if row is None or not row["raw"]:
             return None
-        x, raw = decode_linear(row["raw"], SIZE)
-        p = analyze(x, raw)
-        prof, slot = self.app.profile, self.app.active_slot()
+        x, raw, look = prepare(row["raw"], SIZE)
+        prof, slot, old = self.app.profile, self.app.active_slot(), self.app.old_base(sid)
         fixed, bias = pinned(prof, slot, sid)
-        if not fixed and self.current is not None and sid in self.E:
-            bias = self.current.predict(self.E[sid])
-        seen = replace(p, legacy=self.app.old_tone(sid), clip=self.app.old_glow(sid))       # 用户当时看到的样子
-        final = render(x, seen + bias.clamp(raw) if bias else seen, raw)
+        model = fits(self.model, old)
+        if not fixed and model is not None and sid in self.E:
+            bias = model.predict(self.E[sid])
+        final = show(x, raw, look, bias, old, self.app.old_tone(sid), self.app.old_glow(sid))[0]       # 用户当时看到的样子
         if tweak:
             final = apply_ops(final, tweak)
-        return dict(n=_stats(render(x, p, raw)), f=_stats(final), t=time.time(), tweak=tweak)
+        return dict(n=_stats(show(x, raw, look)[0]), f=_stats(final), t=time.time(), tweak=tweak, v=BASE)
+
+    def _again(self, cat, sid: int, sample: dict):
+        """「本色」换过算法：成片不变，重新量「本色」那一半。"""
+        from .benshe_learn import BASE
+        row = next(iter(cat.shots(f"id = {int(sid)}")), None)
+        if row is None or not row["raw"]:
+            return None
+        x, raw, look = prepare(row["raw"], SIZE)
+        return dict(sample, n=_stats(show(x, raw, look)[0]), v=BASE)
 
     def _real_check(self, cat, samples, ids, seen) -> bool:
         """换算是近似的，再真的显影几张，看成品是不是也更接近。"""
@@ -351,30 +375,33 @@ class ColorLearnJob(Job):
             self.check_cancel()
             row = next(iter(cat.shots(f"id = {int(i)}")), None)
             try:
-                x, raw = decode_linear(row["raw"], SIZE)
+                x, raw, look = prepare(row["raw"], SIZE)
             except (TypeError, OSError, ValueError, RuntimeError):
                 continue
-            p, e = analyze(x, raw), self.E[int(i)]
+            e = self.E[int(i)]
             for out, b in ((new, seen[i].predict(e)), (old, self.current.predict(e) if self.current else None)):
-                st = _stats(render(x, p + b.clamp(raw) if b else p, raw))
+                st = _stats(show(x, raw, look, b)[0])
                 out.append(sum(_dist(st, samples[i]["f"]).values()))
         return len(new) >= 5 and is_better(new, old)
 
     def _run(self):
+        from .benshe_learn import BASE
         try:
             prof, slot = self.app.profile, self.app.active_slot()
             start = read(prof, slot)
             pending = dict(start["pending"])
-            self.current = _model(prof, slot)
-            self.tick(stage=source("学习调色习惯"), total=len(pending))
+            again = [i for i in _stale(start)]
+            self.model = _model(prof, slot)
+            self.current = fits(self.model, False)
+            self.tick(stage=source("学习调色习惯"), total=len(pending) + len(again))
             with closing(Catalog(self.app.cfg.catalog)) as cat:
                 self.E = _features(cat, {int(i) for i in [*pending, *start["samples"]]})
                 fresh, done, t0 = {}, [], time.monotonic()
                 try:
-                    for k, (i, tweak) in enumerate(pending.items()):
+                    for k, i in enumerate([*pending, *again]):
                         self.check_cancel()
                         try:
-                            s = self._sample(cat, int(i), tweak)
+                            s = self._sample(cat, int(i), pending[i]) if i in pending else self._again(cat, int(i), start["samples"][i])
                         except (OSError, ValueError, RuntimeError):
                             s = None                       # 原片不在或读不了：这张不学
                         done.append(i)
@@ -386,14 +413,19 @@ class ColorLearnJob(Job):
 
                     def keep(d):
                         for i in done:                     # 学的时候又导出了别的样子：以新的为准，这次的不留
-                            if d["pending"].get(i) == pending[i]:
+                            if i not in pending:
+                                if i in fresh and d["samples"].get(i) == start["samples"][i]:
+                                    d["samples"][i] = fresh[i]
+                            elif d["pending"].get(i) == pending[i]:
                                 del d["pending"][i]
                                 if i in fresh:
                                     d["samples"][i] = fresh[i]
                         if done:
                             d["sec"] = round(sec, 2)
+                        if len(done) == len(pending) + len(again):
+                            d["redone"] = time.time()
                     d = update(prof, slot, keep)
-                samples = d["samples"]
+                samples = {i: s for i, s in d["samples"].items() if s.get("v", 1) == BASE}
                 model, ids, seen, ok = train(samples, self.E, self.current, d["trained"])
                 if ok and self._real_check(cat, samples, ids, seen):
                     self.check_cancel()
@@ -413,7 +445,8 @@ class ColorLearnJob(Job):
 
 def remember_samples(prof, slot: str, samples) -> None:
     """从老照片学习时算好的配对也留着，以后接着学不会忘掉。"""
+    from .benshe_learn import BASE
     now = time.time()
     update(prof, slot, lambda d: d["samples"].update(
-        {str(s["card_id"]): dict(n=s["benshe"], f=s["final"], t=now) for s in samples}))
+        {str(s["card_id"]): dict(n=s["benshe"], f=s["final"], t=now, v=BASE) for s in samples}))
 

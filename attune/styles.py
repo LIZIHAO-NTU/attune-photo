@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -856,7 +856,7 @@ BUILTIN = [
     Style(source("湖光秋色"), note=source("天空和水面深而偏青，秋叶橙红浓郁，暗部透一点墨绿，适合晴天的山水和秋天"),
           ops=dict(exposure=-0.35, contrast=0.5, highlights=-0.35, whites=-0.4, black=-0.45, shadows=0.08, vibrance=0.25, vignette=-0.3,
                    hsl={"Blue": [-15, 0.75, -0.65], "Aqua": [8, 0.45, -0.45], "Green": [-30, -0.3, -0.35], "Yellow": [-29, 0.12, -0.15],
-                        "Orange": [-5, 0.15, 0.08], "Red": [8, 0.18, 0.08], "Magenta": [14, -0.1, 0]},
+                        "Orange": [-5, 0.04, 0.08], "Red": [8, -0.02, 0.08], "Magenta": [14, -0.1, 0]},
                    split={"shadow": [180, 0.3], "highlight": [32, 0.1]})),
     Style(source("沉静纪实"), note=source("颜色收敛、暗部扎实，适合街头和日常"),
           ops=dict(exposure=0.1, contrast=0.28, saturation=-0.28, highlights=-0.2, shadows=-0.05, clarity=0.18,
@@ -868,11 +868,11 @@ BUILTIN = [
                    split={"shadow": [20, 0.12], "highlight": [42, 0.35]})),
     Style(source("港风"), note=source("红色浓郁、暗部偏青绿、带颗粒，像八九十年代的港片"),
           ops=dict(contrast=0.25, fade=0.03, saturation=0.05, grain=0.35, vignette=-0.25, halation=0.25,
-                   hsl={"Red": [-3, 0.2, -0.05], "Orange": [-4, 0.08, 0], "Yellow": [-8, 0.05, 0], "Green": [25, -0.1, -0.1], "Blue": [-20, -0.15, -0.05]},
+                   hsl={"Red": [-3, 0.04, -0.05], "Orange": [-4, 0, 0], "Yellow": [-8, 0.05, 0], "Green": [25, -0.1, -0.1], "Blue": [-20, -0.15, -0.05]},
                    split={"shadow": [168, 0.42], "highlight": [36, 0.4]})),
     Style(source("青橙电影"), note=source("阴影偏青、高光和肤色偏橙，反差略高"),
           ops=dict(contrast=0.3, split={"shadow": [190, 0.5], "highlight": [32, 0.4], "balance": -0.2},
-                   hsl={"Green": [40, -0.4, -0.1], "Blue": [-10, 0.1, -0.1], "Orange": [0, 0.15, 0.05]},
+                   hsl={"Green": [40, -0.4, -0.1], "Blue": [-10, 0.1, -0.1], "Orange": [0, 0.05, 0.05], "Red": [0, -0.12, 0]},
                    vignette=-0.25)),
     Style(source("灰绿"), note=source("低饱和、绿色偏灰青，安静克制的电影感"),
           ops=dict(exposure=0.1, saturation=-0.28, fade=0.04, contrast=0.16,
@@ -881,23 +881,38 @@ BUILTIN = [
     Style(source("暗调"), note=source("压暗、浓郁、阴影偏冷高光偏暖的暗调电影感"),
           ops=dict(exposure=-0.55, contrast=0.32, highlights=-0.4, saturation=0.03,
                    split={"shadow": [205, 0.4], "highlight": [30, 0.35]}, vignette=-0.4,
-                   hsl={"Red": [0, 0.12, -0.1], "Orange": [0, -0.08, 0], "Blue": [-8, -0.2, -0.05]})),
+                   hsl={"Red": [0, 0, -0.1], "Orange": [0, -0.1, 0], "Blue": [-8, -0.2, -0.05]})),
     Style(source("柔光"), note=source("柔光、低反差、粉青色调，像记忆里的画面"),
           ops=dict(fade=0.08, contrast=-0.3, glow=0.35, saturation=-0.15,
                    split={"shadow": [185, 0.3], "highlight": [330, 0.3]}, exposure=0.15)),
     Style(source("霓虹夜色"), note=source("冷蓝的暗部，灯光带一圈红晕，适合夜景"),
           ops=dict(temp=-0.8, contrast=0.2, vibrance=0.15, halation=1.0, grain=0.25,
                    split={"shadow": [195, 0.5], "highlight": [195, 0.1]},
-                   hsl={"Green": [30, -0.2, 0], "Orange": [0, -0.1, 0.05]})),
+                   hsl={"Green": [30, -0.2, 0], "Orange": [0, -0.12, 0.05], "Red": [0, -0.14, 0]})),
     Style(source("黑金"), note=source("只留下金色的灯光，其余接近黑白，适合城市夜景"),
           ops=dict(contrast=0.3, clarity=0.2, exposure=-0.05, keep_hue=[35, 40],
-                   hsl={"Red": [18, -0.1, 0], "Orange": [6, 0.15, 0.1], "Yellow": [-14, 0, 0.05]},
+                   hsl={"Red": [18, -0.18, 0], "Orange": [6, 0.05, 0.1], "Yellow": [-14, 0, 0.05]},
                    split={"highlight": [40, 0.25]})),
     Style(source("冷峻"), note=source("高反差、低饱和、质感硬朗，像留银冲洗的电影"),
           ops=dict(exposure=0.2, saturation=-0.55, contrast=0.45, whites=0.4, clarity=0.35, grain=0.3, split={"shadow": [215, 0.12]})),
     Style(source("黑白"), note=source("橙色滤镜式黑白，天空更深、肤色更亮"),
           ops=dict(bw=[0.55, 0.53, -0.08], contrast=0.32, clarity=0.12, grain=0.2)),
 ]
+
+
+# 「本色」改成对齐相机直出以后，红色和橙色比以前浓，这几个风格收了一点。以前就调好的照片还用原来的配方。
+_BEFORE = {"湖光秋色": {"Orange": [-5, 0.15, 0.08], "Red": [8, 0.18, 0.08]},
+           "港风": {"Red": [-3, 0.2, -0.05], "Orange": [-4, 0.08, 0]},
+           "青橙电影": {"Orange": [0, 0.15, 0.05], "Red": [0, 0, 0]},
+           "暗调": {"Red": [0, 0.12, -0.1], "Orange": [0, -0.08, 0]},
+           "霓虹夜色": {"Orange": [0, -0.1, 0.05], "Red": [0, 0, 0]},
+           "黑金": {"Red": [18, -0.1, 0], "Orange": [6, 0.15, 0.1]}}
+
+
+def before(style: Style) -> Style:
+    """这个内置风格在 0.3.1 以前的样子。没改过的、自己存的原样返回。"""
+    old = _BEFORE.get(style.name) if any(style is s for s in BUILTIN) else None
+    return replace(style, ops=dict(style.ops, hsl=dict(style.ops["hsl"], **old))) if old else style
 
 
 # 改过名的内置风格。旧项目和旧记录里还存着原来的名字，读取时换成现在的。

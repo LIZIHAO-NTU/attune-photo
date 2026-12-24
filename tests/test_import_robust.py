@@ -425,7 +425,7 @@ def test_migration_uses_only_readable_ids_from_both_folders(tmp):
         assert migrate(finals)["matched"] == 2
         (finals / "后来坏了.jpg").write_bytes(b"")
         with patch("attune.benshe_learn.scene_run", wraps=scene_run) as scene, \
-                patch("attune.benshe_learn.decode_linear", return_value=(np.full((32, 48, 3), 0.25, np.float32), True)), \
+                patch("attune.benshe_learn.prepare", return_value=(np.full((32, 48, 3), 0.25, np.float32), True, None)), \
                 patch("attune.benshe_learn.load_preview", wraps=imageio.load_preview) as load, \
                 patch("attune.evaluate.load_dataset", wraps=load_dataset) as dataset:
             res = migrate(finals, learn_color=True)

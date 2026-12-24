@@ -44,8 +44,7 @@ def _export(project, dest, fmt, tweak=None):
 
 
 def _render(src):
-    x, raw = benshe.decode_linear(src, 4096, sharp=True)
-    return benshe.render(x, benshe.analyze(x, raw), raw)
+    return benshe.develop_float(src, None, 4096)[0]
 
 
 def _read16(path):

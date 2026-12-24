@@ -1,4 +1,8 @@
-"""「本色」模式原型：还原拍摄时看到的明暗和颜色，只修正过曝、欠曝和偏色，不额外加风格。
+"""「本色」：还原拍摄时看到的明暗和颜色，只修正过曝、欠曝，不额外加风格。
+
+相机 RAW 的「本色」在 truecolor 里：颜色对齐相机直出，再按需要调光影。
+这个文件管解码，以及 truecolor 之前的算法（analyze + render）——以前就调过、导出过的照片，
+自己合成的全景 / HDR，和「自动」建议里的 JPG 还用它。
 
 处理都在场景线性的浮点空间里进行，RAW 和 JPEG 走同一套算子：
   解码 → 线性 RGB → 白平衡微调 → 曝光 → 局部影调压缩（救高光、提阴影）→ 胶片式影调曲线 → 饱和度 → sRGB
@@ -64,7 +68,7 @@ def _camera_frame(z) -> tuple[float, float]:
 
 
 def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_compute: bool = False,
-                  sharp: bool = False) -> tuple[np.ndarray, bool]:
+                  sharp: bool = False, info: dict | None = None) -> tuple[np.ndarray, bool]:
     """返回 (线性 sRGB 浮点图, 是否 RAW)。
 
     RAW 的线性数据本身没有「曝光意图」，这里用相机内嵌预览（相机自己的测光与渲染）
@@ -73,6 +77,7 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
     ai：AI 降噪强度 0..1。算过的照片在显影前把马赛克换成降噪后的（见 ai_denoise）；
     没算过的照片只有 ai_compute（导出）时才现算，预览不会卡住。
     sharp：完整解码时还原拍摄的轻微模糊（见 capture）。合成全景、HDR 用的底片不做，免得叠加。
+    info：给一个空字典，相机 RAW 会填上 white（亮度乘了多少）和 ref（相机直出的小图，读不出就没有）。
     """
     p = Path(path)
     check_original(p)
@@ -121,12 +126,17 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
         white = 1.0
         x = np.ascontiguousarray(orient.apply_array(x, p))      # 预览已经按用户补转的方向转好，要先转成一样再逐点比亮度
         try:
-            ref = srgb_to_linear(np.asarray(load_preview(p, 512), np.float32) / 255)
+            cam = np.asarray(load_preview(p, 512), np.float32) / 255
+            ref = srgb_to_linear(cam)
+            if info is not None:
+                info["ref"] = cam
             yr, yx = luminance(ref), luminance(cv2.resize(x, ref.shape[1::-1], interpolation=cv2.INTER_AREA))
             white = _camera_gain(yr, yx)
             x = x * np.float32(white)
         except Exception:
             pass
+        if info is not None:
+            info["white"] = white
         if sharp:
             x = restore(x, white, iso_of(p), ai)
             if s < 1:                      # 先还原再缩小
@@ -359,22 +369,49 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     return out
 
 
-def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False, clip: bool = False,
-                  auto: dict | None = None, jpg_auto: bool = False, **kw) -> tuple[np.ndarray, Params, bool]:
-    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
-    auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。
-    JPG、HEIC 这类已经由相机或作者调过一次颜色，默认保持原样；jpg_auto：照样自动调（以前就调好的照片）。"""
-    x, raw = decode_linear(path, size, sharp=True, **kw)
-    if not raw and not jpg_auto:
-        return linear_to_srgb(x), Params(), raw
+def prepare(path, size: int, **kw):
+    """返回 (线性图, 是否按 RAW 显影, look)。look 是这张照片的「本色」；不是相机 RAW 时是 None，用 analyze + render。"""
+    info = {}
+    x, raw = decode_linear(path, size, info=info, **kw)
+    if not info:
+        return x, raw, None
+    from .imageio import light_of
+    from .truecolor import Look
+    return x, raw, Look(x, info.get("ref"), info["white"], light_of(path))
+
+
+def show(x, raw, look, bias: Bias | None = None, old: bool = False, legacy: bool = False, clip: bool = False):
+    """显影。old：用 0.3.1 以前的算法。返回 (sRGB 浮点图, 参数)。"""
+    if look is not None and not old:
+        return look.render(x, bias=bias.clamp(raw) if bias else None), Params(ev=look.ev)
     p = analyze(x, raw)
     p.legacy, p.clip = legacy, clip
     if bias is not None:
         p = p + bias.clamp(raw)
-    out = render(x, p, raw)
+    return render(x, p, raw), p
+
+
+def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False, clip: bool = False,
+                  auto: dict | None = None, jpg_auto: bool = False, old: bool = False, **kw) -> tuple[np.ndarray, Params, bool]:
+    """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
+    auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。
+    JPG、HEIC 这类已经由相机或作者调过一次颜色，默认保持原样；jpg_auto：照样自动调（以前就调好的照片）。
+    old：用 0.3.1 以前的「本色」（那时已经调过、导出过的照片，颜色不能变）。"""
+    if old:
+        x, raw = decode_linear(path, size, sharp=True, **kw)
+        look = None
+    else:
+        x, raw, look = prepare(path, size, sharp=True, **kw)
+    if not raw and not jpg_auto:
+        return linear_to_srgb(x), Params(), raw
+    out, p = show(x, raw, look, bias, old, legacy, clip)
     if auto is not None:
-        from .autolook import auto_ops
-        auto.update(auto_ops(x, out, p, raw))
+        from .autolook import auto_ops, solve, used
+        if look is None:
+            auto.update(auto_ops(x, out, p, raw))
+        else:
+            k = max(1, round(max(x.shape[:2]) / 500))
+            auto.update(solve(look.render(np.ascontiguousarray(x[::k, ::k]), light=False), out[::k, ::k], used(look, bias)))
     return out, p, raw
 
 

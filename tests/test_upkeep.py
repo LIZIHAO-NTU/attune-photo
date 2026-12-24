@@ -58,6 +58,7 @@ def test_unanalysed_photo_is_still_cached():
                 assert app.base_render(sid) is a
 
             class Bias:
+                base = 2
                 load = load_or_none = classmethod(lambda cls, p: cls())
 
                 def predict(self, e):

@@ -1426,7 +1426,7 @@ function curveKey(key,dx,dy,step){
 let REC=null;
 function ownOpen(){showM(`<h2>${t("存成我的风格")}</h2><p>${t("包含现在的风格、强度和所有滑块，不包含裁剪和蒙版。以后可以用在别的照片上，也可以在「设置」里生成分享码发给朋友。")}</p>
  ${field(t("名字"),inp('ownN',t("给它起个名字")))}<p id="ownM" role="alert" class="mut"></p><p><button onclick="closeM()">${t("取消")}</button><button class="primary" onclick="ownSave()">${t("保存")}</button></p>`,'#ownN')}
-async function ownSave(){const msg=$('#ownM');if(msg.dataset.busy)return;msg.dataset.busy=1;const e=E,open=modalCurrent(),r=await api('/api/style/save',{name:$('#ownN').value,style:e.style,strength:e.s,tweak:e.t});
+async function ownSave(){const msg=$('#ownM');if(msg.dataset.busy)return;msg.dataset.busy=1;const e=E,open=modalCurrent(),r=await api('/api/style/save',{name:$('#ownN').value,style:e.style,strength:e.s,tweak:e.t,shot:e.id});
  if(r.error){delete msg.dataset.busy;if(open())msg.textContent=r.error;return}
  // 风格已经存下，只是列表没刷新成功：关掉窗口，别让人再存一遍
  const ok=await loadStyles();if(!open()||E!==e)return;if(!ok)return closeM();

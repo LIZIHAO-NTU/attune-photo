@@ -328,7 +328,7 @@ class ExportJob(Job):
                 self.lost.append(row["stem"])
         if c and c["style"] != "本色":
             try:
-                x = app.with_style(sid, x, app.find_style(c["style"]), c.get("strength", 1.0), full, geo, protect)
+                x = app.with_style(sid, x, app.find_style(c["style"], sid), c.get("strength", 1.0), full, geo, protect)
             except KeyError:
                 pass            # 风格已被删除：按本色导出
         del full

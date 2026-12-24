@@ -45,7 +45,7 @@ def _app(folder, count=1):
     app._job_slot = None
     app.profile = SimpleNamespace(name="复测", settings={}, slot_dir=lambda slot: folder,
                                   log=lambda *a, **kw: None)
-    app._old_tone = app._old_glow = app._old_jpg = set()
+    app._old_tone = app._old_glow = app._old_jpg = app._old_base = set()
     app.thumbs = folder
     app.cfg = SimpleNamespace(data=folder)
     for key in ("_base_cache", "_auto_ops", "_noise_cache", "_drafts", "_mask_cache"):

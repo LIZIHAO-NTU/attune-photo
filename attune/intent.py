@@ -138,7 +138,7 @@ class SyncJob(Job):
     def _base(self, sid, style, strength):
         from .styles import apply
         x = small(self.app.base_render(sid, 512, cache=False))
-        return apply(x, self.app.find_style(style), strength) if style and style != "本色" else x
+        return apply(x, self.app.find_style(style, sid), strength) if style and style != "本色" else x
 
     def _run(self):
         try:

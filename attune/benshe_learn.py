@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from .i18n import t
-from .benshe import Bias, analyze, decode_linear, implied_bias, lab_stats, median_bias, render
+from .benshe import Bias, implied_bias, lab_stats, median_bias, prepare, show
 from .catalog import Catalog
 from .history import pair_scope
 from .imageio import load_preview
@@ -30,6 +30,8 @@ def _dist(s, t):
                 C=abs(s["C"] - t["C"]), Lstd=abs(s["Lstd"] - t["Lstd"]))
 
 
+BASE = 2               # 偏好是「相对哪一版本色」学的。本色换了算法，以前学到的偏移就对不上，要重新量
+
 BIAS_KEYS = ["ev", "temp", "tint", "contrast", "sat"]
 
 
@@ -40,6 +42,7 @@ class SceneBias:
     def __init__(self, lam=3.0):
         self.lam = lam
         self.med = self.mu = self.W = None
+        self.base = BASE
 
     @staticmethod
     def _y(b: Bias):
@@ -67,13 +70,14 @@ class SceneBias:
     def save(self, path):
         from .exportfiles import atomic_output
         with atomic_output(Path(path), ".npz") as tmp:
-            np.savez(tmp, med=self.med, mu=self.mu, W=self.W, lam=self.lam)
+            np.savez(tmp, med=self.med, mu=self.mu, W=self.W, lam=self.lam, base=self.base)
 
     @classmethod
     def load(cls, path):
         z = np.load(io.BytesIO(Path(path).read_bytes()))       # 不占着文件，坏了也能立刻换掉
         m = cls(float(z["lam"]))
         m.med, m.mu, m.W = z["med"], z["mu"], z["W"]
+        m.base = int(z["base"]) if "base" in z else 1
         return m
 
     @classmethod
@@ -102,12 +106,12 @@ def collect(cat: Catalog, n=200, size=700, seed=0, log=print, card_where: str = 
     out = []
     for r in pairs[:n]:
         try:
-            x, raw = decode_linear(r["raw"], size)
-            p = analyze(x, raw)
-            neutral = Image.fromarray(np.rint(render(x, p, raw) * 255).astype(np.uint8))
+            x, raw, look = prepare(r["raw"], size)
+            out_, p = show(x, raw, look)
+            neutral = Image.fromarray(np.rint(out_ * 255).astype(np.uint8))
             fin = load_preview(r["final"], size)
             cam = load_preview(r["cam"], size) if r["cam"] else None
-            night = p.compress < 0 or (p.ev == 0 and p.temp == 0)
+            night = look.night if look else p.compress < 0 or (p.ev == 0 and p.temp == 0)
             out.append(dict(final_id=r["final_id"], card_id=r["card_id"], night=bool(night),
                             raw_path=r["raw"], final_path=r["final"], cam_path=r["cam"],
                             params=asdict(p), benshe=lab_stats(neutral), final=lab_stats(fin),
@@ -224,6 +228,8 @@ def scene_run(cat: Catalog, cfg, n=800, profile="default", folds=5, render_n=40,
     E, _ = cat.features([s["card_id"] for s in samples])
     B = [implied_bias(s["benshe"], s["final"]) for s in samples]
     current = _model(prof, slot)
+    if current is not None and current.base != BASE:
+        current = None                                    # 相对旧「本色」学的，没法直接比
     now = []                                              # 现在的偏好和成片的差距
     rng = np.random.default_rng(0)
     fold = rng.integers(0, folds, len(samples))

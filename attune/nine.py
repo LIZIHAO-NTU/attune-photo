@@ -178,11 +178,11 @@ class NineJob(Job):
             deltas = dict(zip(ids, unify_deltas([tones[i] for i in ids]))) if self.unify_tone else \
                 {i: np.zeros(3) for i in ids}
             order = arrange(ids, {i: picks.get(i, {}).get("score", 0.0) for i in ids}, tones)
-            style = app.find_style(self.style) if self.style and self.style != "本色" else None
+            styled = self.style and self.style != "本色"
             shown = []
             for i in order:
                 x = apply_delta(imgs[i], deltas[i]) if self.unify_tone else imgs[i]
-                shown.append(app.with_style(i, x, style, self.strength, imgs[i], None) if style else x)
+                shown.append(app.with_style(i, x, app.find_style(self.style, i), self.strength, imgs[i], None) if styled else x)
             buf = io.BytesIO()
             grid(shown).save(buf, "JPEG", quality=88)
             self.preview = buf.getvalue()
