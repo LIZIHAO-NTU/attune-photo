@@ -156,6 +156,7 @@ header{flex-wrap:wrap}header button,header .tab{white-space:nowrap}
 .side h3>[aria-expanded]{display:inline-flex;gap:6px;align-items:center}
 .side h3 .car{display:inline-block;transition:transform .15s;font-size:12px;color:var(--mut)}.side section.shut h3 .car{transform:rotate(-90deg)}
 .side section.shut .body{display:none}
+.styg h4{display:flex;align-items:center;gap:8px;margin:10px 0 0;padding:4px 0;font-size:13px;font-weight:500;cursor:pointer}.styg h4 .car{display:inline-block;transition:transform .15s;font-size:11px;color:var(--mut);margin-right:4px}.styg.shut h4 .car{transform:rotate(-90deg)}.styg .cur{color:var(--mut);font-weight:400;font-size:12px}.styg .styles{margin-top:4px}
 .sl{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:3px 0 7px;font-size:12px;align-items:center}
 .sl label{cursor:default}.sl output{min-width:48px;text-align:right;background:var(--input);border:1px solid var(--line);border-radius:6px;padding:0 5px;font-variant-numeric:tabular-nums}
 :is(.sl,.srow) input[type=range]{grid-column:1/3;width:100%;margin:2px 0 0;-webkit-appearance:none;appearance:none;height:16px;background:transparent;border:none}

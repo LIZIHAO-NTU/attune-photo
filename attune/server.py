@@ -244,9 +244,16 @@ class App:
     def style_list(self, sid: int | None = None) -> list:
         """界面上列出的风格（不含本色），顺序和按钮一致。sid：这张照片用的配方，见 find_style。"""
         from .sharing import load_styles
+        from dataclasses import replace
+
         from .styles import BUILTIN, before
         old = sid is not None and (self.old_light(sid) or self.old_base(sid))
-        return [(before(s, self.old_base(sid)) if old else s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
+        mine = load_styles(self.profile)
+        own = {s.name: s for s in mine}
+        out = [(before(s, self.old_base(sid)) if old else s, False) for s in BUILTIN if not s.group] + [(s, True) for s in mine if not s.hidden]
+        # 以前用分享码导入过的同名风格还用自己那份：没删就在上面，不再列一个；删了的也按那份显示，和 find_style 一致
+        return out + [(replace(own[s.name], note=s.note, group=s.group) if s.name in own else s, False)
+                      for s in BUILTIN if s.group and (s.name not in own or own[s.name].hidden)]
 
     def style_sheet(self, sid: int, crop: dict | None = None, protect: bool = True) -> bytes:
         """这张照片套上每个风格的小图，从上到下拼成一张，第一格是本色。给风格按钮当背景。"""
@@ -275,7 +282,7 @@ class App:
         from .sharing import load_styles
         from .styles import BUILTIN, RENAMED, before
         name = RENAMED.get(name, name)
-        for s in list(BUILTIN) + load_styles(self.profile):
+        for s in [*(s for s in BUILTIN if not s.group), *load_styles(self.profile), *(s for s in BUILTIN if s.group)]:
             if s.name == name:
                 return before(s, self.old_base(sid)) if sid is not None and (self.old_light(sid) or self.old_base(sid)) else s
         raise KeyError(name)
@@ -1807,7 +1814,7 @@ def make_handler(app: App):
                     return self._json(state)
                 if u.path == "/api/styles":
                     return self._json([dict(name=source("本色"), note=source("还原你拍摄时看到的样子"))] +
-                                      [dict(name=s.name, note=s.note, **({"mine": True} if mine else {}))
+                                      [dict(name=s.name, note=s.note, **({"mine": True} if mine else {}), **({"group": s.group} if s.group else {}))
                                        for s, mine in app.style_list()])
                 if u.path == "/api/cache":
                     return self._json(app.cache_info())

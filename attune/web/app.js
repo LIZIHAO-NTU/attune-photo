@@ -486,7 +486,7 @@ async function nineOpen(){const p=P,back=dialogOpener();if(!(await needStyles())
  showM(`<h2>${t("九图")} <span class="q" ${action(t("九图说明"))} onclick="event.stopPropagation();helpM('nine')">?</span></h2>
  <p class="mut">${t("从已选的照片里挑一组：既多样，又像同一组。")}</p>
  ${setRow(t("照片张数"),`<select id="nN" aria-label="${t("照片张数")}">${[9,6,4,3].map(n=>`<option>${n}</option>`).join('')}</select>`)}
- ${setRow(t("整组套用的风格"),`<select id="nS" aria-label="${t("整组套用的风格")}">${STY.map(x=>`<option value="${esc(x.name)}">${esc(styleName(x.name))}</option>`).join('')}</select>`)}
+ ${setRow(t("整组套用的风格"),`<select id="nS" aria-label="${t("整组套用的风格")}">${styOpts()}</select>`)}
  ${setRow(t("强度"),`<input type="range" id="nT" aria-label="${t("强度")}" min="0" max="1.5" step="0.05" value="1">`)}
  ${setRow(t("统一色调"),`<input type="checkbox" role="switch" class="sw" id="nU" aria-label="${t("统一色调")}" checked>`,t("把亮度和冷暖往这一组的中间拉近一些"))}
  <p><button onclick="nineGo()">${t("生成预览")}</button> <button onclick="closeM()">${t("取消")}</button></p><div id="nOut"></div>`,'#nN',back);firstTime('nine')}
@@ -586,7 +586,7 @@ async function profOpen(msg){const back=dialogOpener(),current=dialog;if(!(await
    +`<h4>${t("「本色」偏好档位")}</h4><div class="slots">${d.slots.map(n=>{const j=esc(JSON.stringify(n)),l=esc(slotLabel(n)),on=n===d.active_slot;return `<div class="slot ${on?'on':''}" ${ro?'':`oncontextmenu="ctxMenu(event,slotMenu(${j}))"`}><button class="sn" ${pressed(on)} aria-label="${t("切换偏好档位：{n}",{n:l})}" onclick="${on?'':`profAct('use_slot',{name:${j}})`}"><span class="sk" aria-hidden="true">${on?ICON.check:''}</span><span>${l}</span></button>${ro?'':`<button class="sm" aria-haspopup="menu" title="${t("更多操作")}" aria-label="${t("更多操作：{n}",{n:l})}" onclick="ctxMenu(event,slotMenu(${j}))">${ICON.more}</button>`}</div>`}).join('')}
     ${ro?'':`<div class="slot"><button class="sn" onclick="slotNew()"><span class="sk" aria-hidden="true">${ICON.plus}</span><span>${t("重新开始…")}</span></button></div>`}</div>`)}
   ${sec('style',setRow(t("已导入的风格"),d.styles.map(x=>`<span class="chipt" title="${esc(styleNote(x.note))}">${esc(x.name)}</span>`).join('')||`<span class="mut">${t("还没有导入过风格")}</span>`)
-   +setRow(t("分享风格"),`<select id="pfS" onchange="$('#pfC').textContent=''" aria-label="${t("要分享的风格")}">${(window.STY||[]).map(x=>x.name).filter(n=>n!=='本色').map(n=>`<option value="${esc(n)}">${esc(styleName(n))}</option>`).join('')}</select><button onclick="profCode()">${t("生成分享码")}</button>`)+`<p id="pfC" class="mut small"></p>`
+   +setRow(t("分享风格"),`<select id="pfS" onchange="$('#pfC').textContent=''" aria-label="${t("要分享的风格")}">${styOpts((window.STY||[]).filter(s=>s.name!=='本色'))}</select><button onclick="profCode()">${t("生成分享码")}</button>`)+`<p id="pfC" class="mut small"></p>`
    +setRow(t("导出整份档案"),`<button onclick="location.href='/api/profile/export'">${t("导出…")}</button>`,t("学到的偏好和你的风格，不含照片和操作记录。想把「本色」分享给朋友，用这个。"))
    +`<h4>${ro?t("导入别人的档案"):t("导入风格或档案")}</h4>${dz('style',{file:true,keep:false,purpose:'style',hint:ro?t("把 .paprofile 档案文件拖到这里"):t("把 .cube、.xmp 预设、参考照片或 .paprofile 档案拖到这里"),on:v=>profImport({v})})}
    ${ro?'':`<p class="prow">${inp('pfI',t("或者粘贴分享码（PA1-…）"))}<button onclick="profImport()">${t("导入")}</button></p>`}`)}
@@ -1397,8 +1397,16 @@ const rows=t=>SL().find(s=>s[0]===t)[1].map(r=>slRow(r)).join('');
 const helpLabels=()=>({look:t("本色和风格"),wb:t("白平衡吸管"),curve:t("曲线"),hsl:t("分色调整"),grade:t("三区着色"),sync:t("同步到勾选的照片"),outsharp:t("输出锐化"),origcopy:t("复制原片")});
 const QH=h=>` <span class="q" ${action(helpLabels()[h]+t("说明"))} onclick="event.stopPropagation();helpM('${h}')">?</span>`;
 let HSLMODE=0,CCH='curve';
+// 专门给某种场景的风格收在折叠的分组里；收起时，正在用的那个写在标题上
+const STYOPEN=new Set(JSON.parse(localStorage.getItem('sty_open')||'[]'));
+function styGroups(cell){const L=STY.map((s,i)=>[s,cell(s,i)]),of=g=>L.filter(([s])=>(s.group||'')===g).map(x=>x[1]).join('');
+ return `<div class="styles">${of('')}</div>`+[...new Set(STY.map(s=>s.group).filter(Boolean))].map(g=>{const on=STYOPEN.has(g),cur=on?null:STY.find(s=>s.group===g&&s.name===E.style);
+  return `<div class="styg${on?'':' shut'}"><h4 onclick="styGroup('${g}')"><span ${action(t(g))} data-focus="styg-${g}" aria-expanded="${on}"><span class="car" aria-hidden="true">▼</span>${t(g)}</span>${cur?`<span class="cur">${esc(styleName(cur.name))}</span>`:''}</h4>${on?`<div class="styles">${of(g)}</div>`:''}</div>`}).join('')}
+function styGroup(g){STYOPEN.has(g)?STYOPEN.delete(g):STYOPEN.add(g);localStorage.setItem('sty_open',JSON.stringify([...STYOPEN]));edPanel()}
+const styOpts=(L=STY)=>{const o=g=>L.filter(s=>(s.group||'')===g).map(s=>`<option value="${esc(s.name)}">${esc(styleName(s.name))}</option>`).join('');
+ return o('')+[...new Set(L.map(s=>s.group).filter(Boolean))].map(g=>`<optgroup label="${t(g)}">${o(g)}</optgroup>`).join('')};
 function tonePanel(){const others=syncIds().length;
- return sec('风格',t("风格"),`<div class="styles">${STY.map((s,i)=>`<span class="stw" ${s.mine?`oncontextmenu="styMenu(event,${esc(JSON.stringify(s.name))})"`:''}><button class="sty ${s.name===E.style?'on':''}" title="${esc(styleNote(s.note))}" ${pressed(s.name===E.style)} onclick="setStyle(${esc(JSON.stringify(s.name))})"><i class="th" style="background-size:100% ${STY.length*100}%;background-position:0 ${i/Math.max(1,STY.length-1)*100}%"></i>${esc(styleName(s.name))}</button>${s.mine?moreBtn(s.name,`styMenu(event,${esc(JSON.stringify(s.name))})`):''}</span>`).join('')}</div>
+ return sec('风格',t("风格"),`${styGroups((s,i)=>`<span class="stw" ${s.mine?`oncontextmenu="styMenu(event,${esc(JSON.stringify(s.name))})"`:''}><button class="sty ${s.name===E.style?'on':''}" title="${esc(styleNote(s.note))}" ${pressed(s.name===E.style)} onclick="setStyle(${esc(JSON.stringify(s.name))})"><i class="th" style="background-size:100% ${STY.length*100}%;background-position:0 ${i/Math.max(1,STY.length-1)*100}%"></i>${esc(styleName(s.name))}</button>${s.mine?moreBtn(s.name,`styMenu(event,${esc(JSON.stringify(s.name))})`):''}</span>`)}
   ${E.style!=='本色'?`<div class="sl" style="margin-top:8px"><label>${t("强度")}</label><output id="o_str">${Math.round(E.s*100)}%</output><input type="range" min="0" max="150" value="${Math.round(E.s*100)}" aria-label="${t("风格强度")}" oninput="E.s=this.value/100;$('#o_str').textContent=this.value+'%';changed(1)" onchange="commit()"></div>${peopleRow()}`:''}
   ${E.hint&&E.hint.length?`<p class="mut small">${t("类似的画面你常用：{n}",{n:E.hint.slice(0,2).map(h=>`<a href="#" onclick="E.style=${esc(JSON.stringify(h.style))};E.s=${h.strength.toFixed(2)};commit();edPanel();changed();return false">${t("{style}（{m}%）",{style:esc(styleName(h.style)),m:Math.round(h.share*100)})}</a>`).join(t("、"))})}</p>`:''}
   <p><button onclick="recOpen()">${t("推荐风格")}</button> <button onclick="ownOpen()" ${E.style==='本色'&&!Object.keys(E.t).length?'disabled':''} title="${t("把现在的风格、强度和滑块存成一个新风格")}">${t("存成我的风格")}</button></p>`,QH('look'))

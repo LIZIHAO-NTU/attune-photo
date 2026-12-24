@@ -33,6 +33,7 @@ class Style:
     approx: bool = False             # 导入时有无法精确还原的设置
     base: dict | None = None         # 自己存的风格：垫在下面的那一层 {ops, strength, base}
     hidden: bool = False             # 用户删掉了：不再列出，但用过它的照片不受影响
+    group: str = ""                  # 内置风格里专门给某种场景的：收在折叠的分组里
 
     def to_json(self) -> str:
         d = asdict(self)
@@ -922,6 +923,51 @@ BUILTIN = [
           ops=dict(exposure=0.2, saturation=-0.55, contrast=0.45, whites=0.4, clarity=0.35, grain=0.3, split={"shadow": [215, 0.12]})),
     Style(source("黑白"), note=source("橙色滤镜式黑白，天空更深、肤色更亮"),
           ops=dict(bw=[0.55, 0.53, -0.08], contrast=0.32, clarity=0.12, grain=0.2)),
+    # 场景：拍到这种画面才用得上
+    Style(source("日照金山"), group=source("场景"), note=source("山尖偏金橙，暗部留冷蓝，亮部不发白"),
+          ops=dict(exposure=-0.1, contrast=0.25, highlights=-0.35, black=-0.1, clarity=0.2, vibrance=0.1, vignette=-0.15,
+                   hsl={"Magenta": [10, 0.05, 0], "Red": [8, 0.05, 0.05], "Orange": [2, 0.18, 0.08], "Yellow": [-10, 0.1, 0.05], "Blue": [-4, 0.15, -0.1]},
+                   split={"shadow": [218, 0.35], "highlight": [36, 0.35]})),
+    Style(source("朝霞晚霞"), group=source("场景"), note=source("日出日落：橙红更透，云层留一点紫"),
+          ops=dict(contrast=0.2, highlights=-0.35, shadows=0.12, vibrance=0.18,
+                   hsl={"Red": [-3, 0.03, 0.03], "Orange": [-4, 0.08, 0.05], "Magenta": [0, 0.1, 0.05], "Blue": [8, -0.12, 0]},
+                   split={"shadow": [262, 0.13], "highlight": [20, 0.24]})),
+    Style(source("雪境"), group=source("场景"), note=source("雪景和霜晨：雪干净微冷，天空变浅蓝"),
+          ops=dict(keep_white=1, exposure=0.4, temp=-0.4, contrast=0.22, highlights=-0.3, shadows=0.1, whites=0.15, clarity=0.12, saturation=-0.1,
+                   hsl={"Red": [0, 0.2, 0.05], "Orange": [0, 0.25, 0.1], "Yellow": [-6, 0, 0.05], "Green": [25, -0.35, -0.05], "Blue": [-6, -0.4, 0.12], "Aqua": [8, -0.3, 0.05]},
+                   split={"shadow": [218, 0.1]})),
+    Style(source("星河"), group=source("场景"), note=source("星空、银河和极光：去灰，星点更亮，天空偏深蓝"),
+          ops=dict(temp=-0.4, contrast=0.38, dehaze=0.25, clarity=0.3, whites=0.3, black=-0.12, shadows=0.1, vibrance=0.15,
+                   hsl={"Blue": [-10, -0.12, 0], "Purple": [-18, -0.15, 0], "Yellow": [-6, 0, 0]},
+                   split={"shadow": [216, 0.22], "highlight": [30, 0.06]})),
+    Style(source("森林"), group=source("场景"), note=source("树林、草地和公园：绿色沉一点，光线带暖"),
+          ops=dict(contrast=0.24, highlights=-0.25, shadows=0.1, clarity=0.08, glow=0.08, temp=0.2,
+                   hsl={"Green": [-4, -0.3, -0.34], "Yellow": [2, -0.2, -0.16]},
+                   split={"shadow": [130, 0.06], "highlight": [42, 0.32]})),
+    Style(source("春樱"), group=source("场景"), note=source("樱花和浅色的花：提亮，花瓣偏粉"),
+          ops=dict(keep_white=1, exposure=0.55, contrast=0.06, highlights=-0.2, shadows=0.25, whites=0.25, glow=0.1, vibrance=0.1,
+                   hsl={"Red": [-8, 0.12, 0.12], "Magenta": [4, 0.25, 0.15], "Purple": [6, 0.05, 0.1], "Orange": [-6, 0, 0.12], "Yellow": [4, -0.25, 0.1], "Green": [14, -0.42, 0.12], "Blue": [-10, -0.15, 0.18]},
+                   split={"highlight": [340, 0.12]})),
+    Style(source("海盐"), group=source("场景"), note=source("海边、泳池和湖水：水色清亮，沙滩干净"),
+          ops=dict(keep_white=1, exposure=0.3, temp=-0.05, contrast=0.1, vibrance=0.2, highlights=-0.1,
+                   hsl={"Blue": [-9, 0.08, 0.1], "Aqua": [-4, 0.2, 0.1], "Orange": [0, 0, 0.1], "Yellow": [-8, -0.15, 0.1]},
+                   split={"shadow": [195, 0.1], "highlight": [45, 0.1]})),
+    Style(source("美味"), group=source("场景"), note=source("食物、夜市和小吃摊：更暖更有食欲。以人为主的照片别用，皮肤会偏橙"),
+          ops=dict(exposure=0.15, temp=0.1, contrast=0.15, highlights=-0.1, shadows=0.1, texture=0.15, vibrance=0.1,
+                   hsl={"Red": [3, 0.12, 0.05], "Orange": [0, 0.1, 0.08], "Yellow": [-5, 0.1, 0.1], "Green": [-4, 0.05, 0.05], "Blue": [0, -0.35, 0], "Purple": [0, -0.3, 0]})),
+    Style(source("朱墙"), group=source("场景"), note=source("古建筑、园林和寺庙：红墙更正，绿叶和天空退后"),
+          ops=dict(exposure=-0.1, contrast=0.25, highlights=-0.3, clarity=0.15,
+                   hsl={"Red": [5, 0.15, 0], "Orange": [-3, 0.05, 0], "Yellow": [6, -0.25, -0.1], "Green": [30, -0.35, -0.25], "Aqua": [0, -0.2, -0.1], "Blue": [-8, -0.4, -0.08]},
+                   split={"shadow": [200, 0.1], "highlight": [40, 0.15]})),
+    # 节日
+    Style(source("圣诞红绿"), group=source("节日"), note=source("白天的圣诞装饰：松针绿沉一点，红色更正，高光带奶油暖"),
+          ops=dict(keep_white=1, exposure=0.1, contrast=0.28, highlights=-0.2, shadows=0.1, temp=0.2, fade=0.015, vignette=-0.15,
+                   hsl={"Magenta": [16, 0.05, 0], "Red": [4, 0.15, 0.04], "Orange": [-2, 0, 0.04], "Yellow": [4, -0.3, -0.25], "Green": [22, -0.5, -0.55], "Aqua": [0, -0.3, -0.1], "Blue": [-12, -0.4, 0]},
+                   split={"shadow": [160, 0.1], "highlight": [42, 0.22]})),
+    Style(source("圣诞暖灯"), group=source("节日"), note=source("晚上的圣诞树和彩灯：灯光金黄，夜空深蓝"),
+          ops=dict(exposure=0.1, temp=0.45, contrast=0.3, highlights=-0.3, shadows=0.1, vibrance=0.15, halation=0.5, glow=0.08, vignette=-0.2,
+                   hsl={"Red": [0, 0.05, 0], "Yellow": [-6, 0.12, 0.12], "Green": [8, -0.3, -0.1], "Blue": [2, 0.2, -0.05], "Purple": [-15, -0.1, 0]},
+                   split={"shadow": [218, 0.1], "highlight": [40, 0.35]})),
 ]
 
 
@@ -936,7 +982,7 @@ _BEFORE = {"湖光秋色": {"Orange": [-5, 0.15, 0.08], "Red": [8, 0.18, 0.08]},
 
 def before(style: Style, base: bool = True) -> Style:
     """这个内置风格以前的样子。没改过的、自己存的原样返回。base：连 0.3.2 那次的改动也退回去。"""
-    if not any(style is s for s in BUILTIN):
+    if style.group or not any(style is s for s in BUILTIN):      # 分组里的是后来才有的，没有「以前」
         return style
     old = _BEFORE.get(style.name) if base else None
     if style.ops.get("keep_white"):
