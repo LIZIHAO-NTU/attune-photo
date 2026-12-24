@@ -502,7 +502,13 @@ def test_old_and_new_tone_pixels():
 
 def test_zero_restore_sync_and_version():
     from attune.styles import apply_ops
-    with _album(True) as (app, pid, ids, _):
+    real = benshe.load_preview
+
+    def preview(p, size=1024):                # 读不到参考亮度的底片，「本色」才有东西要补
+        if Path(p).suffix == ".dng":
+            raise OSError
+        return real(p, size)
+    with _album(True) as (app, pid, ids, _), patch.object(benshe, "load_preview", preview):
         sid = ids[0]
         auto = _api(app, f"/api/auto?id={sid}")
         zero = {k: -v for k, v in auto.items()}

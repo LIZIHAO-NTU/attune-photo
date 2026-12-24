@@ -52,7 +52,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 - Masks: sky detection, people detection, smart select from a few strokes, brush with pen pressure, gradients, luminance and colour ranges; add, subtract, stack and sync to other photos.
 - Protect people: when you apply a style, people in the photo are found and affected less, so skin keeps a natural color. On by default; you can turn it off. This and people masks need the sky and people detection model (about 114 MB); with it, the sky is found more accurately too, including sunsets, night skies and sky behind bridges and branches.
 - Noise reduction measures each photo's own noise and remembers how much you use at each ISO; RAW files can also use AI denoise (model about 104 MB; Fujifilm X-Trans is not supported yet).
-- Lens correction: Nikon Z data is read from the RAW file; other brands use the open Lensfun database (about 0.5 MB, downloaded on click).
+- Lens correction: Nikon Z, Fujifilm X and Sony data is read from the RAW file; other brands use the open Lensfun database (about 0.5 MB, downloaded on click).
 - Plain-language tweaks: "a bit warmer", "bluer sky", "less flat"; anything not understood is reported, never guessed.
 - Hold to see the original, side-by-side compare, undo / redo, history, copy / paste settings, sync to a group.
 
@@ -66,7 +66,7 @@ Also: nine-photo sets, shoot review, a composition quiz, separate profiles for e
 
 ## Testers we are looking for
 
-- People who shoot RAW on **Canon, Sony, Fujifilm, Panasonic** or other brands: the developer only has a Nikon, so nothing else has been tested.
+- People who shoot RAW on **Canon, Sony, Fujifilm, Panasonic** or other brands: the developer only has a Nikon, and other brands have only been tested with public sample files, so feedback from real shoots helps a lot.
 - People with a **modest computer**: a thin laptop, no dedicated graphics card, 8 GB of memory.
 - People with an **M-series Mac**: whether the app opens and can read your photos is what we most want to know.
 

@@ -19,7 +19,7 @@ def test_turning_a_raw_keeps_its_brightness(tmp):
     scene[:40, :80] = 0.45                          # 左上角一大块亮的：方向错了就会比错地方
     photo = tmp / "a.nef"
     photo.write_bytes(b"raw")
-    raw = SimpleNamespace(sizes=SimpleNamespace(width=w, height=h),
+    raw = SimpleNamespace(sizes=SimpleNamespace(width=w, height=h, flip=0), raw_pattern=np.zeros((2, 2)),
                           postprocess=lambda **kw: np.rint(scene / 2 * 65535).astype(np.uint16))
     preview = Image.fromarray(np.rint(benshe.linear_to_srgb(scene) * 255).astype(np.uint8))
     old = orient._FILE

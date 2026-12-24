@@ -74,7 +74,87 @@ def test_vignette_brightens_corners_only_and_size_does_not_matter():
 def test_camera_frame():
     from types import SimpleNamespace as N
     z = dict(width=5600, height=3728, crop_left_margin=16, crop_top_margin=8, crop_width=5568, crop_height=3712)
-    assert np.allclose(benshe._camera_frame(N(**z)), (5568 / 5600, 3712 / 3728))
-    assert benshe._camera_frame(N(**dict(z, crop_width=3712, crop_left_margin=944))) == (1, 1)       # 机内方形裁切不跟
-    assert benshe._camera_frame(N(**dict(z, crop_width=0, crop_height=0))) == (1, 1)
-    assert benshe._camera_frame(N(width=100, height=80)) == (1, 1)                                   # 老版本 rawpy 没有这些字段
+    assert np.allclose(benshe._camera_frame(N(**z)), (5568 / 5600, 3712 / 3728, 0, 0))
+    assert benshe._camera_frame(N(**dict(z, crop_width=3712, crop_left_margin=944))) == (1, 1, 0, 0)       # 机内方形裁切不跟
+    assert benshe._camera_frame(N(**dict(z, crop_width=0, crop_height=0))) == (1, 1, 0, 0)
+    assert benshe._camera_frame(N(width=100, height=80)) == (1, 1, 0, 0)                                   # 老版本 rawpy 没有这些字段
+
+
+def test_off_centre_frame_follows_the_camera():
+    """直出不在传感器正中（富士）：先裁成以直出为中心，横拍竖拍都一样。"""
+    from types import SimpleNamespace as N
+    z = N(width=620, height=412, left_margin=0, top_margin=0, crop_left_margin=13, crop_top_margin=1, crop_width=604, crop_height=402)
+    fw, fh, dx, dy = benshe._camera_frame(z)
+    assert (dx, dy) == (5, -4)
+    x = np.zeros((412, 620, 3), np.float32)
+    x[1 + 201, 13 + 302] = 1                                   # 直出正中的那一点
+    for flip, turn in ((0, 0), (3, 2), (5, 1), (6, 3)):
+        y = benshe._recenter(np.rot90(x, turn), dx, dy, flip, False)
+        a, b = np.unravel_index(y[..., 0].argmax(), y.shape[:2])
+        assert abs(a - y.shape[0] / 2) <= 1 and abs(b - y.shape[1] / 2) <= 1
+        w, h = (fw, fh) if turn % 2 == 0 else (fh, fw)
+        assert (round(y.shape[1] * w), round(y.shape[0] * h)) == ((604, 402) if turn % 2 == 0 else (402, 604))
+
+
+def _raf(path, dist, ca=0.001, vig=80.0, n=9):
+    """只有必要结构的 RAF：RAW 数据区里的小 TIFF。"""
+    knots = [0.3535 + i * 0.088 for i in range(n)] if n == 9 else [i / 10 for i in range(11)]
+    q = lambda vs: b"".join(struct.pack("<ii", round(v * 10000), 10000) for v in vs)
+    ck = knots if n == 9 else knots[1:]
+    rows = [(0xf00b, [400, *knots, *(dist * k for k in knots)]),
+            (0xf00f, [400, *ck, *(ca * k for k in ck), *(-ca * k for k in ck)] + ([400] if n == 9 else [])),
+            (0xf010, [400, *knots, *(100 - (100 - vig) * k for k in knots)])]
+    at = 26 + 2 + 12 * len(rows) + 4
+    d, blob = b"", b""
+    for tag, v in rows:
+        d += struct.pack("<HHII", tag, 10, len(v), at + len(blob))
+        blob += q(v)
+    small = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 1) + struct.pack("<HHII", 0xf000, 13, 1, 26) + bytes(4) + struct.pack("<H", 3) + d + bytes(4) + blob
+    head = bytearray(b"FUJIFILMCCD-RAW ".ljust(160, b"\0"))
+    head[100:104] = struct.pack(">I", 160)
+    path.write_bytes(bytes(head) + small)
+    return path
+
+
+def test_fuji_reads_its_own_lens_data(tmp):
+    for n in (9, 11):
+        t = lens.read(_raf(tmp / "a.RAF", -4.0, n=n))
+        at = lambda row, r: float(np.interp(r, t.knots, row))
+        assert abs(at(t.dist, 0.7) - (1 - 0.028)) < 1e-3 and t.dist[0] == 1 and t.knots[0] == 0
+        assert abs(at(t.red, 0.7) - 0.0007) < 1e-4 and abs(at(t.blue, 0.7) + 0.0007) < 1e-4
+        assert abs(at(t.vig, 1.0) - 1.25) < 0.02
+    full = (tmp / "a.RAF").read_bytes()
+    for cut in (90, 165, 200, len(full) // 2):
+        (tmp / "b.RAF").write_bytes(full[:cut])
+        assert lens.read(tmp / "b.RAF") is None
+    assert lens.read(_raf(tmp / "c.RAF", 90.0)) is None                 # 离谱的数值不用
+
+
+def _arw(path, dist, on=17):
+    n = len(dist)
+    a = struct.pack(f"<{n + 1}h", n, *dist)
+    c = struct.pack(f"<{2 * n + 1}h", 2 * n, *[1024] * n, *[-1024] * n)
+    at = 26 + 2 + 12 * 3 + 4
+    rows = struct.pack("<HHII", 0x7035, 8, 2 * n + 1, at + len(a)) + struct.pack("<HHIHH", 0x7036, 3, 1, on, 0) + struct.pack("<HHII", 0x7037, 8, n + 1, at)
+    head = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 1) + struct.pack("<HHII", 0x14a, 4, 1, 26) + bytes(4)
+    path.write_bytes(head + struct.pack("<H", 3) + rows + bytes(4) + a + c)
+    return path
+
+
+def test_sony_reads_its_own_lens_data(tmp):
+    d = [-round(1800 * (i / 10) ** 2) for i in range(11)]
+    t = lens.read(_arw(tmp / "a.ARW", d))
+    assert abs(t.dist[-1] - (1 - 1800 / 16384)) < 1e-6 and t.vig == ()        # 暗角机内已经处理，不再补
+    assert abs(t.red[0] - 1024 / 2 ** 21) < 1e-9 and t.blue[0] < 0
+    assert set(lens.read(_arw(tmp / "b.ARW", d, on=0)).dist) == {1.0}         # 相机里关了畸变校正，跟着不校正
+
+
+def test_table_straightens_like_the_formula():
+    """一格一格的校正和公式校正，同样的畸变结果应该一样。"""
+    W, H, k2 = 900, 600, -0.08
+    x = np.random.default_rng(1).random((H // 12, W // 12, 3)).astype(np.float32)
+    x = np.clip(__import__("cv2").resize(x, (W, H), interpolation=2), 0, 1)
+    r = np.arange(13) / 12
+    a = lens.correct(x, lens.Lens((k2, 0, 0)))
+    b = lens.correct(x, lens.Table(tuple(r * 1.05), tuple(1 + k2 * (r * 1.05) ** 2)))
+    assert np.abs(a - b)[4:-4, 4:-4].max() < 0.02

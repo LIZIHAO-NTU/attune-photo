@@ -1162,7 +1162,7 @@ const LENS={};
 function lensTag(id){const v=LENS[id];
  if(v===undefined){LENS[id]=null;api('/api/lens?id='+id).then(r=>{if(r?.error){delete LENS[id];return}LENS[id]=r?.state||'';if(PAGE==='edit'&&E&&E.id===id)edBar()});return ''}
  const m={ok:[t("✓ 镜头校正"),t("畸变、暗角、色差已按这支镜头自己的参数校正")],
-  none:[t("未做镜头校正"),t("这张 RAW 里读不到镜头的校正参数（不是尼康 Z 相机拍的，或者是手动 / 转接镜头），畸变和暗角保持原样")],
+  none:[t("未做镜头校正"),t("这张 RAW 里读不到镜头的校正参数（多见于较老的相机、手动或转接镜头），畸变和暗角保持原样")],
   camera:[t("相机已校正镜头"),t("JPG 在相机里已经做过镜头校正，这里不再重复做")],
   db:[t("✓ 镜头校正（Lensfun）"),t("畸变、暗角、色差已按 Lensfun 开源镜头库里这支镜头的数据校正（数据许可 CC BY-SA 3.0）")],
   nodb:[t("未做镜头校正"),t("这张 RAW 里没有镜头自带的校正参数。可以下载 Lensfun 开源镜头库（约 0.5 MB，只下载一次），支持佳能、索尼、富士、适马、腾龙等一千多支镜头")]}[v];

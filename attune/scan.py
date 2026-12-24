@@ -91,7 +91,7 @@ def _read_photo(path: Path, paired: bool = False):
         return None, source("不是能识别的图片")
     except Exception:
         if path.suffix.lower() in RAW_EXT:
-            return None, source("读不出 RAW 文件，可能已损坏或没有可用的预览")
+            return None, source("读不出 RAW 文件，可能已损坏，或者相机太新还不支持")
         return None, source("读不出图片，可能没拷完整或文件已损坏")
 
 

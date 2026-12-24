@@ -58,15 +58,42 @@ def _exif_summary(im: Image.Image) -> dict:
         d = e.get_ifd(0x8769)
         if e.get(0x0112, 1) in (5, 6, 7, 8):
             out.update(width=im.height, height=im.width)
-        t = parse_shot_time(d.get(36867) or d.get(36868) or e.get(306))
-        out.update(
-            shot_time=t.isoformat(sep=" ") if t else None,
-            subsec=str(d.get(37521) or d.get(37520) or "").strip("\x00 ") or None,
-            model=str(e.get(272) or "").strip("\x00 ") or None,
-            serial=str(d.get(42033) or "").strip("\x00 ") or None,
-            lens=str(d.get(42036) or "").strip("\x00 ") or None,
-            focal=_num(d.get(37386)), fnum=_num(d.get(33437)), exposure=_num(d.get(33434)),
-            iso=int(d.get(34855)) if d.get(34855) else None)
+        out.update(_exif_fields(e, d))
+    except Exception:
+        pass
+    return out
+
+
+def _exif_fields(e, d) -> dict:
+    """e 是机身那一段，d 是拍摄那一段。"""
+    t = parse_shot_time(d.get(36867) or d.get(36868) or e.get(306))
+    return dict(
+        shot_time=t.isoformat(sep=" ") if t else None,
+        subsec=str(d.get(37521) or d.get(37520) or "").strip("\x00 ") or None,
+        model=str(e.get(272) or "").strip("\x00 ") or None,
+        serial=str(d.get(42033) or "").strip("\x00 ") or None,
+        lens=str(d.get(42036) or "").strip("\x00 ") or None,
+        focal=_num(d.get(37386)), fnum=_num(d.get(33437)), exposure=_num(d.get(33434)),
+        iso=int(d.get(34855)) if d.get(34855) else None)
+
+
+def _head_exif(path) -> dict:
+    """没有 JPEG 预览的 RAW：直接读文件头里的 EXIF。CR3 分成 CMT1（机身）、CMT2（拍摄）两段，其余当普通 TIFF 读。"""
+    out = dict.fromkeys(EXIF_FIELDS)
+    try:
+        with open(path, "rb") as f:
+            buf = f.read(1 << 20)
+        parts = [buf[i + 4:] for i in (buf.find(b"CMT1"), buf.find(b"CMT2")) if i > 0] if buf[4:8] == b"ftyp" else [buf]
+        for i, b in enumerate(parts):
+            e = Image.Exif()
+            e.load(b"Exif\0\0" + b)
+            if i:                                  # CMT2 整段就是拍摄信息
+                sub = dict(e)
+                e = {}
+            else:
+                sub = e.get_ifd(0x8769)
+            got = _exif_fields(e, sub)
+            out.update({k: v for k, v in got.items() if v is not None})
     except Exception:
         pass
     return out
@@ -90,7 +117,7 @@ def iso_of(path: str | Path) -> int | None:
                 iso = _exif_summary(im)["iso"]
         except Exception:
             pass
-    return iso
+    return iso or _head_exif(path)["iso"]
 
 
 def light_of(path: str | Path) -> float | None:
@@ -104,7 +131,7 @@ def light_of(path: str | Path) -> float | None:
             with Image.open(io.BytesIO(_raw_thumb(Path(path))[0])) as im:
                 ev = value(_exif_summary(im))
         except Exception:
-            pass
+            ev = value(_head_exif(path))
     return ev
 
 
@@ -152,10 +179,11 @@ def _raw_thumb(path: Path, paired: bool = False):
     with open_raw(path) as r, reading(path):
         try:
             return r.extract_thumb().data, r.sizes.flip
-        except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
-            if not paired:
-                raise
-            return None, 0  # 同名 JPG 可以提供预览
+        except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError, NotImplementedError):
+            if paired:
+                return None, 0  # 同名 JPG 可以提供预览
+            # 佳能开了 HDR PQ（预览是 HEVC）、有些 DNG 没有预览：用 RAW 自己显一张小图，方向已经转正
+            return r.postprocess(half_size=True, use_camera_wb=True), 0
 
 
 _READ_ONE = threading.Lock()  # 机械硬盘上几个线程同时读大文件会来回寻道，逐个读反而快
@@ -170,7 +198,7 @@ def scan_exif(path: Path, paired: bool = False) -> dict:
             return {}
         if not isinstance(data, (bytes, bytearray)):
             w, h = Image.fromarray(data).size
-            return dict(width=h, height=w) if flip in (5, 6) else dict(width=w, height=h)
+            return dict(_head_exif(path), **(dict(width=h, height=w) if flip in (5, 6) else dict(width=w, height=h)))
         source = io.BytesIO(data)
     elif path.suffix.lower() in (".jpg", ".jpeg"):
         with _READ_ONE:
@@ -180,7 +208,12 @@ def scan_exif(path: Path, paired: bool = False) -> dict:
         ex = _exif_summary(im)
         im.draft("RGB", (1024, 1024))
         im.load()  # 只打开文件头查不出图像数据被截断的情况
-        return ex
+    if path.suffix.lower() in RAW_EXT and not ex["shot_time"]:  # 内嵌预览里没写拍摄信息
+        ex.update({k: v for k, v in _head_exif(path).items() if v is not None and not ex[k]})
+    if path.suffix.lower() in RAW_EXT and not ex["lens"]:       # 索尼等内嵌的预览里不写镜头名，去 RAW 的文件头里找
+        from .lensdb import _raw_exif
+        ex["lens"] = (_raw_exif(str(path)) or (None,) * 3)[2]
+    return ex
 
 
 def _wide_gray(im: Image.Image) -> Image.Image:

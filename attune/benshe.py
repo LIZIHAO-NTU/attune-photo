@@ -57,14 +57,32 @@ def luminance(rgb):
     return (rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)).astype(np.float32)
 
 
-def _camera_frame(z) -> tuple[float, float]:
-    """相机直出的画面占传感器的比例（宽、高）。直出比传感器略小一圈；差得多说明是机内裁切，不管它。"""
+def _camera_frame(z) -> tuple[float, float, int, int]:
+    """相机直出的画面占传感器的比例（宽、高），和它的中心偏了多少像素（右、下）。
+    直出比传感器略小一圈；差得多说明是机内裁切，不管它。"""
     cw, ch = getattr(z, "crop_width", 0), getattr(z, "crop_height", 0)
     if not cw or not ch:
-        return 1.0, 1.0
+        return 1.0, 1.0, 0, 0
     w, h = cw / z.width, ch / z.height
-    centered = abs(z.crop_left_margin + cw / 2 - z.width / 2) <= 2 and abs(z.crop_top_margin + ch / 2 - z.height / 2) <= 2
-    return (w, h) if centered and 0.97 < w <= 1 and 0.97 < h <= 1 else (1.0, 1.0)
+    if not (0.97 < w <= 1 and 0.97 < h <= 1):
+        return 1.0, 1.0, 0, 0
+    dx, dy = z.crop_left_margin + cw / 2 - z.width / 2, z.crop_top_margin + ch / 2 - z.height / 2
+    if abs(dx) <= 2 and abs(dy) <= 2:
+        return w, h, 0, 0
+    dx, dy = round(dx - z.left_margin), round(dy - z.top_margin)          # 富士等：边距从整块传感器的边上算起
+    if abs(dx) > z.width * (1 - w) / 2 + 2 or abs(dy) > z.height * (1 - h) / 2 + 2:
+        return 1.0, 1.0, 0, 0
+    # 先裁成以直出为中心，比例跟着换算
+    return min(1.0, cw / (z.width - 2 * abs(dx))), min(1.0, ch / (z.height - 2 * abs(dy))), dx, dy
+
+
+def _recenter(x: np.ndarray, dx: int, dy: int, flip: int, half: bool) -> np.ndarray:
+    """裁掉一边，让画面中心就是相机直出的中心（也是镜头的中心）。dx、dy 是传感器方向上的，x 已经按 flip 转正。"""
+    dx, dy = {3: (-dx, -dy), 5: (dy, -dx), 6: (-dy, dx)}.get(flip, (dx, dy))
+    k = 2 if half else 1
+    dx, dy = round(dx / k), round(dy / k)
+    h, w = x.shape[:2]
+    return np.ascontiguousarray(x[max(0, 2 * dy):h + min(0, 2 * dy), max(0, 2 * dx):w + min(0, 2 * dx)])
 
 
 def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_compute: bool = False,
@@ -84,7 +102,8 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
     if p.suffix.lower() in RAW_EXT:
         import rawpy
         with open_raw(p) as r, reading(p):
-            fw, fh = _camera_frame(r.sizes)           # 显影以后 sizes 会变，先记下来
+            fw, fh, dx, dy = _camera_frame(r.sizes)   # 显影以后 sizes 会变，先记下来
+            flip = r.sizes.flip
             r_width, r_height = r.sizes.width, r.sizes.height
             # 预览用半尺寸解码（快 4 倍）；导出大图时要的尺寸超过半尺寸，才完整解码
             half = size * 2 <= max(r.sizes.width, r.sizes.height) * 1.02
@@ -95,11 +114,18 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
                 except Exception:
                     import logging
                     logging.getLogger(__name__).exception("ai denoise skipped")
+            # 富士 X-Trans 是 6×6 排列，半尺寸解码会在树叶、发丝边上留下彩色的点：预览改成快速的完整解码再缩一半
+            fine = half and np.shape(r.raw_pattern) == (6, 6)
             rgb = r.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1),
-                                half_size=half, highlight_mode=rawpy.HighlightMode.Blend,
+                                half_size=half and not fine, highlight_mode=rawpy.HighlightMode.Blend,
+                                demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR if fine else None,
                                 output_color=rawpy.ColorSpace.sRGB)
+        if fine:
+            rgb = cv2.resize(rgb, (rgb.shape[1] // 2, rgb.shape[0] // 2), interpolation=cv2.INTER_AREA)
         x = rgb.astype(np.float32) / 65535
         del rgb
+        if dx or dy:
+            x = _recenter(x, dx, dy, flip, half)
         lens = read_lens(p)
         h, w = x.shape[:2]
         if (h > w) != (r_height > r_width):
