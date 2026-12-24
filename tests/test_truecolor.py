@@ -157,3 +157,17 @@ def test_again_keeps_the_finished_half():
     with patch.object(C, "prepare", return_value=(x, True, Look(x))):
         s = C.ColorLearnJob._again(job, SimpleNamespace(shots=lambda q: row), 1, dict(n={}, f={"L50": 1}, t=5.0, tweak={"exposure": 1}))
     assert s["f"] == {"L50": 1} and s["t"] == 5.0 and s["v"] == BASE and s["n"]["L50"] > 0
+
+
+def test_big_pictures_use_a_fine_table_with_the_same_colours():
+    """大图按细表查色相，和逐点插值的结果看不出差别。"""
+    from attune import truecolor as T
+    rng = np.random.default_rng(5)
+    table = np.stack([rng.uniform(-12, 12, (T.HUES, T.LEVELS)), rng.uniform(-.3, .3, (T.HUES, T.LEVELS)),
+                      rng.uniform(-6, 6, (T.HUES, T.LEVELS))], -1).astype(np.float32)
+    lab = np.stack([rng.uniform(0, 100, (200, 300)), rng.uniform(-60, 60, (200, 300)), rng.uniform(-60, 60, (200, 300))],
+                   -1).astype(np.float32)
+    a, b = lab.copy(), lab.copy()
+    T._apply_hues(a, table)
+    T._apply_hues(b, T._fine(table))
+    assert np.abs(a - b).max() < .5 and np.abs(a - b).mean() < .05

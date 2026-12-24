@@ -662,7 +662,7 @@ async function openP(id,current){if(current&&!current())return;
  // 刚打开项目先看推荐的；还没有推荐就看全部。在项目里刷新时保留正在看的
  if(P?.id!==p.id){MS.clear();MSA=null}
  if(PAGE==='home'||P?.id!==p.id)filter=firstFilter(p);
- P=p;NJ=null;render();firstTime('status')}
+ P=p;NJ=null;render();if(P.auto_cull!==false)firstTime('status')}
 function groups(){const g=new Map();for(const it of P.items){if(!g.has(it.group))g.set(it.group,[]);g.get(it.group).push(it)}return [...g.values()]}
 function visible(it){return filter==='all'||it.status===filter||(filter==='sel'&&P.selected.includes(it.id))||(filter==='star'&&it.stars>0)}
 const starText=n=>n?'★'.repeat(n):'';

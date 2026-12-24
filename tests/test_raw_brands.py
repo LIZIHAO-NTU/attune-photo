@@ -60,9 +60,55 @@ def test_xtrans_preview_is_not_binned(tmp):
         def post(**kw):
             seen.update(kw)
             return np.full((40, 60, 3) if kw["half_size"] else (80, 120, 3), 9000, np.uint16)
-        raw = N(sizes=N(width=120, height=80, flip=0), raw_pattern=np.zeros(pattern), postprocess=post)
+        raw = N(sizes=N(width=120, height=80, flip=0), raw_pattern=np.zeros(pattern), postprocess=post,
+                num_colors=3, rgb_xyz_matrix=np.ones((4, 3)), color_matrix=np.ones((3, 4)))
         with patch.object(benshe, "open_raw", lambda q: contextlib.nullcontext(raw)), \
                 patch.object(benshe, "reading", lambda q: contextlib.nullcontext()), \
                 patch.object(benshe, "read_lens", lambda q: None), patch("attune.lensdb.profile", lambda q: None):
             x = benshe.decode_linear(p, 60)[0]
         assert seen["half_size"] is half and x.shape[:2] == (40, 60)
+
+
+def test_nikon_high_efficiency_says_what_to_do(tmp):
+    """「高效率」压缩解不开：说清楚原因和办法，不说文件损坏。"""
+    import rawpy
+
+    def nef(kind):
+        note = b"II*\0" + struct.pack("<IH", 8, 1) + struct.pack("<HHII", 0x51, 7, 20, 26) + bytes(4) + b"01020501\0\0" + struct.pack("<H", kind) + bytes(8)
+        p = tmp / f"{kind}.NEF"
+        p.write_bytes(b"II*\0" + bytes(60) + b"Nikon\0\x02\x11\0\0" + note)
+        return p
+    for kind, he in ((13, True), (14, True), (3, False)):
+        assert imageio.nikon_he(nef(kind)) is he
+        try:
+            with imageio.reading(nef(kind)):
+                raise rawpy.LibRawFileUnsupportedError(b"x")
+        except imageio.OriginalError as e:
+            assert ("无损压缩" in str(e)) is he
+    assert not imageio.nikon_he(tmp / "没有.NEF")
+
+
+def test_new_cameras_borrow_the_matrix_of_the_same_sensor(tmp):
+    """LibRaw 还不认识颜色的新机型：借同款传感器的矩阵，中性灰和白不能变色。"""
+    from types import SimpleNamespace
+
+    import numpy as np
+    from PIL import Image
+
+    from attune import camcolor
+    none, some = np.zeros((4, 3)), np.ones((4, 3))
+    raw = lambda n, xyz, own: SimpleNamespace(num_colors=n, rgb_xyz_matrix=xyz, color_matrix=own)
+    assert camcolor.missing(raw(3, none, none))
+    assert not camcolor.missing(raw(3, some, none))
+    assert not camcolor.missing(raw(3, none, some))          # DNG 自己带着
+    assert not camcolor.missing(raw(1, none, none))          # 黑白机
+    for v in camcolor.SAME_SENSOR.values():
+        m = camcolor.to_srgb(v)
+        assert np.allclose(m @ np.ones(3), 1, atol=1e-5)
+        assert (np.diag(m) > 1.2).all()                      # 颜色变得更鲜明，不是更灰
+    for name, known in (("X-E5", True), ("Z5_2", True), ("NIKON Z50_2", True), ("X-T5", False)):
+        e = Image.Exif()
+        e[272] = name
+        p = tmp / f"{name}.jpg"
+        Image.new("RGB", (8, 8)).save(p, exif=e)
+        assert (camcolor.matrix_for(p) is not None) is known

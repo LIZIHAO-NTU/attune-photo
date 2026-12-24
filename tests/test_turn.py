@@ -20,6 +20,7 @@ def test_turning_a_raw_keeps_its_brightness(tmp):
     photo = tmp / "a.nef"
     photo.write_bytes(b"raw")
     raw = SimpleNamespace(sizes=SimpleNamespace(width=w, height=h, flip=0), raw_pattern=np.zeros((2, 2)),
+                          num_colors=3, rgb_xyz_matrix=np.ones((4, 3)), color_matrix=np.ones((3, 4)),
                           postprocess=lambda **kw: np.rint(scene / 2 * 65535).astype(np.uint16))
     preview = Image.fromarray(np.rint(benshe.linear_to_srgb(scene) * 255).astype(np.uint8))
     old = orient._FILE

@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from . import camcolor
 from .imageio import RAW_EXT, check_original, iso_of, load_preview, open_raw, reading
 from .lens import correct
 from .lens import read as read_lens
@@ -116,6 +117,7 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
                     logging.getLogger(__name__).exception("ai denoise skipped")
             # 富士 X-Trans 是 6×6 排列，半尺寸解码会在树叶、发丝边上留下彩色的点：预览改成快速的完整解码再缩一半
             fine = half and np.shape(r.raw_pattern) == (6, 6)
+            no_colour = camcolor.missing(r)
             rgb = r.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=16, gamma=(1, 1),
                                 half_size=half and not fine, highlight_mode=rawpy.HighlightMode.Blend,
                                 demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR if fine else None,
@@ -124,6 +126,9 @@ def decode_linear(path: str | Path, size: int = 1600, ai: float = 0.0, ai_comput
             rgb = cv2.resize(rgb, (rgb.shape[1] // 2, rgb.shape[0] // 2), interpolation=cv2.INTER_AREA)
         x = rgb.astype(np.float32) / 65535
         del rgb
+        cam = camcolor.matrix_for(p) if no_colour else None
+        if cam is not None:
+            x = np.clip(x @ cam.T, 0, 1)
         if dx or dy:
             x = _recenter(x, dx, dy, flip, half)
         lens = read_lens(p)
@@ -286,8 +291,8 @@ def analyze(x: np.ndarray, raw: bool) -> Params:
 
 def _tone(l, k):
     """胶片式特性曲线（对数域 logistic）：中灰保持中灰，高光柔和地滚降到白。"""
-    l0 = np.log(1 / MID - 1) / k
-    return 1 / (1 + np.exp(-k * (l - l0) * np.log(2) * 1.4427))
+    l0 = float(np.log(1 / MID - 1) / k)               # 换成普通数字：NumPy 的双精度标量会让整张图按双精度算，慢二十倍
+    return 1 / (1 + np.exp((l - l0) * float(-k * np.log(2) * 1.4427)))
 
 
 # 高光：以前本该纯白的地方只到 220（满 255），学到的偏好又把整张一起压暗，天空和白衣服会发灰。

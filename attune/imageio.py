@@ -5,6 +5,7 @@ import io
 import math
 import threading
 import re
+import struct
 from contextlib import contextmanager
 from datetime import datetime
 from fractions import Fraction
@@ -120,6 +121,18 @@ def iso_of(path: str | Path) -> int | None:
     return iso or _head_exif(path)["iso"]
 
 
+def model_of(path: str | Path) -> str | None:
+    """RAW 是哪台相机拍的。"""
+    m = exif_summary(path)["model"]
+    if m is None:
+        try:
+            with Image.open(io.BytesIO(_raw_thumb(Path(path))[0])) as im:
+                m = _exif_summary(im)["model"]
+        except Exception:
+            pass
+    return m or _head_exif(path)["model"]
+
+
 def light_of(path: str | Path) -> float | None:
     """拍摄现场有多亮（ISO 100 的曝光值）：晴天约 15，室内约 7，夜景 5 以下。参数不全时返回 None。"""
     def value(e):
@@ -158,6 +171,23 @@ def open_raw(path):
         raise OriginalError(t("打不开 {name}：文件可能损坏了、没有拷贝完整，或者还不支持这台相机的格式。", name=Path(path).name)) from e
 
 
+def nikon_he(path) -> bool:
+    """Z8、Z9、Zf 等的「高效率」「高效率★」压缩：LibRaw 解不开。看厂商信息 0x51 里的压缩方式（13、14）。"""
+    try:
+        with open(path, "rb") as f:
+            b = f.read(2 << 20)
+        base = b.index(b"Nikon\0\x02") + 10
+        E = "<" if b[base:base + 2] == b"II" else ">"
+        at = base + struct.unpack_from(E + "I", b, base + 4)[0]
+        for i in range(struct.unpack_from(E + "H", b, at)[0]):
+            tag, _, _, v = struct.unpack_from(E + "HHII", b, at + 2 + 12 * i)
+            if tag == 0x51:
+                return struct.unpack_from(E + "H", b, base + v + 10)[0] in (13, 14)
+    except (OSError, ValueError, struct.error):
+        pass
+    return False
+
+
 @contextmanager
 def reading(path):
     """打开以后读像素时也可能断开或读到坏数据：底层库的原话换成看得懂的说明。"""
@@ -171,6 +201,8 @@ def reading(path):
                 not isinstance(e, (OSError, SyntaxError, rawpy.LibRawError)):
             raise
         check_original(path)
+        if nikon_he(path):
+            raise OriginalError(t("{name} 用的是尼康的「高效率」压缩，目前只能选片，不能修图。以后拍摄时把相机里的 RAW 记录改成「无损压缩」就可以了。", name=Path(path).name)) from e
         raise OriginalError(t("打不开 {name}：文件可能损坏了，或者没有拷贝完整。", name=Path(path).name)) from e
 
 

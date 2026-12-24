@@ -120,9 +120,28 @@ def _hue_table(lab, cam):
     return np.stack([np.clip(out[0], -14, 14), np.clip(out[1], -.2, .4), np.clip(out[2], -8, 8)], -1).astype(np.float32)
 
 
+FINE_H, FINE_L = 1440, 160
+
+
+def _fine(table) -> np.ndarray:
+    """把色相表先插值成很细的格子，大图直接查，不用每个像素插一遍。"""
+    a = np.arange(FINE_H) / FINE_H * HUES
+    i = a.astype(int)
+    f = (a - i)[:, None, None]
+    t = table[i] * (1 - f) + table[(i + 1) % HUES] * f
+    b = np.linspace(0, LEVELS - 1, FINE_L)
+    j = np.minimum(b.astype(int), LEVELS - 2)
+    g = (b - j)[None, :, None]
+    return (t[:, j] * (1 - g) + t[:, j + 1] * g).reshape(-1, 3).astype(np.float32)
+
+
 def _apply_hues(lab, table):
-    """原地改 Lab。"""
+    """原地改 Lab。table：色相表，或者 _fine 做好的细表。"""
     h, C = _hue_chroma(lab)
+    if table.ndim == 2:
+        b = np.clip((lab[..., 0] - 20) / 30, 0, LEVELS - 1) * ((FINE_L - 1) / (LEVELS - 1))
+        v = table.take((h * (FINE_H / 360) + .5).astype(np.int32) % FINE_H * FINE_L + (b + .5).astype(np.int32), 0)
+        return _turn(lab, h, C, v)
     a = h / 360 * HUES
     i = np.floor(a).astype(np.int32)
     f = (a - i).astype(np.float32)[..., None]
@@ -132,6 +151,10 @@ def _apply_hues(lab, table):
     j = np.minimum(b.astype(np.int32), LEVELS - 2)
     g = (b - j).astype(np.float32)[..., None]
     v = (table[i, j] * (1 - f) + table[i2, j] * f) * (1 - g) + (table[i, j + 1] * (1 - f) + table[i2, j + 1] * f) * g
+    _turn(lab, h, C, v)
+
+
+def _turn(lab, h, C, v):
     k = np.clip((C - 1) / 5, 0, 1)
     turn = np.radians(h + v[..., 0] * k)
     grow = C * np.exp(v[..., 1] * k)
@@ -261,7 +284,7 @@ class Look:
         u = np.maximum(l, 0)
         return np.clip((_tone(l + HILIGHT * u * u / (u + 1), contrast) - self.black) / (1 - self.black), 0, 1)
 
-    def _colour(self, xm, Y, l, contrast=1.0):
+    def _colour(self, xm, Y, l, contrast=1.0, table=None):
         """按亮度 l 显影，再对齐颜色。返回 Lab。"""
         yd = self._develop(l, contrast).astype(np.float32)
         o = xm * (yd / Y)[..., None]
@@ -276,7 +299,7 @@ class Look:
         lab[..., 1:] *= np.clip((L + 4) / (lab[..., 0] + 4), .7, 1.35)[..., None]
         lab[..., 0] = L
         if self.table is not None:
-            _apply_hues(lab, self.table)
+            _apply_hues(lab, self.table if table is None else table)
         return lab
 
     # ---- 光影
@@ -385,6 +408,7 @@ class Look:
         out = np.empty((h, w, 3), np.float32)
         b = bias or Bias()
         a0 = b0 = None
+        table = _fine(self.table) if self.table is not None and h * w > 4e6 else None
         if light:
             l = np.empty((h, w), np.float32)
             by_rows(lambda r: l.__setitem__(r, self._light(x[r])[2]), h, 64)
@@ -401,7 +425,7 @@ class Look:
             if b.temp or b.tint:
                 xm = xm * wb
                 Y = np.maximum(luminance(xm), 1e-6)
-            lab = self._colour(xm, Y, l.astype(np.float32), b.contrast)
+            lab = self._colour(xm, Y, l.astype(np.float32), b.contrast, table)
             if light:
                 L = lab[..., 0]
                 lab[..., 0] = np.clip(L + self.contrast * (L - self.pivot) * np.sin(np.pi * L / 100), 0, 100)

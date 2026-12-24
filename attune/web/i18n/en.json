@@ -1261,6 +1261,7 @@
   "新的增删记录还不够检验偏好有没有变准，先继续用现在的。": "Not enough new picks to tell whether the preference improved, so the current one stays.",
   "新学到的偏好在你最近的 {n} 次操作上没有明显更准（{new_s}，现在的 {old_s}），继续用现在的。": "On your last {n} picks the new preference wasn't clearly more accurate ({new_s} vs. {old_s} now), so the current one stays.",
   "选片偏好已更新：在你最近的 {n} 次操作上，猜中你想要哪张的比例从 {old_s} 提高到 {new_s}。": "Culling preference updated: on your last {n} picks, it ranks the photo you want higher {new_s} of the time, up from {old_s}.",
+  "{name} 用的是尼康的「高效率」压缩，目前只能选片，不能修图。以后拍摄时把相机里的 RAW 记录改成「无损压缩」就可以了。": "{name} uses Nikon’s High Efficiency compression. For now such files can be culled but not edited. Set RAW recording to Lossless compression in the camera for future shoots.",
   "打不开 {name}：文件可能损坏了，或者没有拷贝完整。": "Can't read {name}. The file may be damaged or only partly copied.",
   "这里面没有可以导入的照片": "There are no photos to import here",
   "这个项目的记录损坏了，打不开。其他项目和原片不受影响。": "This project's record is damaged and can't be opened. Other projects and your originals aren't affected.",
