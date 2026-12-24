@@ -1,25 +1,24 @@
 <!-- zh
-- 富士和索尼的 RAW 会按相机记录的数据自动校正镜头（畸变、暗角、紫边）。
-- 富士 X-Trans 照片的预览不再出现彩色小点；没有内嵌预览图的 RAW 也能看了。
-- 尼康 Z5 II、Z50 II 和富士 X-E5、GFX100RF 的颜色改对了。
-- 全尺寸导出每张快约 0.5 秒。
-- 尼康「高效率」压缩的 RAW 目前只能选片、不能修图，软件会直接说明该怎么改相机设置。
+- 换了新的 RAW 解码库：索尼 A7 V 和尼康「高效率」压缩（Z8、Z9、Zf、Z6 III 等）现在能打开、能修图了。
+- 佳能 R6 Mark III 和 PowerShot V1 的偏色修好了。
+- 逆光时人太黑，「本色」会自动把人提亮；也可以用「明暗」里新的「人物补光」自己调。
+- 阴天灰蒙蒙的照片会亮一点、鲜活一点。
+- 高感光度的夜景会自动减少彩色噪点。
+- 「日系清新」不再把白天空、水面洗成一片白。
+- 以前调过或导出过的照片，颜色保持原样。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
-This update improves support for other camera brands. It was tested with sample RAW files from Fujifilm, Sony, Canon, Nikon, Panasonic and more.
+### New and improved
 
-### Improved
-
-- Fujifilm and Sony RAW files now get automatic lens correction (distortion, vignetting, color fringing) from the data the camera stored.
-- Previews of Fujifilm X-Trans photos no longer show colored dots, and RAW files without an embedded preview now display.
-- Colors are now correct for the Nikon Z5 II and Z50 II and the Fujifilm X-E5 and GFX100RF.
-- Full-size exports are about half a second faster per photo.
-
-### Good to know
-
-- Nikon High Efficiency RAW files can be culled but not edited yet. The app now says so and explains which camera setting to change.
+- New RAW decoder: files from the Sony A7 V and Nikon High Efficiency files (Z8, Z9, Zf, Z6 III and more) now open and can be edited.
+- Fixed the color cast on RAW files from the Canon EOS R6 Mark III and PowerShot V1.
+- Backlit people who come out too dark are now lifted automatically. You can fine-tune this with the new **Light on people** slider under Light.
+- Flat, gray overcast photos come out a little brighter and livelier.
+- Night photos at high ISO get less color noise automatically.
+- The **Light & Airy** style no longer washes out white skies and water.
+- Photos you already edited or exported keep their look.
 
 ### Install
 

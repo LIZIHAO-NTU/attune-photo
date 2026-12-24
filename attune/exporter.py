@@ -298,11 +298,11 @@ class ExportJob(Job):
             geo = G.settle(geo, ar, 1.0)             # 别的比例的照片粘贴来的框会再缩小一点，按缩小后的算
             wn, hn = (1.0, 1 / ar) if ar >= 1 else (ar, 1.0)          # 以长边 = 1 计
             need = min(100000, int(self.size / max(geo["w"] * wn, geo["h"] * hn, 0.05)) + 1)
-        from .denoise import denoise, split
-        noise, tweak = split(c.get("tweak") if c else None)
+        from .denoise import denoise
+        noise, tweak = app.split(sid, c.get("tweak") if c else None)
         protect = not tweak.pop("protect_off", 0)
         # AI 降噪：没算过的这里现算（慢，但导出的一定是降过噪的）
-        kw = dict(ai=noise[2], ai_compute=True) if len(noise) > 2 else {}
+        kw = dict(ai=noise[2], ai_compute=True) if len(noise) > 2 and noise[2] else {}
         if row["raw"] or Path(row["jpg"]).suffix.lower() in (".tif", ".tiff"):      # 全程用浮点数算，写文件时才变成 8 位
             x = app.base_render(sid, need, cache=False, raw16=True, **kw)
         else:
@@ -312,6 +312,8 @@ class ExportJob(Job):
         aspect = x.shape[1] / x.shape[0]
         if any(noise[:2]):
             x = denoise(x, *noise[:2])
+        if len(noise) > 3:
+            x = app.filled(sid, x, noise[3])
         if c and c.get("heal"):
             from . import heal
             x = heal.apply(x, c["heal"])

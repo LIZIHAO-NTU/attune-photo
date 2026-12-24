@@ -172,7 +172,7 @@ def open_raw(path):
 
 
 def nikon_he(path) -> bool:
-    """Z8、Z9、Zf 等的「高效率」「高效率★」压缩：LibRaw 解不开。看厂商信息 0x51 里的压缩方式（13、14）。"""
+    """Z8、Z9、Zf 等的「高效率」「高效率★」压缩：旧版 LibRaw 解不开（Windows 安装包带的新版可以）。看厂商信息 0x51 里的压缩方式（13、14）。"""
     try:
         with open(path, "rb") as f:
             b = f.read(2 << 20)
@@ -201,7 +201,7 @@ def reading(path):
                 not isinstance(e, (OSError, SyntaxError, rawpy.LibRawError)):
             raise
         check_original(path)
-        if nikon_he(path):
+        if rawpy.libraw_version < (0, 23) and nikon_he(path):
             raise OriginalError(t("{name} 用的是尼康的「高效率」压缩，目前只能选片，不能修图。以后拍摄时把相机里的 RAW 记录改成「无损压缩」就可以了。", name=Path(path).name)) from e
         raise OriginalError(t("打不开 {name}：文件可能损坏了，或者没有拷贝完整。", name=Path(path).name)) from e
 

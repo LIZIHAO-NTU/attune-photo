@@ -30,6 +30,8 @@ Full license texts ship with each package and must be included in any installer.
 
 - 不修改 LibRaw，让它保持独立的 DLL，不合并进主程序；附上许可证正文和对应版本的源码地址：<https://github.com/LibRaw/LibRaw>。
   Keep LibRaw unmodified and as a separate DLL. Include its license text and a link to the matching source version.
+- Windows 安装包里的 rawpy 由 `.github/workflows/rawpy.yml` 用官方源码编译，只是换了更新的 LibRaw；用到的提交写在那个文件里。
+  The rawpy in the Windows installer is built from the official sources by `.github/workflows/rawpy.yml`, only with a newer LibRaw. The exact commits are listed there.
 - 不附带 OpenCV 的 `opencv_videoio_ffmpeg*.dll`：我们不处理视频，不需要 FFmpeg。
   Leave out OpenCV's `opencv_videoio_ffmpeg*.dll`; the app does not handle video.
 - 不使用带 GPL 去马赛克算法的 LibRaw 版本（`rawpy.flags` 里的 `DEMOSAIC_PACK_GPL2/GPL3` 必须是 False）。

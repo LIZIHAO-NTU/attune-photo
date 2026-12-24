@@ -213,14 +213,16 @@ class Look:
     """一张照片的「本色」。建立时算好全部数值，render 只管套用。
 
     x：对齐过亮度的线性图；ref：相机直出（sRGB 0..1），没有就给 None；
-    white：RAW 乘过多少（传感器溢出的位置）；ev100：现场有多亮（曝光值），不知道就给 None。"""
+    white：RAW 乘过多少（传感器溢出的位置）；ev100：现场有多亮（曝光值），不知道就给 None；
+    lively：阴天、树荫下灰蒙蒙的照片提亮一点（0.3.3 以前没有，那时调过的照片给 False）。"""
 
-    def __init__(self, x, ref=None, white: float = 1.0, ev100: float | None = None):
+    def __init__(self, x, ref=None, white: float = 1.0, ev100: float | None = None, lively: bool = True):
         x = _fit_size(x, WORK) if max(x.shape[:2]) > WORK else np.ascontiguousarray(x)
         x = np.maximum(x, 0)
         self.M, self.table, self.sat = np.eye(3, dtype=np.float32), None, PLAIN_SAT
         self.knots = self.curve = np.linspace(0, 100, 21)
         self.black = self.ev = self.high = self.low = self.contrast = 0.0
+        self.vivid = 1.0
         self.pivot, self.low_at, self.reach, self.top = 50.0, LOW, None, 0.0
         q = x.max(-1)
         self.clip = white * .97 if (q > white * .93).mean() > .002 else np.inf
@@ -233,6 +235,8 @@ class Look:
         if both is None:
             self._set_black(l)
         self._solve(l, _fit_size(q, SMALL), ev100, glow)
+        if lively:
+            self._liven(small, l, ev100)
 
     # ---- 还原
     def _match(self, x, small, ref):
@@ -391,6 +395,29 @@ class Look:
         self.night = bool(night > .5)
         self._keep_white()
 
+    def _liven(self, x, l, ev100):
+        """白天却灰蒙蒙的（阴天、树荫下）：整张没有真正亮的地方，提亮一点、颜色补一点。晚霞、夜景、本来就亮的不动。"""
+        day = float(np.clip(((11 if ev100 is None else ev100) - 7.5) / 3, 0, 1))
+        if day <= 0:
+            return
+        lab = _lab(self.render(x))
+        L = lab[..., 0]
+        top = float(np.percentile(L, 97))
+        calm = 1 - _sunset(lab)
+        dull = float(np.clip((90 - top) / 12, 0, 1)) * day * calm * float(np.clip((L > 12).mean() * 3 - 1.4, 0, 1))
+        if dull < .05 or L.mean() >= 50:
+            return
+        a, b = _smooth(l, SMALL, 6)
+        base, start, goal = a * l + b, self.ev, top + (90 - top) * .45 * day * calm
+        for d in np.arange(.05, 1.5, .05):
+            self.ev = start + float(d)
+            self._keep_white()
+            L = self._level(self._move(l, base))
+            L = L + self.contrast * (L - self.pivot) * np.sin(np.pi * L / 100)
+            if np.percentile(L, 97) >= goal or L.mean() >= 51:
+                break
+        self.vivid = 1 + .14 * dull * float(np.clip((22 - _hue_chroma(lab)[1].mean()) / 12, 0, 1))
+
     def render(self, x, light: bool = True, bias: Bias | None = None) -> np.ndarray:
         """线性图 → sRGB 0..1。light=False：只还原，不调光影（滑块全在 0 时的样子）。bias：学到的个人偏好。"""
         out = self._render(x, light, bias)
@@ -431,7 +458,7 @@ class Look:
                 lab[..., 0] = np.clip(L + self.contrast * (L - self.pivot) * np.sin(np.pi * L / 100), 0, 100)
                 H, C = _hue_chroma(lab)                    # 自然饱和度：只补清淡的颜色，肤色几乎不动
                 skin = np.exp(-.5 * (((H - 52 + 180) % 360 - 180) / 20) ** 2)
-                lab[..., 1:] *= (1 + .12 * np.clip(1 - C / 45, 0, 1) * np.clip(C / 6, 0, 1) * (1 - .7 * skin))[..., None]
+                lab[..., 1:] *= (1 + .12 * np.clip(1 - C / 45, 0, 1) * np.clip(C / 6, 0, 1) * (1 - .7 * skin))[..., None] * self.vivid
             if b.sat != 1:
                 lab[..., 1:] *= b.sat
             out[r] = _rgb(lab)

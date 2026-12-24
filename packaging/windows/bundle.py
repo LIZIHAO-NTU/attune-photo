@@ -1,5 +1,6 @@
 """收集发行文件，构建前后都检查一次打包限制。"""
 import os
+import re
 import sys
 import tempfile
 from importlib import metadata
@@ -98,8 +99,12 @@ def collect_data(work):
     if not any(Path(src).name == "LICENSE.LibRaw" for src, _ in files):
         raise RuntimeError("rawpy 缺少 LICENSE.LibRaw，请检查对应版本的许可证。")
     version = ".".join(map(str, rawpy.libraw_version))
+    tree = version
+    if "+libraw" in rawpy.__version__:                     # 我们自己编译的：源码是编译流程里固定的那个提交
+        flow = (ROOT / ".github/workflows/rawpy.yml").read_text(encoding="utf-8")
+        tree = re.search(r"LIBRAW_COMMIT: ([0-9a-f]{40})", flow)[1]
     source = Path(work) / "LibRaw-source.txt"
-    source.write_text(f"LibRaw {version} 对应源码\nhttps://github.com/LibRaw/LibRaw/tree/{version}\n",
+    source.write_text(f"LibRaw {version} 对应源码\nhttps://github.com/LibRaw/LibRaw/tree/{tree}\n",
                       encoding="utf-8")
     files.append((str(source), "licenses/rawpy"))
     return files

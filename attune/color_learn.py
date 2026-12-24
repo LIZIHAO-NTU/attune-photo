@@ -201,7 +201,7 @@ def _with_deleted(projects):
 def before_new_tone(data: Path, profiles: Path, projects, name: str = "old_tone.json") -> set[int]:
     """「本色」换算法之前就调过、导出过的照片，继续用以前的算法。升级后第一次打开时记一次。
     old_tone.json：换高光处理；old_jpg.json：JPG 改成默认保持原样；old_glow.json：灯牌的颜色不再直接截掉；
-    old_base.json：「本色」改成对齐相机直出、按需要调光影。"""
+    old_base.json：「本色」改成对齐相机直出、按需要调光影；old_light.json：灰蒙蒙的提亮一点，逆光的人补光，高感光度压颜色噪点。"""
     from .exportfiles import write_text
     from .prefs import Profile, list_profiles
     path = data / name
@@ -353,7 +353,8 @@ class ColorLearnJob(Job):
         model = fits(self.model, old)
         if not fixed and model is not None and sid in self.E:
             bias = model.predict(self.E[sid])
-        final = show(x, raw, look, bias, old, self.app.old_tone(sid), self.app.old_glow(sid))[0]       # 用户当时看到的样子
+        then = prepare(row["raw"], SIZE, lively=False)[2] if self.app.old_light(sid) and not old else look
+        final = show(x, raw, then, bias, old, self.app.old_tone(sid), self.app.old_glow(sid))[0]       # 用户当时看到的样子
         if tweak:
             final = apply_ops(final, tweak)
         return dict(n=_stats(show(x, raw, look)[0]), f=_stats(final), t=time.time(), tweak=tweak, v=BASE)

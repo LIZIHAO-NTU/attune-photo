@@ -70,7 +70,8 @@ def test_xtrans_preview_is_not_binned(tmp):
 
 
 def test_nikon_high_efficiency_says_what_to_do(tmp):
-    """「高效率」压缩解不开：说清楚原因和办法，不说文件损坏。"""
+    """「高效率」压缩解不开：说清楚原因和办法，不说文件损坏。新版解码库能解开，读不了就是真的坏了。"""
+    from unittest.mock import patch
     import rawpy
 
     def nef(kind):
@@ -80,11 +81,12 @@ def test_nikon_high_efficiency_says_what_to_do(tmp):
         return p
     for kind, he in ((13, True), (14, True), (3, False)):
         assert imageio.nikon_he(nef(kind)) is he
-        try:
-            with imageio.reading(nef(kind)):
-                raise rawpy.LibRawFileUnsupportedError(b"x")
-        except imageio.OriginalError as e:
-            assert ("无损压缩" in str(e)) is he
+        for version in ((0, 22, 2), (0, 23, 0)):
+            try:
+                with patch.object(rawpy, "libraw_version", version), imageio.reading(nef(kind)):
+                    raise rawpy.LibRawFileUnsupportedError(b"x")
+            except imageio.OriginalError as e:
+                assert ("无损压缩" in str(e)) is (he and version < (0, 23))
     assert not imageio.nikon_he(tmp / "没有.NEF")
 
 

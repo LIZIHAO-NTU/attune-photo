@@ -59,7 +59,7 @@ def test_light_goes_as_far_as_the_photo_needs():
         ev[name] = k.ev
         L = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)[..., 0].mean()
         assert 24 < L < 83, (name, L)
-    assert ev["fine"] == 0 and ev["far over"] < ev["over"] < 0 < ev["under"], ev
+    assert 0 <= ev["fine"] <= .15 and ev["far over"] < ev["over"] < 0 < ev["under"], ev
     dark = _scene(.02, .5)
     assert 0 <= Look(dark, ev100=2).ev < Look(dark, ev100=14).ev              # 夜景保持暗
 

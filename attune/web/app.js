@@ -928,7 +928,7 @@ addEventListener('resize',()=>{if(PAGE==='edit'&&Z.fit)zoomFit();else if(PAGE===
 // 预览的大小由哪张、转了几次、怎么裁决定：对不上就是旧的预览，不能拿来算裁剪框
 const geoK=()=>E.id+rv(E.id)+geoQ();
 function geoQ(){return E.tool!=='crop'&&E.crop?'&c='+enc(JSON.stringify(E.crop)):''}
-function edURL(hi,ops=E.t){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(AIV[E.id]?'&av='+AIV[E.id]:'')+(MDV?'&mv='+MDV:'')+(Object.keys(ops).length?'&t='+enc(JSON.stringify(ops)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+geoQ()+`&w=${hi?'full':1400}`}
+function edURL(hi,ops=E.t){return `/look/${E.id}?style=${enc(E.style)}&s=${E.s}${rv(E.id)}`+(AIV[E.id]?'&av='+AIV[E.id]:'')+(MDV?'&mv='+MDV:'')+(Object.keys(ops).length?'&t='+enc(JSON.stringify(ops)):'')+((E.m.length||E.d.length)&&E.mt?'&m='+E.mt:'')+(E.tool==='heal'&&E.dust&&!hi?'&v=dust':'')+(E.smv&&!hi?'&v=sharp':'')+(E.au&&E.au.fill?'&fl=1':'')+geoQ()+`&nw=1&w=${hi?'full':1400}`}
 function origURL(hi){return `/orig/${E.id}?w=${hi?'full':1400}`+rv(E.id)+geoQ()}
 // live：正在拖滑块，先要小一点的画面，跟得上手；手一停（60 毫秒没有新的数值）就换回清晰的。放大看细节时一直用清晰的
 const LD={busy:0,pend:0,live:false,t:0};
@@ -959,9 +959,13 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const sharp=LD.shar
   // 这张已经显示出来了就只提示一句，别把画面清掉
   if(r.missing||!$('#eimg')?.src?.includes(`/look/${id}?`))edMissing(r.error,r.missing);else toast(r.error)};im.src=u}
 // 「本色」给这张调了多少：滑块显示的是它加上你自己调的，存的仍然只是你自己调的
+// 逆光的人补多少光要先认人（一秒多）：照片先显示出来，认完需要补再更新
+async function fillLoad(e){const r=await api('/api/auto?all=1&id='+e.id);if(r.error||E!==e||!r.fill)return;
+ e.au=r;if(PAGE==='edit'){if(e.tool==='tone')edPanel();edLoad()}}
 async function autoLoad(id){if(!E||E.id!==id||E.au)return;const e=E;e.au={};
  const r=await api('/api/auto?id='+id);if(r.error||E!==e){e.au=null;return}
- e.au=r;if(e.tool==='mask')return;
+ e.au=r;if(e.tool==='mask')return;if(r.later){delete r.later;fillLoad(e)}
+ else if(r.fill&&e.tool==='tone'&&!$('#r_fill'))edPanel();
  for(const s of SL())for(const [p,,,,st,sc] of s[1])if(r[p]){const v=((getP(p)||0)+r[p])/sc,el=$('#r_'+p),o=$('#o_'+p);if(el)el.value=v;if(o)o.textContent=fmt(v,st)}}
 // JPG 默认保持原样；点「自动」才把建议的数值填进滑块，可以撤销，也可以接着调
 const AUTOK=['exposure','contrast','highlights','shadows','temp','tint','saturation'];
@@ -1110,7 +1114,7 @@ async function visionStart(){const r=await api('/api/vision/start',{});if(r.erro
 async function visionFresh(){if(dialog)return;if(PAGE==='cull'&&P){const p=P,f=await api('/api/project?id='+encodeURIComponent(p.id));if(P!==p||PAGE!=='cull')return;if(f.error)return toast(f.error);P=f;render()}else if(PAGE==='home')home()}
 // ---- 保护人物：照片里有人、又套了风格时才出现，默认开。认人要一秒左右，照片显示出来以后先认好 ----
 const PEO={};
-function peopleAsk(id){if(id in PEO)return;PEO[id]=null;api('/api/people?id='+id).then(r=>{if(!r||r.error){delete PEO[id];return}PEO[id]=!!r.people;if(r.people&&E&&E.id===id&&E.tool==='tone'&&E.style!=='本色')edPanel()})}
+function peopleAsk(id){if(id in PEO)return;PEO[id]=null;api('/api/people?id='+id).then(r=>{if(!r||r.error){delete PEO[id];return}PEO[id]=!!r.people;if(r.people&&E&&E.id===id&&E.tool==='tone')edPanel()})}
 function peopleRow(){if(PEO[E.id]===undefined)peopleAsk(E.id);
  return PEO[E.id]?`<div class="aigrp"><label title="${t("人跟着风格变得少一点，不会和背景一样暗、一样偏色。")}"><input type="checkbox" ${E.t.protect_off?'':'checked'} onchange="if(this.checked)delete E.t.protect_off;else E.t.protect_off=1;commit();changed()"> ${t("保护人物")}</label></div>`:''}
 // ---- AI 降噪：面板里一个可选的块；第一次点开始算（随时可以取消），算好以后点一下开、再点一下关 ----
@@ -1220,7 +1224,9 @@ async function lookStep(d){const its=lookList(),i=its.findIndex(it=>it.id===E.id
 const SATG='linear-gradient(90deg,#888,#e84c4c,#e8c23a,#4cc96b,#4c8de8)';
 const HUEG='linear-gradient(90deg,#e84c4c,#e8c23a,#4cc96b,#4cc9c9,#4c6de8,#b04ce8,#e84c4c)';
 // [路径, 名字, 最小, 最大, 步长, 显示值 × sc = 存的值, 轨道颜色]
-const SL=()=>[['明暗',[['exposure',t("曝光"),-2,2,.05,1],['contrast',t("对比度"),-100,100,1,.01],['highlights',t("高光"),-100,100,1,.01],['shadows',t("阴影"),-100,100,1,.01],['whites',t("白色"),-100,100,1,.02],['black',t("黑色"),-100,100,1,.02]]],
+// 照片里有人才出现；背景很亮、人很暗时自动给一个值
+const hasFill=()=>!!E&&E.tool!=='mask'&&!!(PEO[E.id]||E.t.fill||E.au&&E.au.fill);
+const SL=()=>[['明暗',[['exposure',t("曝光"),-2,2,.05,1],['contrast',t("对比度"),-100,100,1,.01],['highlights',t("高光"),-100,100,1,.01],['shadows',t("阴影"),-100,100,1,.01],['whites',t("白色"),-100,100,1,.02],['black',t("黑色"),-100,100,1,.02],...(hasFill()?[['fill',t("人物补光"),0,100,1,.02]]:[])]],
  ['白平衡与色彩',[['temp',t("色温"),-100,100,1,.05,'linear-gradient(90deg,#3d6bd8,#bbb,#e8c23a)'],['tint',t("色调"),-100,100,1,.04,'linear-gradient(90deg,#3cae4a,#bbb,#c94fc9)'],['vibrance',t("自然饱和度"),-100,100,1,.01,SATG],['saturation',t("饱和度"),-100,100,1,.01,SATG]]],
  ['质感',[['texture',t("纹理"),-100,100,1,.01],['clarity',t("清晰度"),-100,100,1,.01],['dehaze',t("去除薄雾"),-100,100,1,.01],...(EXP()?[['skyglow',t("去光污染（星空，实验）"),0,100,1,.01]]:[])]],
  ['锐化与降噪',[['sharpen',t("锐化"),0,100,1,.01],['sharpen_mask',t("锐化蒙版"),0,100,1,.01],['denoise',t("降噪"),0,100,1,.01],['denoise_color',t("颜色噪点"),0,100,1,.01],['defringe',t("去紫边"),0,100,1,.01],['defringe_green',t("去绿边"),0,100,1,.01]]],
@@ -1295,7 +1301,7 @@ function toast(msg,act){let el=$('#toast');if(!el){el=document.createElement('di
  if(act){const b=document.createElement('button');b.textContent=act[0];b.onclick=()=>{el.classList.remove('on','act');act[1]()};el.appendChild(b)}
  el.classList.add('on');clearTimeout(el.tm);el.tm=setTimeout(()=>el.classList.remove('on','act'),act?8000:2600)}
 // ---- 复制 / 粘贴调整（像 Lightroom：可以只挑几项） ----
-const CLIPK={style:['protect_off'],light:['exposure','contrast','highlights','shadows','whites','black'],detail:['texture','clarity','dehaze','sharpen','sharpen_mask','denoise','denoise_color','ai_denoise','defringe','defringe_green'],effects:['vignette','grain','fade','skyglow']};
+const CLIPK={style:['protect_off'],light:['exposure','contrast','highlights','shadows','whites','black','fill'],detail:['texture','clarity','dehaze','sharpen','sharpen_mask','denoise','denoise_color','ai_denoise','defringe','defringe_green'],effects:['vignette','grain','fade','skyglow']};
 const clipGroups=()=>[['style',t("风格和强度")],['light',t("明暗")],['color',t("颜色（白平衡、饱和度、曲线、HSL、三区着色）")],['detail',t("质感、锐化与降噪")],['effects',t("效果")],['masks',t("蒙版")],['heal',t("去污点")],['crop',t("裁剪与拉直")]];
 const CLIPDEF={style:1,light:1,color:1,detail:1,effects:1,masks:1,heal:0,crop:0};
 function clipGroup(k){for(const g in CLIPK)if(CLIPK[g].includes(k))return g;return 'color'}

@@ -35,15 +35,17 @@ from .projects import Projects, require_shots
 # 嵌套时依次取目录库、项目、档案锁。任务登记和缓存各自单独加锁，锁内不启动线程或渲染。
 _MAX_JOBS = 200
 _CACHE_LOCK = threading.Lock()
+NOISY_ISO, NOISY_COLOR = 3200, 0.3        # 感光度从多高开始自动压颜色噪点，压多少
 _WEB_DIR = Path(__file__).with_name("web")
 _WEB_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript",
               ".svg": "image/svg+xml"}
 
 _TWEAK_KEYS = {"temp": 5, "tint": 4, "exposure": 2, "contrast": 1, "black": 2, "whites": 2, "highlights": 1,
                "shadows": 1, "vibrance": 1, "saturation": 1, "fade": 0.2, "grain": 1, "vignette": 1,
-               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1, "ai_denoise": 1, "protect_off": 1,
+               "texture": 1, "clarity": 1, "dehaze": 1, "sharpen": 1, "denoise": 1, "denoise_color": 1, "ai_denoise": 1, "protect_off": 1, "fill": 2,
                "defringe": 1, "defringe_green": 1, "sharpen_mask": 1, "skyglow": 1}
-_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "denoise_color", "ai_denoise", "defringe", "defringe_green", "skyglow", "protect_off"}
+# fill、denoise_color 存的是在自动值上加减多少，可以是负的
+_NONNEG = {"fade", "grain", "sharpen", "sharpen_mask", "denoise", "ai_denoise", "defringe", "defringe_green", "skyglow", "protect_off"}
 
 
 def _clean_curve(c):
@@ -177,6 +179,7 @@ class App:
         self._old_jpg = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_jpg.json")
         self._old_glow = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_glow.json")
         self._old_base = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_base.json")
+        self._old_light = before_new_tone(cfg.data, cfg.profiles, self.projects, "old_light.json")
         self.jobs = {}
         self._jobs_lock = threading.Lock()
         from . import orient
@@ -186,6 +189,7 @@ class App:
         self._base_cache = {}
         self._auto_ops = {}
         self._noise_cache = {}
+        self._extras, self._fill_cache = {}, {}
         self._lens_states = {}
         self._drafts = {}
         self._heal_cache = {}
@@ -216,6 +220,9 @@ class App:
     def old_base(self, sid: int) -> bool:
         return int(sid) in self._old_base
 
+    def old_light(self, sid: int) -> bool:
+        return int(sid) in self._old_light
+
     def keeps_original(self, s) -> bool:
         """默认保持原样的照片：没有 RAW，也不是自己合成的全景、HDR，改规则之前也没调过、导出过。"""
         from .benshe import is_merged
@@ -228,8 +235,8 @@ class App:
         """界面上列出的风格（不含本色），顺序和按钮一致。sid：这张照片用的配方，见 find_style。"""
         from .sharing import load_styles
         from .styles import BUILTIN, before
-        old = sid is not None and self.old_base(sid)
-        return [(before(s) if old else s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
+        old = sid is not None and (self.old_light(sid) or self.old_base(sid))
+        return [(before(s, self.old_base(sid)) if old else s, False) for s in BUILTIN] + [(s, True) for s in load_styles(self.profile) if not s.hidden]
 
     def style_sheet(self, sid: int, crop: dict | None = None, protect: bool = True) -> bytes:
         """这张照片套上每个风格的小图，从上到下拼成一张，第一格是本色。给风格按钮当背景。"""
@@ -260,7 +267,7 @@ class App:
         name = RENAMED.get(name, name)
         for s in list(BUILTIN) + load_styles(self.profile):
             if s.name == name:
-                return before(s) if sid is not None and self.old_base(sid) else s
+                return before(s, self.old_base(sid)) if sid is not None and (self.old_light(sid) or self.old_base(sid)) else s
         raise KeyError(name)
 
     def profile_info(self) -> dict:
@@ -836,6 +843,8 @@ class App:
             self._base_cache.clear()
             self._auto_ops.clear()
             self._noise_cache.clear()
+            self._extras.clear()
+            self._fill_cache.clear()
 
     def base_render(self, sid: int, size: int = 1400, cache: bool = True, *, raw16: bool = False,
                     ai: float = 0.0, ai_compute: bool = False, auto_only: bool = False):
@@ -881,6 +890,7 @@ class App:
                 return cached
         from .benshe import develop, develop_float
         kw["legacy"], kw["clip"], kw["old"] = self.old_tone(sid), self.old_glow(sid), self.old_base(sid)
+        kw["lively"] = not self.old_light(sid)
         if int(sid) in self._old_jpg:
             kw["jpg_auto"] = True
         if emb is not None and not fixed:
@@ -905,9 +915,70 @@ class App:
             _trim(self._base_cache, 12, lambda v: v.nbytes)
         return auto if auto_only else x
 
-    def auto_ops(self, sid: int) -> dict:
+    def auto_ops(self, sid: int, wait: bool = True) -> dict:
         """「本色」给这张调了多少，换算成滑块的数值。打开照片时已经顺带算好。"""
-        return self.base_render(sid, auto_only=True)
+        return dict(self.base_render(sid, auto_only=True), **self.extra(sid, wait))
+
+    def extra(self, sid: int, wait: bool = True) -> dict:
+        """「本色」另外给的两样：逆光的人补多少光（fill，几档）、高感光度压多少颜色噪点。以前调过的照片没有。
+        wait=False：认人要一秒多，还没认过就先不管补光，带上 later=1（打开照片时先显示，认完再更新）。"""
+        from . import backlight, lensdb, orient
+        r = self._shot_files(sid)
+        if not r["raw"] or self.old_light(sid) or self.old_base(sid):
+            return {}
+        key = (sid, file_stamp(r, "raw"), file_stamp(r, "jpg"), orient.get(r["raw"]), lensdb.stamp(), self.people.ready())
+        with _CACHE_LOCK:
+            if key in self._extras:
+                return self._extras[key]
+        out = {}
+        with self.cat.lock:
+            iso = self.cat.db.execute("SELECT iso FROM shots WHERE id=?", (sid,)).fetchone()[0]
+        if (iso or 0) >= NOISY_ISO:
+            out["denoise_color"] = NOISY_COLOR
+        if self.people.ready():
+            x = self.base_render(sid, 1400)
+            if backlight.maybe(x):
+                if not wait:
+                    return dict(out, later=1)
+                try:
+                    ev = backlight.auto(x, self.people_in(sid))
+                except Exception as e:              # 模型读不出来：照片照常显示、照常导出，只是不补光
+                    from . import feedback
+                    feedback.note(e, "backlight")
+                    ev = 0
+                if ev:
+                    out["fill"] = ev
+        with _CACHE_LOCK:
+            self._extras[key] = out
+            _trim(self._extras, 5000, lambda v: 0)
+        return out
+
+    def split(self, sid: int, tweak: dict | None, wait: bool = True):
+        """denoise.split，先加上自动给的那部分。"""
+        from .denoise import split
+        tweak, auto = dict(tweak or {}), self.extra(sid, wait)
+        auto = {k: v for k, v in auto.items() if k != "later"}
+        for k, v in auto.items():
+            tweak[k] = min(float(_TWEAK_KEYS[k]), max(0.0, float(tweak.get(k) or 0) + v))
+        return split(tweak)
+
+    def filled(self, sid: int, x: np.ndarray, ev: float, size: int | None = None) -> np.ndarray:
+        """只把人提亮 ev 档。拖滑块时人的位置没变，记住最近几张的（size 是 None 时不记）。"""
+        from . import backlight
+        with _CACHE_LOCK:
+            hit = self._fill_cache.get((sid, size)) if size else None
+        if hit is not None and hit[0] is x:
+            w, keep = hit[1:]
+        else:
+            who = self.people_in(sid)
+            if who is None:
+                return x
+            w, keep = backlight.where(who, x), {}
+            if size:
+                with _CACHE_LOCK:
+                    self._fill_cache[(sid, size)] = (x, w, keep)
+                    _trim(self._fill_cache, 3, lambda v: v[1].nbytes)
+        return backlight.apply(x, w, ev, keep)
 
     def suggest_ops(self, sid: int) -> dict:
         """默认保持原样的照片，点「自动」时该把滑块调到哪。只返回数值，不改动任何东西。"""
@@ -1075,19 +1146,35 @@ class App:
 
     def denoised(self, sid: int, size: int, noise=(0.0, 0.0)) -> np.ndarray:
         """「本色」结果，先降噪。拖别的滑块时降噪没变，所以留着最近几张的结果。"""
+        if len(noise) > 3:
+            x = self.denoised(sid, size, noise[:3])
+            key = (sid, size, *noise)
+            with _CACHE_LOCK:
+                hit = self._noise_cache.pop(key, None)
+                if hit is not None:                 # 正在用的排到最后，不会先被挤掉
+                    self._noise_cache[key] = hit
+            if hit is not None and hit[0] is x:
+                return hit[1]
+            y = self.filled(sid, x, noise[3], size)
+            with _CACHE_LOCK:
+                self._noise_cache[key] = (x, y)
+                _trim(self._noise_cache, 4, lambda v: v[1].nbytes)
+            return y
         x = self.base_render(sid, size, **({"ai": noise[2]} if len(noise) > 2 else {}))
         if not any(noise[:2]):
             return x
         from .denoise import denoise
         key = (sid, size, *noise)
         with _CACHE_LOCK:
-            hit = self._noise_cache.get(key)
+            hit = self._noise_cache.pop(key, None)
+            if hit is not None:                 # 正在用的排到最后，不会先被挤掉
+                self._noise_cache[key] = hit
         if hit is not None and hit[0] is x:
             return hit[1]
         y = denoise(x, *noise[:2])
         with _CACHE_LOCK:
             self._noise_cache[key] = (x, y)
-            _trim(self._noise_cache, 3, lambda v: v[1].nbytes)
+            _trim(self._noise_cache, 4, lambda v: v[1].nbytes)
         return y
 
     def healed(self, sid: int, size: int, spots: list | None, noise=(0.0, 0.0)) -> np.ndarray:
@@ -1206,10 +1293,9 @@ class App:
 
     def look(self, sid: int, style: str, strength: float, size: int = 1400, tweak: dict | None = None,
              crop: dict | None = None, masks: list | None = None, spots: list | None = None, dust: bool = False,
-             view: str = "", live: bool = False) -> bytes:
+             view: str = "", live: bool = False, wait: bool = True) -> bytes:
         from .styles import apply_ops
-        from .denoise import split
-        noise, tweak = split(tweak)
+        noise, tweak = self.split(sid, tweak, wait)
         protect = not tweak.pop("protect_off", 0)
         full = self.healed(sid, size, spots, noise)
         x = self._styled(sid, LIVE_SIZE if live else size, full, crop, masks, style, strength, live, protect)
@@ -1756,7 +1842,8 @@ def make_handler(app: App):
                 if u.path == "/api/style_hint":
                     return self._json(app.style_hint(int(q["id"][0])))
                 if u.path == "/api/auto":
-                    return self._json((app.suggest_ops if "suggest" in q else app.auto_ops)(int(q["id"][0])))
+                    sid = int(q["id"][0])
+                    return self._json(app.suggest_ops(sid) if "suggest" in q else app.auto_ops(sid, "all" in q))
                 if u.path == "/api/denoise_hint":
                     return self._json(app.denoise_hint(int(q["id"][0])) or {})
                 if u.path.startswith("/nine/"):
@@ -1777,6 +1864,7 @@ def make_handler(app: App):
                     sid = int(u.path.split("/")[2])
                     if q.get("v", [""])[0] == "warm":     # 胶片条里下一张：先把 RAW 解出来放进缓存，点过去就不用等
                         app.base_render(sid, _view_size(q))
+                        app.extra(sid)
                         return self._send(204, b"", "text/plain")
                     ops = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 8000 else {}
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
@@ -1787,15 +1875,14 @@ def make_handler(app: App):
                         ms, sp = (app.drafted(q.get("m", [""])[0], k) for k in (0, 1))
                     return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
                                                     w, ops, c, ms, sp,
-                                                    q.get("v", [""])[0] == "dust", q.get("v", [""])[0], "live" in q), "image/jpeg", no_cache=True)
+                                                    q.get("v", [""])[0] == "dust", q.get("v", [""])[0], "live" in q, "nw" not in q), "image/jpeg", no_cache=True)
                 if u.path.startswith("/mask/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None
-                    from .denoise import split
                     ops = _clean_ops(json.loads(q["t"][0])) if "t" in q and len(q["t"][0]) < 300 else {}
                     return self._send(200, app.mask_image(int(u.path.split("/")[2]), q["m"][0], q["k"][0], q.get("p", [None])[0],
                                                           max(200, min(1400, int(q.get("w", ["1000"])[0]))), c,
-                                                          split(ops)[0]), "image/png", no_cache=True)
+                                                          app.split(int(u.path.split("/")[2]), ops)[0]), "image/png", no_cache=True)
                 if u.path == "/api/mask_hint":
                     from .mask_pref import choices, suggest
                     return self._json(suggest(choices(app.profile.read_events())))
@@ -1944,6 +2031,9 @@ def make_handler(app: App):
                             old = str(b.get("style", "本色"))
                             tweak, strength = _clean_ops(b.get("tweak")), float(b.get("strength", 1.0))
                             tweak.pop("protect_off", None)          # 这张照片的选择，不是风格的一部分
+                            tweak.pop("fill", None)
+                            if tweak.get("denoise_color", 0) < 0:
+                                del tweak["denoise_color"]
                             under = None if old == "本色" or strength <= 0 else app.find_style(old, b.get("shot"))
                             if under is None and not tweak:
                                 raise ValueError(t("现在就是本色，没有可以存的调整"))
@@ -2107,7 +2197,7 @@ def make_handler(app: App):
                     return self._json({"heal": heal.find_dust(app.base_render(int(b["shot"]), 2400, cache=False))})
                 if u.path == "/api/mask/check":
                     from .denoise import split
-                    return self._json({"parts": app.mask_check(int(b["shot"]), b["token"], split(_clean_ops(b.get("t")))[0])})
+                    return self._json({"parts": app.mask_check(int(b["shot"]), b["token"], app.split(int(b["shot"]), _clean_ops(b.get("t")))[0])})
                 if u.path == "/api/look/choose":
                     # 风格本身不学习，只记下「这张照片选了哪个风格、多浓」
                     from . import geometry as G

@@ -400,7 +400,7 @@ def render(x: np.ndarray, p: Params, raw: bool = True) -> np.ndarray:
     return out
 
 
-def prepare(path, size: int, **kw):
+def prepare(path, size: int, lively: bool = True, **kw):
     """返回 (线性图, 是否按 RAW 显影, look)。look 是这张照片的「本色」；不是相机 RAW 时是 None，用 analyze + render。"""
     info = {}
     x, raw = decode_linear(path, size, info=info, **kw)
@@ -408,7 +408,7 @@ def prepare(path, size: int, **kw):
         return x, raw, None
     from .imageio import light_of
     from .truecolor import Look
-    return x, raw, Look(x, info.get("ref"), info["white"], light_of(path))
+    return x, raw, Look(x, info.get("ref"), info["white"], light_of(path), lively)
 
 
 def show(x, raw, look, bias: Bias | None = None, old: bool = False, legacy: bool = False, clip: bool = False):
@@ -423,16 +423,16 @@ def show(x, raw, look, bias: Bias | None = None, old: bool = False, legacy: bool
 
 
 def develop_float(path, bias: Bias | None = None, size: int = 1600, legacy: bool = False, clip: bool = False,
-                  auto: dict | None = None, jpg_auto: bool = False, old: bool = False, **kw) -> tuple[np.ndarray, Params, bool]:
+                  auto: dict | None = None, jpg_auto: bool = False, old: bool = False, lively: bool = True, **kw) -> tuple[np.ndarray, Params, bool]:
     """保留「本色」的浮点 sRGB 结果，供高位深导出继续调整。kw 交给 decode_linear（AI 降噪）。
     auto：给一个空字典，就把「本色」调了多少换算成滑块的数值填进去。
     JPG、HEIC 这类已经由相机或作者调过一次颜色，默认保持原样；jpg_auto：照样自动调（以前就调好的照片）。
-    old：用 0.3.1 以前的「本色」（那时已经调过、导出过的照片，颜色不能变）。"""
+    old：用 0.3.1 以前的「本色」（那时已经调过、导出过的照片，颜色不能变）。lively=False：0.3.3 以前的，不提亮灰蒙蒙的照片。"""
     if old:
         x, raw = decode_linear(path, size, sharp=True, **kw)
         look = None
     else:
-        x, raw, look = prepare(path, size, sharp=True, **kw)
+        x, raw, look = prepare(path, size, lively, sharp=True, **kw)
     if not raw and not jpg_auto:
         return linear_to_srgb(x), Params(), raw
     out, p = show(x, raw, look, bias, old, legacy, clip)

@@ -717,8 +717,25 @@ def _finish(x, vignette, grain):
     _by_rows(x, adjust)
 
 
+def _washed(x) -> float:
+    return float((cv2.cvtColor(np.clip(x, 0, 1).astype(np.float32), cv2.COLOR_RGB2LAB)[..., 0] > 97).mean())
+
+
+def _not_washed(whole, o: dict) -> dict:
+    """提亮的风格遇到本来就很亮的照片（白天空、江面）：少提一点，提到不洗白为止。颜色和暗部照旧。"""
+    o = {k: v for k, v in o.items() if k != "keep_white"}
+    x = _thumb(np.ascontiguousarray(whole))
+    top, k, now = _washed(x) + 0.04, 1.0, o
+    while k > 0.05 and _washed(apply_ops(x.copy(), now)) > top:
+        k -= 0.1
+        now = dict(o, exposure=o.get("exposure", 0) * max(k, 0.0), whites=o.get("whites", 0) * max(2 * k - 1, -0.4))
+    return now
+
+
 def apply_ops(x: np.ndarray, o: dict, whole: np.ndarray | None = None) -> np.ndarray:
     """x: sRGB float HxWx3。o 里各项都是可选的，数值范围见每行注释。whole：x 是裁出来的一块时，给出整张照片。"""
+    if o.get("keep_white"):
+        o = _not_washed(x if whole is None else whole, o)
     x = _basic(x, o, whole)
     if o.get("texture"):                                           # -1..1：细小纹理（皮肤、树叶、石头）
         x = _local_contrast(x, float(o["texture"]), TEXTURE)
@@ -847,7 +864,7 @@ BUILTIN = [
                    hsl={"Orange": [0, 0.1, 0.05], "Green": [-12, -0.2, 0], "Blue": [-5, -0.15, 0]},
                    split={"shadow": [200, 0.12], "highlight": [38, 0.35]})),
     Style(source("日系清新"), note=source("明亮、低反差、颜色清淡，带一点青绿"),
-          ops=dict(exposure=0.7, highlights=-0.15, shadows=0.3, whites=0.5, fade=0.025, temp=-0.15, vibrance=0.12, saturation=-0.1,
+          ops=dict(keep_white=1, exposure=0.7, highlights=-0.15, shadows=0.3, whites=0.5, fade=0.025, temp=-0.15, vibrance=0.12, saturation=-0.1,
                    hsl={"Green": [15, -0.2, 0.2], "Yellow": [10, -0.15, 0.1], "Orange": [0, 0, 0.12], "Blue": [-14, 0, 0.12]},
                    split={"shadow": [185, 0.15]})),
     Style(source("浓郁风光"), note=source("颜色饱满、天空更深、草木更绿，适合风景"),
@@ -909,9 +926,13 @@ _BEFORE = {"湖光秋色": {"Orange": [-5, 0.15, 0.08], "Red": [8, 0.18, 0.08]},
            "黑金": {"Red": [18, -0.1, 0], "Orange": [6, 0.15, 0.1]}}
 
 
-def before(style: Style) -> Style:
-    """这个内置风格在 0.3.1 以前的样子。没改过的、自己存的原样返回。"""
-    old = _BEFORE.get(style.name) if any(style is s for s in BUILTIN) else None
+def before(style: Style, base: bool = True) -> Style:
+    """这个内置风格以前的样子。没改过的、自己存的原样返回。base：连 0.3.2 那次的改动也退回去。"""
+    if not any(style is s for s in BUILTIN):
+        return style
+    old = _BEFORE.get(style.name) if base else None
+    if style.ops.get("keep_white"):
+        return replace(style, ops={k: v for k, v in style.ops.items() if k != "keep_white"})
     return replace(style, ops=dict(style.ops, hsl=dict(style.ops["hsl"], **old))) if old else style
 
 

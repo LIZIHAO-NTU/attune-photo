@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
+from attune.denoise import split
 from attune import outfmt
 from attune.catalog import Catalog
 from attune.cli import main
@@ -42,6 +43,7 @@ def _job(folder, *sources, shot_time=None, xmp=False, **options):
         profile=SimpleNamespace(read_events=lambda: [], log=lambda *a, **k: None),
         cat=SimpleNamespace(lock=threading.RLock(), shots=lambda where: rows),
         base_render=base_render,
+        split=lambda sid, tweak, wait=True: split(tweak),
     )
     return ExportJob(app, "p", str(folder), size=0, xmp=xmp, **options)
 

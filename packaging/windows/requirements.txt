@@ -4,7 +4,8 @@ numpy==2.4.6
 pillow==13.0.0
 pillow_heif==1.9.0
 opencv-python==4.14.0.94
-rawpy==0.28.0
+# Built by .github/workflows/rawpy.yml: rawpy 0.28.0 with a newer LibRaw (Sony A7 V, Nikon High Efficiency, Canon R6 Mark III)
+rawpy @ https://github.com/LIZIHAO-NTU/attune-photo/releases/download/rawpy-1/rawpy-0.28.0%2Blibraw202611-cp311-cp311-win_amd64.whl#sha256=4abe1aaca195c6048f42b92024aee57ca36ae1a4db3d0b041fc09a5c15d0cf2f
 onnxruntime-directml==1.24.4
 packaging==26.4
 protobuf==7.37.1

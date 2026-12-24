@@ -1,6 +1,6 @@
 [project]
 name = "attune-photo"
-version = "0.3.3"
+version = "0.3.4"
 description = "越用越懂你的 AI 摄影后期助手：本地运行、学习个人偏好的选片与调色工具（项目名待定）"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-only" }

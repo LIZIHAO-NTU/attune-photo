@@ -172,7 +172,7 @@ class NineJob(Job):
             self.tick(stage=source("渲染"), total=len(ids))
             imgs = {}
             for k, sid in enumerate(ids):
-                imgs[sid] = app.base_render(sid, 900)
+                imgs[sid] = app.denoised(sid, 900, app.split(sid, None)[0])
                 self.tick(done=k + 1)
             tones = {i: tone(imgs[i]) for i in ids}
             deltas = dict(zip(ids, unify_deltas([tones[i] for i in ids]))) if self.unify_tone else \

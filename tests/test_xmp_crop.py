@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from attune.denoise import split
 from attune import versions
 from attune.benshe import develop
 from attune.exporter import ExportJob
@@ -144,6 +145,7 @@ def test_export_uses_selected_crop_only_for_originals(tmp):
         profile=SimpleNamespace(read_events=lambda: [], log=lambda *a, **k: None),
         cat=SimpleNamespace(lock=threading.RLock(), shots=lambda where: [row]),
         base_render=lambda sid, size, cache: np.asarray(load_preview(src, size), np.float32) / 255,
+        split=lambda sid, tweak, wait=True: split(tweak),
     )
 
     def export(name, **options):
