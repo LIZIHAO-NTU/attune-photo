@@ -8,7 +8,7 @@
 
 It helps you pick the best few out of the hundreds of shots from one outing, grades them to look the way the scene looked to you, and gradually learns **your own** taste from what you keep, remove and tweak. It never gives photos a universal "beauty score" and never decides for you what looks good.
 
-> **Current version: 0.2 beta**
+> **Current version: beta**
 > [Download the latest version](https://github.com/LIZIHAO-NTU/attune-photo/releases): choose the `.exe` for Windows 10 / 11, or the `.dmg` for a Mac (M1 or later, macOS 14 or later). The Mac build is updated less often, so scroll down the releases page to find it; it has not been tried on a real Mac yet
 > How to test and send feedback: [tester guide](TESTING.md) (Chinese)
 > This is an early version built by one person, so rough edges are certain. Please tell me about them.
@@ -24,7 +24,7 @@ It helps you pick the best few out of the hundreds of shots from one outing, gra
 
 **Edit**
 - The default "Faithful" look restores what you saw. It is not a filter, and what it changed is shown on the sliders, so you can carry on from there.
-- 15 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
+- 25 styles, curves, HSL, masks, crop, AI denoise and lens correction; `.cube` LUTs and Lightroom presets can be imported.
 - RAW files leave the most room for editing. JPG and HEIC photos open unchanged and can be edited too, but AI denoise, lens correction and learning your editing taste are RAW only for now.
 - The focus so far is landscapes and everyday photos. In photos with people, styles protect the people and a mask can select them in one click. **Portrait retouching is not available yet** (such as blemish removal, skin smoothing and closed-eye checks); it is planned for the future.
 
