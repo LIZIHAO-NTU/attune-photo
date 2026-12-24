@@ -308,6 +308,15 @@ function scenarios() {
       const text = xRun().replace(/<[^>]+>/g, '');
       assert.ok(text.includes('导出完成：1 张'), text);
     },
+    async export_retry() {
+      exporting();
+      X.job = {id: 'j', state: {status: 'done', done: 3, saved: 2, failed_total: 1, failed: ['a'], left: 1}};
+      assert.match(xRun(), /xRetry\(\)/);
+      const p = xRetry(); const r = take('/api/export/retry'); assert.equal(r.body.job, 'j');
+      r.reply({job: 'k'}); await p; assert.ok(X.job.id === 'k' && xBusy());
+      take('/api/import/status?job=k').reply({status: 'done', done: 1, saved: 1, failed_total: 0, left: 0}); await tick();
+      assert.ok(!xRun().includes('xRetry'));
+    },
     async deleted_project_card() {
       const current = P = project('A');
       const open = openP('B');

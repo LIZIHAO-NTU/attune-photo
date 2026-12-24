@@ -223,6 +223,15 @@ function cases() {
       setT('contrast',.2); edLoad(false); const next=last(2780); assert.ok(next!==im && LD.swap===next);
       edLoad(false,true); assert.ok(!next.onload && images.at(-1).src.includes('live=1'));
     },
+    async opens_already_styled() {
+      hist=clipDraw=peakDraw=()=>{};
+      await edit(); LD.busy=0; preDrop(); P.edits[2]={style:'本色',strength:1,tweak:{exposure:.5}};
+      finPut([2]); const u=finURL(2), im=images.find(i=>i.src===u); assert.ok(im && u.includes('bg=1') && u.includes('exposure'));
+      Object.assign(im,{naturalWidth:1400,naturalHeight:933}); im.onload();
+      await lookOpen(2); assert.equal($('#eimg').src,u,'点开就是调好的，不先放相机原图');
+      // 之后又改过参数：旧的预览不能再用
+      P.edits[2]={style:'本色',strength:1,tweak:{exposure:-.5}}; assert.ok(!FIN.has(finURL(2)));
+    },
     async full_size_ready_before_zooming() {
       hist=clipDraw=peakDraw=()=>{};
       const full=()=>images.filter(i=>i.src?.includes('/look/1?')&&i.src.includes('w=full')), size={naturalWidth:5400,naturalHeight:3600};

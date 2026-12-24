@@ -234,3 +234,19 @@ def test_no_function_is_defined_twice():
     code = "\n".join(p.read_text("utf-8") for p in sorted(web.glob("*.js")))
     names = re.findall(r"^(?:async )?function (\w+)", code, re.M)
     assert not {n for n in names if names.count(n) > 1}
+
+
+def test_folder_window_is_sharp_on_high_dpi_screens():
+    import subprocess
+    import sys
+    from attune.exportplan import _PICK, _SHARP
+    assert _PICK.startswith(_SHARP)
+    if sys.platform != "win32":
+        return
+    code = _SHARP + """
+u = ctypes.windll.user32
+u.GetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+print(u.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(u.GetThreadDpiAwarenessContext())))
+"""
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.stdout.strip() == "2", r.stderr

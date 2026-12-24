@@ -45,9 +45,49 @@ def test_memory_during_encoding():
         with patch.object(outfmt, "save", encode):
             st = _end(ExportJob(app, pid, str(app._dl)).start())
         names = sorted(p.name for p in app._dl.iterdir())
-        assert not any(n.startswith("1 ") for n in names)
-        assert st.get("saved") == 2 and st["low_memory"] and len(names) == 4, (st, names)
-        assert _sent(app) == [ids[::2]]
+        # 写到一半内存不够：半个文件清掉，最后自己再导一次就成了
+        assert st["saved"] == 3 and not st["low_memory"] and not st["failed_total"] and not st["left"], st
+        assert len(names) == 6 and all((app._dl / n).stat().st_size > 100 for n in names), names
+        assert [sorted(x) for x in _sent(app)] == [sorted(ids)]
+
+
+def test_export_retry_button_keeps_numbers_and_skips_finished():
+    with _album() as (app, pid, ids, _):
+        calls = []
+
+        def broken(self, row, *args):
+            calls.append(row["id"])
+            if row["id"] == ids[1]:
+                raise MemoryError()
+            return real(self, row, *args)
+
+        real = ExportJob._render
+        with patch.object(ExportJob, "_render", broken):
+            jid = app.start_export(pid, str(app._dl), False, ids=ids, naming="seq")
+            st = _end(app.get_job(jid))
+        assert st["saved"] == 2 and st["left"] == 1 and st["low_memory"] and not st["retry"], st
+        assert calls.count(ids[1]) == 3 and calls.count(ids[0]) == 1          # 自己又试了两次，别的不重做
+        new = _api(app, "/api/export/retry", dict(job=jid))["job"]
+        st = _end(app.get_job(new))
+        assert st["saved"] == st["total"] == 1 and st["left"] == 0, st
+        assert sorted(p.name[-7:] for p in app._dl.iterdir()) == ["001.jpg", "002.jpg", "003.jpg"]
+
+
+def test_export_disk_error_can_continue_later():
+    with _album() as (app, pid, ids, _):
+        orig = outfmt.save
+
+        def full(pixels, dst, *args):
+            if dst.name.startswith("1"):
+                raise OSError(28, "满了")
+            return orig(pixels, dst, *args)
+
+        with patch.object(outfmt, "save", full):
+            jid = app.start_export(pid, str(app._dl), False, ids=ids)
+            st = _end(app.get_job(jid))
+        assert "空间不够" in st["error"] and st["left"] == 2 and st["saved"] == 1, st
+        st = _end(app.get_job(_api(app, "/api/export/retry", dict(job=jid))["job"]))
+        assert st["saved"] == 2 and len(list(app._dl.iterdir())) == 3, st
 
 
 def test_render_memory_and_delivery():
@@ -615,3 +655,11 @@ def test_undo_mixed_after_sync():
         assert undone["kept"] == 1 and str(ids[1]) not in edits
         assert edits[str(ids[0])]["tweak"] == {"temp": .25}
 
+
+def test_background_preview_leaves_the_open_photo_alone():
+    with _album() as (app, pid, ids, _):
+        app.look(ids[0], "港风", 1.0)
+        keep, style = dict(app._base_cache), app._style_cache
+        got = [app.aside().look(i, "港风", 1.0) for i in ids[1:]]
+        assert app._base_cache.keys() == keep.keys() and app._style_cache is style
+        assert got == [app.look(i, "港风", 1.0) for i in ids[1:]]

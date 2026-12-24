@@ -501,13 +501,14 @@ def check_runtime(port):
 
 def pick_folder(args):
     # 冻结后 exportplan 用本程序启动选择器。只接受内置指令，不执行命令行传来的代码。
-    from attune.exportplan import _PICK
+    from attune.exportplan import _PICK, _SHARP
 
     if len(args) not in (4, 5) or args[:2] != ["-c", _PICK]:
         return 1
     import tkinter as tk
     from tkinter import filedialog
 
+    exec(_SHARP, {})
     root = tk.Tk()
     try:
         root.withdraw()

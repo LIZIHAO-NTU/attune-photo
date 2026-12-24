@@ -929,6 +929,24 @@ function lookList(){const on=new Set(P.selected);return P.items.filter(i=>on.has
 // 离开导出页时，没取完的小图不要了：不然修图页的大图得排在它们后面等好几秒
 const xDrop=()=>document.querySelectorAll('#xgrid img').forEach(i=>i.removeAttribute('src'));
 let LOOKN=0;
+// 前后几张和刚同步过的：趁空闲把调好的预览先算出来，点开直接就是调好的颜色，不用先看一眼相机原图
+const FIN=new Map();let FINQ=[],FINB=0,FINT=0;
+function finURL(id){const e=(P.edits||{})[id]||P.version_default||{},m=e.masks||[],d=e.heal||[],t=e.tweak||{};
+ return `/look/${id}?bg=1&style=${enc(e.style||'本色')}&s=${e.strength??1}${rv(id)}`+(AIV[id]?'&av='+AIV[id]:'')+(MDV?'&mv='+MDV:'')+(Object.keys(t).length?'&t='+enc(JSON.stringify(t)):'')+(e.crop?'&c='+enc(JSON.stringify(e.crop)):'')
+  +(m.length||d.length?`&p=${P.id}&ver=${P.active_version}&k=${strHash(JSON.stringify([m,d]))}`:'')+'&w=1400'}
+function finPut(ids){const key=i=>P.id+' '+i,add=ids.map(key);FINQ=[...add,...FINQ.filter(x=>!add.includes(x))].slice(0,80);finRun()}
+function finNear(id){const L=lookList(),i=L.findIndex(x=>x.id===id),d=E.dir||1;finPut([i+d,i-d,i+2*d,i+3*d].map(k=>L[k]?.id).filter(Boolean))}
+// 正在导出时不在后台算这些，内存和处理器留给导出
+const xBusy=()=>!!X.job&&jobStatus(X.job.state)==='running';
+// 一次只算一张；正在看的这张要用电脑时先让它
+function finRun(){clearTimeout(FINT);if(FINB||!FINQ.length||PAGE!=='edit'||!E)return;
+ if(xBusy()){FINT=setTimeout(finRun,2000);return}
+ if(LD.busy||LD.live||Z.midB||Z.hiBusy||WARMB||PRE||Z.pw){FINT=setTimeout(finRun,400);return}
+ const [pid,id]=FINQ.shift().split(' '),ok=P&&P.id===pid,u=ok&&finURL(+id);if(!ok||+id===E.id||FIN.has(u))return finRun();
+ const im=new Image(),end=()=>{FINB=0;FINT=setTimeout(finRun,50)};FINB=1;
+ im.onload=()=>{FIN.set(u,im);while(FIN.size>80)FIN.delete(FIN.keys().next().value);end()};im.onerror=end;im.src=u}
+function finShow(im){const ei=$('#eimg'),oi=$('#oimg');if(!ei)return;Z.W=Z.nat=im.naturalWidth;Z.H=im.naturalHeight;Z.hi=Z.mid=false;
+ for(const x of [ei,oi]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}ei.src=im.src;ei.style.visibility='';oi.style.visibility='hidden';zoomFit()}
 async function lookOpen(id,rebuild){const n=++LOOKN,p=P,page=PAGE,turn=rebuild==='turn';if(PAGE==='export')xDrop();
  if(PAGE==='edit'&&E){if(E.id===id&&!rebuild)return;if(E.id!==id&&!(await edLeave()))return}
  const ok=await needStyles();if(n!==LOOKN||P!==p||PAGE!==page)return;if(!ok){if(PAGE==='export')xGrid();return}
@@ -939,10 +957,11 @@ async function lookOpen(id,rebuild){const n=++LOOKN,p=P,page=PAGE,turn=rebuild==
  E.hist=[snap()];
  if(TURN&&TURN.id!==id)turnEnd();
  if(PAGE!=='edit'||rebuild&&!turn){PAGE='edit';edFrame()}route('edit/'+P.id+'/'+id);
+ const fin=!turn&&E.tool!=='crop'&&FIN.get(finURL(id));
  if(was&&!turn){const L=lookList(),a=L.findIndex(x=>x.id===was.id),b=L.findIndex(x=>x.id===id);E.dir=b<a?-1:1;
-  const ei=$('#eimg');if(ei){ei.src=origURL(false);$('#oimg').style.visibility='hidden';$('#mov').style.display='none'}}
- const bz=$('#busy');if(bz&&!turn)bz.textContent=t("正在加载「{name}」",{name:styleName(E.style)});
- E.wbPoint=[.5,.5];setWbCursor();edPanel();edStrip();Z.W=0;edLoad(true);firstTime('look');
+  const ei=$('#eimg');if(ei){if(!fin)ei.src=origURL(false);$('#oimg').style.visibility='hidden';$('#mov').style.display='none'}}
+ const bz=$('#busy');if(bz&&!turn)bz.textContent=fin?'':t("正在加载「{name}」",{name:styleName(E.style)});
+ E.wbPoint=[.5,.5];setWbCursor();edPanel();edStrip();Z.W=0;if(fin)finShow(fin);edLoad(true);firstTime('look');
  api('/api/style_hint?id='+id).then(h=>{if(E&&E.id===id&&Array.isArray(h)){E.hint=h;if(E.tool==='tone')edPanel()}});
  api('/api/denoise_hint?id='+id).then(h=>{if(E&&E.id===id&&h&&h.value){E.dn=h;if(E.tool==='tone')edPanel()}})}
 function dnHint(){const h=E.tool==='tone'&&E.dn;if(!h||Math.abs((OPS().denoise||0)-h.value)<.005)return '';
@@ -986,9 +1005,10 @@ function maybeHi(){if(!E||!Z.W||Z.hi)return;const k=Z.s*Z.W*(window.devicePixelR
  if(!Z.fit){if(k>1.1)loadHi()}else if(k>1.05&&!Z.mid)loadMid();else if(k>1.25)loadHi()}
 // 停在这张上了：把原尺寸的也先取好，放大时直接就是清晰的。排在下一张的预读后面；一动滑块、一翻页就不等它了
 let PRE=null,WARMB=0;
-function preDrop(){clearTimeout(Z.p);if(PRE){PRE.im.onload=PRE.im.onerror=null;PRE.im.src='';PRE=null}}
-function preHi(k=0){clearTimeout(Z.p);const id=E.id;Z.p=setTimeout(()=>{if(!E||E.id!==id||PAGE!=='edit'||Z.hi||Z.hiBusy||TURN||E.tool==='crop')return;
- if(LD.busy||Z.midB||WARMB)return k<60&&preHi(k+1);
+function preDrop(){clearTimeout(Z.p);Z.pw=false;if(PRE){PRE.im.onload=PRE.im.onerror=null;PRE.im.src='';PRE=null}}
+function preHi(k=0){clearTimeout(Z.p);const id=E.id;Z.p=setTimeout(()=>{Z.pw=false;if(!E||E.id!==id||PAGE!=='edit'||Z.hi||Z.hiBusy||TURN||E.tool==='crop'||xBusy())return;
+ // 前后几张的预览先算几秒，之后轮到这张的原尺寸，再接着算
+ if(LD.busy||Z.midB||WARMB||FINB){Z.pw=k>6&&k<60;return k<60&&preHi(k+1)}
  const u=edURL(true);if(hiGet(u)||PRE?.u===u)return;preDrop();const im=new Image(),p=PRE={u,im},end=()=>{if(PRE===p)PRE=null};
  im.onload=()=>{end();if(E&&E.id===id)hiKeep(u,im)};im.onerror=end;im.src=u},k?500:1200)}
 function loadMid(){if(Z.midB===E.id)return;const id=Z.midB=E.id,u=edURL(MID),gk=geoK(),im=new Image(),end=()=>{if(Z.midB===id)Z.midB=0};
@@ -1049,7 +1069,7 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const sharp=LD.shar
    if(refit||turned||!Z.W||Z.k!==gk||Math.abs(im.naturalWidth/im.naturalHeight-Z.W/Z.H)>.01){Z.W=im.naturalWidth;Z.H=im.naturalHeight;Z.k=gk;
     for(const x of [ei,$('#oimg')]){x.style.width=Z.W+'px';x.style.height=Z.H+'px'}const oi=$('#oimg');if(turned){oi.style.visibility='hidden';oi.addEventListener('load',()=>{if(E&&E.id===id)oi.style.visibility=''},{once:true})}oi.src=origURL(false);zoomFit()}
    if(E.tool==='crop'&&!E.cz&&gk===geoK()){cropReady();edPanel()}
-   ei.src=u;autoLoad(id);Z.nat=live?Z.W:im.naturalWidth;Z.hi=false;Z.mid=mid;if(refit)Z.midK='';setTimeout(()=>{if(E&&E.id===id&&PAGE==='edit')peopleAsk(id);warmNext(id)},700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,Z.fit?300:600);if(!live)preHi()}
+   ei.src=u;autoLoad(id);Z.nat=live?Z.W:im.naturalWidth;Z.hi=false;Z.mid=mid;if(refit)Z.midK='';setTimeout(()=>{if(E&&E.id===id&&PAGE==='edit'){peopleAsk(id);warmNext(id);finNear(id)}},700);hist(im);clipDraw(im);peakDraw(im);cropDraw();applyZ();maskAfter();styleSheet();clearTimeout(Z.t);Z.t=setTimeout(maybeHi,Z.fit?300:600);if(!live)preHi()}
   next()};
  im.onerror=async()=>{if(E)E.mj='';next();if(!E||E.id!==id)return;
   let r={};try{r=await (await fetch(u)).json()}catch{}
@@ -1572,7 +1592,7 @@ async function recSend(url,body){const p=P,version=p.active_version,id=E.id,open
  Object.assign(P,fresh);E.dirty=false;E.logPending=false;await lookOpen(id,true);return r}
 async function recApply(ids){const p=REC.pick===0?{style:'本色',strength:1}:REC.r.picks[REC.pick-1];
  if(ids.length===1&&ids[0]===E.id){E.style=p.style;E.s=p.strength;commit();edPanel();changed();closeM();return}
- const r=await recSend('/api/recommend/apply',{ids,style:p.style,strength:p.strength});if(!r)return;REC.before=r.before;REC.logged=r.logged;REC.applied=[p.style,p.strength];
+ const r=await recSend('/api/recommend/apply',{ids,style:p.style,strength:p.strength});if(!r)return;REC.before=r.before;REC.logged=r.logged;REC.applied=[p.style,p.strength];finPut(ids.filter(i=>i!==E.id));
  showM(`<h2>${t("已用在 {n} 张照片上",{n:r.n})}</h2><p class="mut">${t("只换了风格，每张自己的滑块和裁剪都没动。")}</p><p class="row"><button onclick="recUndo()">${t("撤销")}</button><span class="sp"></span><button class="primary" onclick="closeM()">${t("好")}</button></p>`)}
 async function recUndo(){const r=await recSend('/api/recommend/restore',{before:REC.before,logged:REC.logged,applied:REC.applied});if(!r)return;closeM();if(r.kept)toast(t("有 {n} 张后来又改过，保留了新的调整。",{n:r.kept}))}
 function setStyle(n){E.style=n;if(n!=='本色'&&!E.s)E.s=1;commit();edPanel();changed()}
@@ -1668,7 +1688,7 @@ async function lookSync(){const back=dialogOpener(),tg=syncIds();if(!tg.length)r
   const from=P.edits[src]||{};rebase({...P.edits[E.id],...s.wrote[E.id],...(masks?{masks:from.masks}:{}),...(heal?{heal:(from.heal||[]).map(({dx,dy,...x})=>x)}:{})})};
  // AI 降噪要算一阵子，调整在那之前就写好了：先收进来，这期间改别的照片不会盖掉。算好以后再把正开着的那张换成降噪后的
  let took=false;const early=async s=>{if(took||!s.wrote)return;const p=await api('/api/project?id='+encodeURIComponent(project));if(p.error||took||!same()||p.active_version!==version)return;took=true;take(p,s)};
- const fresh=s=>{for(const id of s.ai_ids||[]){delete AIS[id];AIV[id]=(AIV[id]||0)+1;if(PAGE==='edit'&&E&&E.id===id){edPanel();LD.sharp=true;edLoad(false)}}};
+ const fresh=s=>{setTimeout(()=>{if(same()&&PAGE==='edit')finPut(tg)});for(const id of s.ai_ids||[]){delete AIS[id];AIV[id]=(AIV[id]||0)+1;if(PAGE==='edit'&&E&&E.id===id){edPanel();LD.sharp=true;edLoad(false)}}};
  const late=(p,s)=>{if(p.error||!same()||p.active_version!==version)return;if(!took)take(p,s);fresh(s);if(PAGE==='export'&&!dialog){xGrid();xSide()}toast(t("同步好了"))};
  const poll=async()=>{const s=await api('/api/import/status?job='+r.job);
   if(!current()){if(jobStatus(s)==='running'){await early(s);return setTimeout(poll,600)}
@@ -2012,12 +2032,13 @@ function xEg(){const it=P.items.find(t=>t.id===xIds()[0])||{},n=it.name||'DSC_00
  return ({stem:safeName(n),date:safeName(d?d+'_'+n:n),seq:safeName(P.name)+'_001',custom:safeName(X.prefix||P.name)+'_001'})[X.naming]+ext}
 function xRun(){const j=X.job;
  if(j&&j.state){const s=j.state;
-  if(jobStatus(s)==='done'){const ls=s.long_side;return `<p><b>${t("导出完成")}</b>${t("：{done} 张{m}{k}",{done:s.saved??s.done-(s.failed_total||0),m:ls?t("，长边 {n} 像素",{n:ls[0]===ls[1]?ls[0]:ls.join('–')}):'',k:s.copied?t("；复制了 {copied} 个原片文件",{copied:s.copied}):''})}</p><p class="mut small">${esc(s.folder)}</p>${s.failed_total?`<p class="small warnt">${t("有 {n} 张照片没能导出，已跳过：{list}",{n:s.failed_total,list:esc(s.failed.join(t("、")))+(s.failed_total>s.failed.length?'…':'')})}${s.low_memory?' '+t("内存不够了，关掉一些别的程序再试。"):''}${s.webp_wide?' '+t("WebP 的长边最多 16383 像素。换成 JPEG，或者选小一点的尺寸。"):''}</p>`:''}${s.mask_lost_total?`<p class="small warnt">${t("有 {n} 张照片的蒙版没识别到要选的东西，那部分没有调整：{list}",{n:s.mask_lost_total,list:esc(s.mask_lost.join(t("、")))+(s.mask_lost_total>s.mask_lost.length?'…':'')})}</p>`:''}${s.noisy_total?`<p class="small warnt">${t("有 {n} 张照片没能做 AI 降噪，导出的是没降噪的：{list}",{n:s.noisy_total,list:esc(s.noisy.join(t("、")))+(s.noisy_total>s.noisy.length?'…':'')})}</p>`:''}<p style="display:flex;gap:8px"><button class="primary" onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button><button onclick="X.job=null;xSide()">${t("再导出一次")}</button></p>`}
-  if(jobStatus(s)==='error')return `<p style="color:var(--rej)">${t("没有完成：{error}",{error:esc(s.error)})}</p><p><button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="X.job=null;xSide()">${t("知道了")}</button></p>`;
+  if(jobStatus(s)==='done'){const ls=s.long_side;return `<p><b>${t("导出完成")}</b>${t("：{done} 张{m}{k}",{done:s.saved??s.done-(s.failed_total||0),m:ls?t("，长边 {n} 像素",{n:ls[0]===ls[1]?ls[0]:ls.join('–')}):'',k:s.copied?t("；复制了 {copied} 个原片文件",{copied:s.copied}):''})}</p><p class="mut small">${esc(s.folder)}</p>${s.failed_total?`<p class="small warnt">${(l=>s.left?t("自动重试过，还有 {n} 张照片没能导出：{list}",l):t("有 {n} 张照片没能导出，已跳过：{list}",l))({n:s.failed_total,list:esc(s.failed.join(t("、")))+(s.failed_total>s.failed.length?'…':'')})}${s.low_memory?' '+t("内存不够了，关掉一些别的程序再试。"):''}${s.webp_wide?' '+t("WebP 的长边最多 16383 像素。换成 JPEG，或者选小一点的尺寸。"):''}</p>`:''}${s.mask_lost_total?`<p class="small warnt">${t("有 {n} 张照片的蒙版没识别到要选的东西，那部分没有调整：{list}",{n:s.mask_lost_total,list:esc(s.mask_lost.join(t("、")))+(s.mask_lost_total>s.mask_lost.length?'…':'')})}</p>`:''}${s.noisy_total?`<p class="small warnt">${t("有 {n} 张照片没能做 AI 降噪，导出的是没降噪的：{list}",{n:s.noisy_total,list:esc(s.noisy.join(t("、")))+(s.noisy_total>s.noisy.length?'…':'')})}</p>`:''}<p style="display:flex;gap:8px">${s.left?xAgain(s.left):''}<button class="${s.left?'':'primary'}" onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button><button onclick="X.job=null;xSide()">${s.left?t("好"):t("再导出一次")}</button></p>`}
+  if(jobStatus(s)==='error')return `<p style="color:var(--rej)">${t("没有完成：{error}",{error:esc(s.error)})}</p><p>${s.left?xAgain(s.left)+' ':''}<button onclick="feedbackOpen()">${t("反馈这个问题")}</button> <button onclick="X.job=null;xSide()">${t("知道了")}</button></p>`;
   if(jobStatus(s)==='cancelled')return `<p><b>${t("已取消")}</b>${s.saved?t("，已经导出的 {n} 张保留着。",{n:s.saved}):''}</p><p style="display:flex;gap:8px">${s.saved?`<button onclick="api('/api/reveal',{job:X.job.id})">${t("打开文件夹")}</button>`:''}<button onclick="X.job=null;xSide()">${t("好")}</button></p>`;
   return `<div class="prow" data-job="${j.id}"><span class="grow pgl">${xProg(s)}</span>${j.id?stopBtn(j.id,s):''}</div><div class="bar" style="margin-top:8px"><i style="width:${s.total?100*s.done/s.total:0}%"></i></div>`}
  return `<button class="primary full" style="padding:9px" ${xIds().length&&xHasOutput()?'':'disabled'} onclick="xAsk()">${t("导出 {n} 张",{n:xIds().length})}</button><p class="mut small" id="xmsg"></p>`}
-const xProg=s=>t("正在导出… {done} / {m}",{done:s.done,m:s.total||xIds().length});
+const xAgain=n=>`<button class="primary" onclick="xRetry()">${t("重新导出这 {n} 张",{n})}</button>`;
+const xProg=s=>s.retry?t("正在重试没成功的照片… {done} / {m}",{done:s.done,m:s.total}):t("正在导出… {done} / {m}",{done:s.done,m:s.total||xIds().length});
 function xRunShow(){const el=$('#xrun'),j=X.job,s=j?.state;if(!el)return;if(!j||!j.id||jobStatus(s)!=='running'||!el.querySelector(`[data-job="${j.id}"]`))return void(el.innerHTML=xRun());
  el.querySelector('.pgl').textContent=xProg(s);el.querySelector('.bar i').style.width=(s.total?100*s.done/s.total:0)+'%';const b=el.querySelector('.stop');b.disabled=!!s.cancelling;b.textContent=stopIn(s)}
 async function xGo(){const ids=xIds();if(!xHasOutput()||!ids.length||X.job&&jobStatus(X.job.state)==='running')return;const p=xPlan();
@@ -2028,8 +2049,13 @@ async function xGo(){const ids=xIds();if(!xHasOutput()||!ids.length||X.job&&jobS
  if(X.job!==j)return;
  if(r.error){X.job=null;xRunShow();const m=$('#xmsg');if(m)m.textContent=r.error;else toast(r.error);return}
  XP.last=p;X.asked=true;
- j.id=r.job;xRunShow();
- const poll=async()=>{const s=await api('/api/import/status?job='+r.job);if(!X.job||X.job.id!==r.job)return;X.job.state=s;if(PAGE==='export')xRunShow();
+ xWatch(j,r.job)}
+async function xRetry(){const was=X.job;if(!was||jobStatus(was.state)==='running')return;
+ const j=X.job={id:'',state:{stage:'排队中',done:0,total:was.state.left}};xRunShow();
+ const r=await api('/api/export/retry',{job:was.id});if(X.job!==j)return;
+ if(r.error){X.job=was;xRunShow();return toast(r.error)}xWatch(j,r.job)}
+function xWatch(j,id){j.id=id;xRunShow();
+ const poll=async()=>{const s=await api('/api/import/status?job='+id);if(!X.job||X.job.id!==id)return;X.job.state=s;if(PAGE==='export')xRunShow();
   if(jobStatus(s)==='running')return setTimeout(poll,700);if(jobStatus(s)==='done')afterExport(s)};poll()}
 let Q=null;
 function quizStart(){modal(`<h2>${t("构图小测")}</h2><p>${t("每题是同一张照片的三种裁法，选你最喜欢的一张。拿不准就点「差不多」，都不喜欢就点「都不好」——没有对错，我们只是想知道你的习惯。")}</p>

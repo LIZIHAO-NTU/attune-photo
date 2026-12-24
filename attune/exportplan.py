@@ -162,7 +162,18 @@ class Plans:
             d["saved"] = [s for s in d["saved"] if s["name"] != name]
 
 
-_PICK = r"""
+# 先告诉 Windows 这个窗口认得高分屏，不然会按 100% 画好再放大，整个窗口都是糊的。
+# 很旧的 Windows 10 没有前两个函数，退回最早的那个。
+_SHARP = r"""
+import ctypes, sys
+if sys.platform == 'win32':
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    except AttributeError:
+        ctypes.windll.user32.SetProcessDPIAware()
+"""
+_PICK = _SHARP + r"""
 import sys, tkinter as tk
 from tkinter import filedialog
 r = tk.Tk()

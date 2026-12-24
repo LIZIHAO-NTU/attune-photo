@@ -17,6 +17,7 @@ import sys
 import os
 import shutil
 import stat
+import time
 from contextlib import ExitStack, contextmanager
 from itertools import count
 from pathlib import Path
@@ -154,7 +155,7 @@ def free_memory() -> float:
                            [(k, ctypes.c_ulonglong) for k in ("total", "free", "tp", "ap", "tv", "av", "ae")]
             s = Status(size=ctypes.sizeof(Status))
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
-                return s.free / 2 ** 30
+                return min(s.free, s.ap) / 2 ** 30      # ap：还能分配多少（含虚拟内存）。它先用完时，物理内存空着也会报不够
         elif sys.platform == "darwin":
             # macOS 没有「空闲页数」；它会积极用内存做缓存，按总内存的一半估计可用
             return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 31
@@ -184,7 +185,11 @@ def _pixels(row) -> float:
 
 
 def _no_memory(e: Exception) -> bool:
-    return isinstance(e, MemoryError) or "Insufficient memory" in str(e)      # OpenCV 报的是它自己的错误
+    """OpenCV、LibRaw、推理库报的都是它们自己的错误，只能看文字。"""
+    if isinstance(e, MemoryError) or isinstance(e.__cause__, MemoryError):
+        return True
+    why = f"{e} {e.__cause__ or ''}".lower()
+    return any(k in why for k in ("sufficient memory", "not enough memory", "out of memory", "bad allocation"))
 
 
 WEBP_MAX = 16383                 # WebP 格式本身的上限
@@ -250,8 +255,48 @@ class ExportJob(Job):
         self.noisy = []              # 开了 AI 降噪却没降成、已经导出的照片（模型删了、磁盘满了）
         self._noisy = set()
         self._turns, self._turned = {}, {}      # 排队时每张转过几次；导出中途转过的照片换成的新裁剪
+        self._src = app
+        self._again = dict(size=size, xmp=xmp, overrides=overrides, version=version, quality=quality, naming=naming,
+                           fmt=fmt, originals=originals, artist=artist, copyright=copyright, sharpen=sharpen, prefix=prefix)
+        self._sel = []               # 这次要导出的全部照片，序号按它排
+        self._left = []              # 没导出成、可以再试的
+        self.only = None             # 再试一次时只做这几张，序号和第一次一样
+        self._made = set()           # 成片已经写好的（按序号记），再试时不重复写
+        self._skip = set()
+        self._tight = False          # 内存紧张过：后面一张一张来
         self.on_done = None          # 导出成功后做的事（学习偏好）
         super().__init__()
+
+    def retry(self):
+        """把没导出成的那几张再导出一次，设置、文件夹和序号都和这次一样。"""
+        if not self._left:
+            raise ValueError(t("没有需要重新导出的照片"))
+        job = ExportJob(self._src, self.pid, str(self.folder), ids=self._sel, **self._again)
+        job.only, job._made, job.on_done = set(self._left), set(self._made), self.on_done
+        return job
+
+    def _set_left(self, sent, bad):
+        done = {*sent, *(i for i, why in bad.items() if why in ("gone", "webp", "original"))}
+        self._left = [i for i in self._sel if i not in done and (self.only is None or i in self.only)]
+        self.state.update(left=len(self._left))
+
+    def _make_room(self):
+        """修图页为了快留着的画面先放掉，用到时会重新算。"""
+        import gc
+        from .server import _CACHE_LOCK
+        with _CACHE_LOCK:
+            for k in ("_base_cache", "_noise_cache", "_heal_cache", "_mask_cache", "_fill_cache"):
+                getattr(self.app, k, {}).clear()
+            for a in (self.app, self._src):
+                a._style_cache = a._style_mid = a._full_style = a._mask_big = None
+        gc.collect()
+
+    def _wait_memory(self, need: float, seconds: float):
+        """别的程序可能只是忙一阵：等内存空出来，最多等这么久。"""
+        end = time.monotonic() + seconds
+        while free_memory() < need + 0.5 and time.monotonic() < end:
+            self.check_cancel()
+            time.sleep(0.25)
 
     def _name(self, k: int, r: dict, ov: dict, rec: dict) -> str:
         if ov.get("name"):
@@ -392,8 +437,11 @@ class ExportJob(Job):
     def _workers(self, pixels: float = 0) -> int:
         """同时处理几张：看空闲内存和处理器，宁可慢一点也不把电脑拖卡。
         原尺寸导出时内存和像素数成正比：2400 万像素约 3 GB，六千万像素的全景要约 7.5 GB。"""
-        each = 3.0 * max(1.0, pixels / 24e6) if not self.size or self.size > 4000 else 1.2   # 每张大约要多少 GB
-        return max(1, min(3, (os.cpu_count() or 1) // 4, int((free_memory() - 1.5) / each)))
+        return max(1, min(3, (os.cpu_count() or 1) // 4, int((free_memory() - 1.5) / self._need(pixels))))
+
+    def _need(self, pixels: float = 0) -> float:
+        """渲染一张大约要多少 GB。"""
+        return 3.0 * max(1.0, pixels / 24e6) if not self.size or self.size > 4000 else 1.2
 
     def _rendered(self, jobs, rows):
         """几张同时渲染，按原来的顺序交出去，保存仍然一张一张来（文件名和避重不受影响）。"""
@@ -408,8 +456,9 @@ class ExportJob(Job):
                 while True:
                     for job in rest:
                         sid, ov, edit, geo = job
-                        waiting.append((sid, ov, geo, pool.submit(copy_context().run, self._render, rows[sid], ov, edit, geo)))
-                        if len(waiting) >= n:
+                        waiting.append((sid, ov, geo, None if sid in self._skip else
+                                        pool.submit(copy_context().run, self._render, rows[sid], ov, edit, geo)))
+                        if len(waiting) >= (1 if self._tight else n):
                             break
                     if not waiting:
                         return
@@ -417,7 +466,8 @@ class ExportJob(Job):
                     yield sid, ov, geo, f
             finally:
                 for w in waiting:
-                    w[3].cancel()
+                    if w[3]:
+                        w[3].cancel()
 
     def _result(self, f):
         """等这张渲染完；等的时候也能取消。"""
@@ -426,7 +476,7 @@ class ExportJob(Job):
         return f.result()
 
     def _run(self):
-        rendered, sent, logged = None, [], False
+        rendered, sent, logged, bad = None, [], False, {}
         try:
             app = self.app
             rec = app.projects.get(self.pid)
@@ -436,7 +486,9 @@ class ExportJob(Job):
             style_of = {}
             if not rec.get("versions"):
                 style_of = {c["shot"]: c for c in choices(app.profile.read_events())}
-            self.state.update(stage=source("导出"), total=len(sel))
+            self._sel = list(sel)
+            todo_ids = [i for i in sel if self.only is None or i in self.only]
+            self.state.update(stage=source("导出"), total=len(todo_ids))
             with app.cat.lock:
                 rows = {r["id"]: r for r in app.cat.shots(f"id IN ({','.join(map(str, sel)) or '0'})")}
             _check_folders(app.cat, {p.resolve() for p in (self.folder, self.out_dir, self.orig_dir)})
@@ -446,14 +498,14 @@ class ExportJob(Job):
                 self.orig_dir.mkdir(parents=True, exist_ok=True)
             sizes, copied = [], 0
             ext = outfmt.FORMATS[self.fmt][1] if self.fmt != "none" else ""
-            jobs, memory = [], False
+            jobs = []
             from . import orient
             with orient.TURNING:
                 self._turns = {sid: orient.turns(rows[sid]["raw"] or rows[sid]["jpg"]) for sid in sel if sid in rows}
                 rec = app.projects.get(self.pid)
             for sid in sel:
                 if sid not in rows:           # 照片库里没有这张了（库换过、坏过）：跳过，别的照常
-                    self.failed.append(f"#{sid}")
+                    bad[sid] = "gone"
                     continue
                 ov = self.overrides.get(sid, {})
                 # 成片和原片旁车共用所选版本的裁剪。九图有自己的调整，不套用版本裁剪。
@@ -467,32 +519,31 @@ class ExportJob(Job):
                 else:
                     edit = style_of.get(sid)  # 老项目按调色记录导出
                 jobs.append((sid, ov, edit, geo))
-            rendered = self._rendered(jobs, rows)
-            for k, (sid, ov, geo, done) in enumerate(rendered):
-                self.check_cancel()
+            def one(k, sid, ov, geo, done):
+                """做好一张：成片、旁车、原片。没成的记在 bad 里。"""
+                nonlocal copied
                 r = rows[sid]
                 aspect = None
                 old = r["rating"] if "rating" in r.keys() else None        # 原片旁 .xmp 里已有的星级
                 rating = stars[str(sid)] if str(sid) in stars else old if (old or 0) > 0 else 0
                 rating = rating or (4 if picks.get(sid, {}).get("status") == "pick" else 3)   # 清掉星级的和界面一样，不再用原片的
-                if self.fmt != "none":
+                if self.fmt != "none" and k not in self._made:
                     try:
                         x, aspect = self._result(done)
                     except Cancelled:
                         raise
-                    except Exception as e:             # 这张读不了、内存不够：跳过，别的照常
+                    except Exception as e:             # 这张读不了、内存不够：先跳过，别的照常
                         feedback.note(e, "export")
-                        memory |= _no_memory(e)
-                        self.failed.append(r["stem"])
-                        self.state.update(done=k + 1)
-                        continue
+                        bad[sid] = "memory" if _no_memory(e) else "read"
+                        self._tight |= _no_memory(e)
+                        return
                     self.check_cancel()                # 等它渲染的时候点了取消
                     name = self._name(k, r, ov, rec)
                     rate = self.xmp and self.originals == "none"
                     if self.fmt == "webp" and max(x.shape[:2]) > WEBP_MAX:      # 只跳过这一张，别的照常
-                        self.failed.append(r["stem"])
-                        self.state.update(done=k + 1, webp_wide=True)
-                        continue
+                        bad[sid] = "webp"
+                        self.state.update(webp_wide=True)
+                        return
                     try:
                         with _reserve(self.out_dir, name, [ext], rate) as (photos, side):
                             outfmt.save(x, photos[0], self.fmt, self.quality, _exif_without_gps(r["jpg"] or r["raw"]),
@@ -503,14 +554,14 @@ class ExportJob(Job):
                         if not _no_memory(e):      # 磁盘满了、盘掉了：后面的也写不进去，停下来说清楚
                             raise
                         feedback.note(e, "export")
-                        memory = True
-                        self.failed.append(r["stem"])
-                        self.state.update(done=k + 1)
-                        continue
+                        bad[sid], self._tight = "memory", True
+                        return
+                    self._made.add(k)
                     sizes.append((x.shape[1], x.shape[0]))
                     geo = self._turned.get(sid, geo)
                     if sid in self._noisy:
                         self.noisy.append(r["stem"])
+                lost = None
                 if self.originals != "none":
                     crop = geo if self.xmp else None
                     if crop and crop["angle"]:
@@ -521,18 +572,47 @@ class ExportJob(Job):
                             aspect = w / h if w and h else self._preview_aspect(sid)
                         crop = dict(crop, aspect=aspect)
                     try:
-                        n, bad = self._copy_originals(r, rating, crop)
+                        n, miss = self._copy_originals(r, rating, crop)
                     except OriginalError:
-                        n, bad = 0, True
+                        n, miss = 0, True
                     copied += n
-                    if bad:
-                        self.failed.append(r["stem"])
-                    if not n and self.fmt == "none":
-                        self.state.update(done=k + 1)
-                        continue
+                    if miss:
+                        lost = "original"
+                        if not n and self.fmt == "none":
+                            bad[sid] = "read"
+                            return
+                bad.pop(sid, None)
+                if lost:
+                    bad[sid] = lost
                 self.kept += 1
                 sent.append(sid)
-                self.state.update(done=k + 1)
+
+            def go(todo):
+                nonlocal rendered
+                self._skip = {j[0] for k, j in todo if k in self._made}
+                rendered = self._rendered([j for _, j in todo], rows)
+                for i, ((k, _), got) in enumerate(zip(todo, rendered)):
+                    self.check_cancel()
+                    one(k, *got)
+                    self.state.update(done=i + 1)
+
+            jobs = [(k, j) for k, j in enumerate(jobs) if self.only is None or j[0] in self.only]
+            go(jobs)
+            # 没成的自己再试：先腾出内存，一张一张来。内存还是不够就等一会儿，再试最后一次
+            for wait_s, kinds in ((3, ("memory", "read")), (25, ("memory",))):
+                again = [(k, j) for k, j in jobs if bad.get(j[0]) in kinds]
+                if not again:
+                    break
+                self._tight = True
+                self._make_room()
+                self.state.update(retry=True, done=0, total=len(again))
+                if any(bad[j[0]] == "memory" for _, j in again):
+                    self._wait_memory(self._need(max(_pixels(rows[j[0]]) for _, j in again)), wait_s)
+                go(again)
+            self.state.update(retry=False, done=len(todo_ids), total=len(todo_ids))
+            memory = "memory" in bad.values()
+            self.failed = [rows[sid]["stem"] if sid in rows else f"#{sid}" for sid in todo_ids if sid in bad]
+            self.lost, self.noisy = list(dict.fromkeys(self.lost)), list(dict.fromkeys(self.noisy))
             if sizes:
                 longs = sorted(max(s) for s in sizes)
                 self.state.update(long_side=[longs[0], longs[-1]])
@@ -551,12 +631,14 @@ class ExportJob(Job):
             logged = True
             if self.on_done:
                 self.on_done(app, rec, sent, self)
+            self._set_left(sent, bad)
             self.state.update(stage=source("完成"))
         except Cancelled:               # 已经写好的照片留着，正在写的那张也是写完才停
             self.state.update(stage=source("已取消"), saved=self.kept)
         except Exception as e:
             feedback.note(e, "export")
-            self.state.update(stage=source("出错"), error=write_error(e))
+            self._set_left(sent, bad)
+            self.state.update(stage=source("出错"), error=write_error(e), saved=self.kept)
         finally:
             if rendered is not None:
                 rendered.close()        # 还没开始渲染的不再做

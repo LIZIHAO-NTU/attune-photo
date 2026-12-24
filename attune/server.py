@@ -206,6 +206,15 @@ class App:
         self.people = People(cfg.data)
 
     # ---------- 档案 / 风格 ----------
+    def aside(self):
+        """在后台替别的照片算预览用的分身：现成的缓存照样用，新算出来的不放回去，免得把正在调的这张挤掉。"""
+        _ = self.finder                                # 先建好，分身共用同一个
+        ctx = copy(self)
+        with _CACHE_LOCK:
+            for k in ("_base_cache", "_noise_cache", "_heal_cache", "_mask_cache", "_fill_cache"):
+                setattr(ctx, k, dict(getattr(self, k)))
+        return ctx
+
     def switch_profile(self, name: str, create=False):
         self.profile = Profile.create(self.cfg.profiles, name) if create else Profile(self.cfg.profiles, name)
         from .prefs import remember_profile
@@ -1858,7 +1867,7 @@ def make_handler(app: App):
                         ms, sp = app.saved_local(q["p"][0], sid, q.get("ver", [None])[0])
                     else:
                         ms, sp = (app.drafted(q.get("m", [""])[0], k) for k in (0, 1))
-                    return self._send(200, app.look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
+                    return self._send(200, (app.aside() if "bg" in q else app).look(sid, q.get("style", ["本色"])[0], float(q.get("s", ["1"])[0]),
                                                     w, ops, c, ms, sp,
                                                     q.get("v", [""])[0] == "dust", q.get("v", [""])[0], "live" in q, "nw" not in q), "image/jpeg", no_cache=True)
                 if u.path.startswith("/mask/"):
@@ -2072,6 +2081,15 @@ def make_handler(app: App):
                             size=int(b.get("size", 3000)), quality=int(b.get("quality", 95)),
                             naming=str(b.get("naming", "stem")), ids=b.get("ids"), plan=b.get("plan"), **more)
                         return self._json({"job": jid})
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                if u.path == "/api/export/retry":
+                    from .exporter import ExportJob
+                    job = app.get_job(str(b.get("job")))
+                    if not isinstance(job, ExportJob) or job.finished_at is None:
+                        return self._json({"error": t("找不到这次导出")}, 404)
+                    try:
+                        return self._json({"job": app._start_job(job.retry())})
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                 if u.path == "/api/export/plans":
