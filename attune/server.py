@@ -945,7 +945,7 @@ class App:
                 except Exception as e:              # 模型读不出来：照片照常显示、照常导出，只是不补光
                     from . import feedback
                     feedback.note(e, "backlight")
-                    ev = 0
+                    return out                      # 不记住：模型修好以后重新认
                 if ev:
                     out["fill"] = ev
         with _CACHE_LOCK:
@@ -970,7 +970,12 @@ class App:
         if hit is not None and hit[0] is x:
             w, keep = hit[1:]
         else:
-            who = self.people_in(sid)
+            try:
+                who = self.people_in(sid)
+            except Exception as e:                  # 模型读不出来：不补光，照片照样能看、能导出
+                from . import feedback
+                feedback.note(e, "backlight")
+                who = None
             if who is None:
                 return x
             w, keep = backlight.where(who, x), {}
@@ -1284,9 +1289,9 @@ class App:
                 out.append(r)
         return out
 
-    def mask_sample(self, sid: int, x: float, y: float) -> list[float]:
+    def mask_sample(self, sid: int, x: float, y: float, noise=(0.0, 0.0)) -> list[float]:
         """颜色范围：吸取一小块的平均颜色（没裁剪的照片上的位置）。"""
-        im = self.base_render(sid, 1400)
+        im = self.denoised(sid, 1400, noise)                # 和算选区时用同一张图
         H, W = im.shape[:2]
         cx, cy = round(min(max(x, 0), 1) * (W - 1)), round(min(max(y, 0), 1) * (H - 1))
         return [round(float(v), 4) for v in im[max(0, cy - 3):cy + 4, max(0, cx - 3):cx + 4].reshape(-1, 3).mean(0)]
@@ -1559,7 +1564,8 @@ class App:
         forget()                               # 天空、人物的选区要用新的办法重新找
         with _CACHE_LOCK:                      # 有没有保护人物，画面不一样
             self._style_cache = self._full_style = self._mask_big = None
-            self._mask_cache.clear()
+            for c in (self._mask_cache, self._noise_cache, self._heal_cache, self._extras, self._fill_cache):
+                c.clear()
 
     def start_ai(self, kind: str, sid: int | None = None) -> str:
         from . import ai_denoise as A
@@ -1903,7 +1909,8 @@ def make_handler(app: App):
                 if u.path == "/api/mask/kinds":
                     return self._json(app.finder.kinds())
                 if u.path == "/api/mask/sample":
-                    return self._json({"color": app.mask_sample(int(q["id"][0]), float(q["x"][0]), float(q["y"][0]))})
+                    sid, ops = int(q["id"][0]), _clean_ops(json.loads(q.get("t", ["{}"])[0]))
+                    return self._json({"color": app.mask_sample(sid, float(q["x"][0]), float(q["y"][0]), app.split(sid, ops)[0])})
                 if u.path.startswith("/orig/"):
                     from . import geometry as G
                     c = G.clean(json.loads(q["c"][0])) if "c" in q and len(q["c"][0]) < 300 else None

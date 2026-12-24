@@ -913,6 +913,8 @@ function hiWarm(){const id=E.id;if(!E.t.ai_denoise)return;clearTimeout(LD.w);LD.
 function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy===E.id)return;const id=Z.hiBusy=E.id,key=snap()+E.tool,gk=geoK(),u=edURL(true),im=new Image();$('#busy').classList.add('on');
  const end=()=>{if(Z.hiBusy===id){Z.hiBusy=0;$('#busy')?.classList.remove('on')}};
  im.onload=()=>{end();if(!E||E.id!==id||snap()+E.tool!==key||TURN||gk!==geoK()||!$('#eimg'))return;
+  // 等的时候自动补光算好了：这张是旧的，重新取
+  if(u!==edURL(true))return loadHi();
   hiKeep(u,im);hiWarm();Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);const f=Z.cb;Z.cb=null;applyZ();f&&f()};
  im.onerror=end;im.src=u}
 function panStart(e){if(e.button!==0||e.target.closest('#cbox')||e.target.closest('#split'))return;
@@ -960,13 +962,16 @@ function edFetch(refit){if(!E||!$('#eimg')){LD.busy=0;return}const sharp=LD.shar
   if(r.missing||!$('#eimg')?.src?.includes(`/look/${id}?`))edMissing(r.error,r.missing);else toast(r.error)};im.src=u}
 // 「本色」给这张调了多少：滑块显示的是它加上你自己调的，存的仍然只是你自己调的
 // 逆光的人补多少光要先认人（一秒多）：照片先显示出来，认完需要补再更新
-async function fillLoad(e){const r=await api('/api/auto?all=1&id='+e.id);if(r.error||E!==e||!r.fill)return;
+async function fillLoad(e){const was=e.au,r=await api('/api/auto?all=1&id='+e.id);if(r.error||E!==e||e.au!==was||!r.fill)return;
  e.au=r;if(PAGE==='edit'){if(e.tool==='tone')edPanel();edLoad()}}
-async function autoLoad(id){if(!E||E.id!==id||E.au)return;const e=E;e.au={};
- const r=await api('/api/auto?id='+id);if(r.error||E!==e){e.au=null;return}
- e.au=r;if(e.tool==='mask')return;if(r.later){delete r.later;fillLoad(e)}
- else if(r.fill&&e.tool==='tone'&&!$('#r_fill'))edPanel();
- for(const s of SL())for(const [p,,,,st,sc] of s[1])if(r[p]){const v=((getP(p)||0)+r[p])/sc,el=$('#r_'+p),o=$('#o_'+p);if(el)el.value=v;if(o)o.textContent=fmt(v,st)}}
+async function autoLoad(id){if(!E||E.id!==id||E.au)return;const e=E,wait=e.au={};
+ const r=await api('/api/auto?id='+id);if(e.au!==wait)return;if(r.error||E!==e){e.au=null;return}
+ e.au=r;const later=r.later;delete r.later;if(later)fillLoad(e);
+ // 已经认过人的：显示出来的这张可能是认完以前取的，换成补过光的
+ else if(r.fill&&PAGE==='edit'&&!($('#eimg')?.src||'').includes('&fl=1'))edLoad();
+ if(e.tool==='mask')return;
+ if(r.fill&&e.tool==='tone'&&!$('#r_fill'))edPanel();
+ for(const s of SL())for(const [p,,,,st,sc] of s[1])if(r[p]){const v=lim0(p,((getP(p)||0)+r[p])/sc),el=$('#r_'+p),o=$('#o_'+p);if(el)el.value=v;if(o)o.textContent=fmt(v,st)}}
 // JPG 默认保持原样；点「自动」才把建议的数值填进滑块，可以撤销，也可以接着调
 const AUTOK=['exposure','contrast','highlights','shadows','temp','tint','saturation'];
 async function autoTone(b){const current=editCurrent();b.disabled=true;const r=await api('/api/auto?suggest=1&id='+E.id);
@@ -974,6 +979,8 @@ async function autoTone(b){const current=editCurrent();b.disabled=true;const r=a
  for(const k of AUTOK)setPv(k,r[k]||0);
  commit();edPanel();changed();if(!Object.keys(r).length)toast(t("这张不需要自动调整。"))}
 const autoBtn=()=>E.tool!=='mask'&&(P.items.find(i=>i.id===E.id)||{}).plain?`<button class="hend" title="${t("JPG 默认保持原样，点一下自动调整明暗和颜色")}" onclick="event.stopPropagation();autoTone(this)">${t("自动")}</button>`:'';
+// 只能是 0–100 的两项：从别的照片粘贴来的加上自动的可能超出，按实际生效的显示
+const lim0=(p,v)=>p==='fill'||p==='denoise_color'?Math.max(0,Math.min(100,v)):v;
 const autoV=p=>E.tool!=='mask'&&E.au&&E.au[p]||0;
 function slIn(p,el,st,sc){const a=autoV(p),lim=+el.max*sc,want=el.value*sc-a,v=Math.max(-lim,Math.min(lim,want));
  if(a&&v!==want)el.value=(v+a)/sc;setT(p,v,1,st,sc)}
@@ -1086,7 +1093,7 @@ async function mdWatch(job,show){if(MDW)return show&&mdProgress();const w=MDW={j
   if(first&&show&&dialog===d0){renderM(mdProgBody(),'.primary');first=false}
   mdPaint();await new Promise(r=>setTimeout(r,400))}
  MDW=null;mdDone(st)}
-function mdFresh(){MDV++;for(const o of [PEO,AIS])for(const k in o)delete o[k];KINDS_OK=null;if(PAGE==='edit'&&E){edPanel();LD.sharp=true;edLoad(false)}}
+function mdFresh(){MDV++;for(const o of [PEO,AIS])for(const k in o)delete o[k];KINDS_OK=null;if(E)E.au=null;if(PAGE==='edit'&&E){edPanel();LD.sharp=true;edLoad(false)}}
 async function mdDone(st){const how=jobStatus(st),shown=!!(dialog&&$('#mb .mdp')),after=MDAFTER,T=mdText(),bad=(st.failed||[]).map(k=>T[k][0]);MDAFTER=null;if(shown)closeM();mdFresh();
  toast(how==='cancelled'?t("已取消下载。"):bad.length?(st.full?t("磁盘空间不够了，{list}没有下载成功。",{list:bad.join(t("、"))}):t("{list}没有下载成功，请检查网络后再试。",{list:bad.join(t("、"))})):how!=='done'?(st.error||t("没有成功，请稍后再试。")):st.projects?t("模型已就绪，已为 {n} 个项目补上推荐。",{n:st.projects}):t("模型已下载。"));
  mdRows(true);if(st.projects)await visionFresh();
@@ -1253,11 +1260,11 @@ const pid=p=>p.replace(/\./g,'_');
 // 拖「锐化蒙版」时画面换成黑白：白的地方才锐化（Lightroom 要按住 Alt 才看得到）
 function smv(on){if(!E||!!E.smv===!!on)return;E.smv=!!on;changed()}
 addEventListener('pointerup',()=>smv(0));
-function slRow([p,label,mn,mx,st,sc,tr],def){const raw=getP(p),v=((raw??def??0)+autoV(p))/sc,on=raw!=null&&raw!==(def??0)&&raw!==0,sm=p==='sharpen_mask';
+function slRow([p,label,mn,mx,st,sc,tr],def){const raw=getP(p),v=lim0(p,((raw??def??0)+autoV(p))/sc),on=raw!=null&&raw!==(def??0)&&raw!==0,sm=p==='sharpen_mask';
  return `<div class="sl ${on?'changed':''}" id="sl_${pid(p)}"><label title="${sm?t("0 是全都锐化；越大越只锐化明显的边缘，天空、墙面这类平滑的地方和上面的噪点不锐化。拖动时画面显示黑白：白的地方才锐化。双击复位"):t("双击复位")}" ondblclick="setT('${p}',${def??0})">${label}</label><output id="o_${pid(p)}">${fmt(v,st)}</output>
  <input type="range" id="r_${pid(p)}" aria-keyshortcuts="Delete" min="${mn}" max="${mx}" step="${st}" value="${v}" aria-label="${label}" ${tr?`style="--track:${tr}"`:''} ${sm?'onpointerdown="smv(1)" onkeydown="smv(1)" onkeyup="smv(0)" ':''}oninput="slIn('${p}',this,${st},${sc})" onchange="commit()" ondblclick="setT('${p}',${def??0})"></div>`}
 function setT(p,v,live,st,sc){setPv(p,+v);
- if(st!==undefined){const o=$('#o_'+pid(p));if(o)o.textContent=fmt((+v+autoV(p))/sc,st);const el=$('#sl_'+pid(p));if(el)el.classList.toggle('changed',!!+v)}
+ if(st!==undefined){const o=$('#o_'+pid(p));if(o)o.textContent=fmt(lim0(p,(+v+autoV(p))/sc),st);const el=$('#sl_'+pid(p));if(el)el.classList.toggle('changed',!!+v)}
  if(!live){commit();edPanel()}else if(E.tool==='mask'&&E.ov){E.ov=false;maskOverlay()}changed(live&&!FINE.test(p))}
 function sec(key,title,body,extra=''){return `<section class="${SHUT[key]?'shut':''}"><h3 onclick="toggleSection(this,'${key}')"><span ${action(title)} data-focus="section-${key}" aria-expanded="${!SHUT[key]}"><span class="car" aria-hidden="true">▼</span>${title}</span>${extra}</h3><div class="body">${body}</div></section>`}
 function toggleSection(heading,key){
@@ -1437,7 +1444,10 @@ async function ownSave(){const msg=$('#ownM');if(msg.dataset.busy)return;msg.dat
  // 风格已经存下，只是列表没刷新成功：关掉窗口，别让人再存一遍
  const ok=await loadStyles();if(!open()||E!==e)return;if(!ok)return closeM();
  // 换成新风格后画面不变：原来的强度和滑块已经在它里面
- e.style=r.name;e.s=1;e.t=e.t.protect_off?{protect_off:1}:{};commit();closeM();edPanel();changed()}
+ const own=e.t;e.style=r.name;e.s=1;e.t={};
+ for(const k of ['protect_off','fill'])if(own[k])e.t[k]=own[k];
+ if(own.denoise_color<0)e.t.denoise_color=own.denoise_color;
+ commit();closeM();edPanel();changed()}
 function styMenu(e,n){ctxMenu(e,[[t("删除这个风格"),()=>ownDel(n)]])}
 function ownDel(n){showM(`<h2>${t("删除「{name}」？",{name:esc(n)})}</h2><p>${t("它会从列表里消失。已经用了它的照片不受影响。")}</p><p><button class="primary" onclick="ownDelGo(${esc(JSON.stringify(n))})">${t("删除")}</button> <button onclick="closeM()">${t("取消")}</button></p>`)}
 async function ownDelGo(n){const r=await api('/api/style/delete',{name:n});if(r.error)return modal(`<p>${esc(r.error)}</p>`);if(!(await loadStyles()))return;closeM();if(E&&PAGE==='edit')edPanel()}
@@ -1497,7 +1507,7 @@ function commit(){const s=snap();if(E.hist[E.hist.length-1]!==s){E.hist.push(s);
 function histLabel(a,b){if(!a)return t("打开时");const A=JSON.parse(a),B=JSON.parse(b),N={};SL().forEach(([,rs])=>rs.forEach(r=>N[r[0]]=[r[1],r[5]]));
  if(A.style!==B.style)return t("风格：{name}",{name:styleName(B.style)});if(A.s!==B.s)return t("风格浓度 {n}",{n:Math.round(B.s*100)});
  const ks=[...new Set([...Object.keys(A.t||{}),...Object.keys(B.t||{})])].filter(k=>JSON.stringify((A.t||{})[k])!==JSON.stringify((B.t||{})[k]));
- if(ks.length===1&&N[ks[0]]){const [n,sc]=N[ks[0]],v=((B.t||{})[ks[0]]||0)+(E&&E.au&&E.au[ks[0]]||0);return `${n} ${ks[0]==='exposure'?v.toFixed(2):Math.round(v/sc)}`}
+ if(ks.length===1&&N[ks[0]]){const [n,sc]=N[ks[0]],v=lim0(ks[0],(((B.t||{})[ks[0]]||0)+(E&&E.au&&E.au[ks[0]]||0))/sc)*sc;return `${n} ${ks[0]==='exposure'?v.toFixed(2):Math.round(v/sc)}`}
  if(ks.length===1&&ks[0]==='protect_off')return t("保护人物");if(ks.length===1&&ks[0]==='hsl')return t("分色调整（HSL）");if(ks.length===1&&ks[0]==='grade')return t("三区着色");if(ks.length===1&&ks[0].startsWith('curve'))return t("曲线");
  if(ks.length)return t("调整 {n} 项",{n:ks.length});
  if(JSON.stringify(A.crop)!==JSON.stringify(B.crop))return t("裁剪");if(JSON.stringify(A.m)!==JSON.stringify(B.m))return t("蒙版");if(JSON.stringify(A.d)!==JSON.stringify(B.d))return t("去污点");return t("一处调整")}

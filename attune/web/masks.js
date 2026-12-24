@@ -189,7 +189,7 @@ function strokeDraw(s,a,b,w=1){const c=$('#mcan');if(!c)return;if(c.width!==Math
  const x=c.getContext('2d');x.globalAlpha=1;x.strokeStyle=s.e?'#9db4c8':'#f03c32';x.lineCap='round';x.lineWidth=2*s.r*longSide()*Math.max(.15,w);x.beginPath();x.moveTo(a.x*Z.W,a.y*Z.H);x.lineTo(b.x*Z.W+.01,b.y*Z.H);x.stroke()}
 function maskCursor(e){const c=$('#mcur');if(!c||!E||!LOCAL_TOOLS.includes(E.tool))return;const heal=E.tool==='heal',over=heal&&e.target.dataset&&(e.target.dataset.spot||e.target.dataset.src)&&!MDRAG,show=(heal?!over:isStroke(curP()))&&!MSPACE&&Z.W;c.style.display=show?'block':'none';if(!show)return;
  const r=$('#stage').getBoundingClientRect(),d=2*(heal?HR.r:BR.r)*longSide()*Z.s;Object.assign(c.style,{width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'})}
-async function maskSample(p,x,y){if(x<0||y<0||x>1||y>1)return;const e=E,r=await api(`/api/mask/sample?id=${E.id}&x=${x}&y=${y}`);if(E!==e||!r.color)return;
+async function maskSample(p,x,y){if(x<0||y<0||x>1||y>1)return;const e=E,r=await api(`/api/mask/sample?id=${E.id}&x=${x}&y=${y}&t=${enc(JSON.stringify(noiseOps(E)))}`);if(E!==e||!r.color)return;
  if(p.kind==='color'){if(p.colors.length>=5)p.colors.shift();p.colors.push(r.color)}
  else{const Y=r.color[0]*.2126+r.color[1]*.7152+r.color[2]*.0722;p.lo=+Math.max(0,Y-.1).toFixed(2);p.hi=+Math.min(1,Y+.1).toFixed(2)}
  maskDone()}
@@ -209,7 +209,7 @@ function maskKey(e){const k=e.key,p=curP();
 document.addEventListener('keydown',e=>{if(PAGE==='edit'&&E&&LOCAL_TOOLS.includes(E.tool)&&e.key===' '&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)&&!(e.target.dataset&&e.target.dataset.spot)&&!$('#m').classList.contains('on')){e.preventDefault();e.stopImmediatePropagation();if(!MSPACE){MSPACE=true;maskHandles()}}},true);
 document.addEventListener('keyup',e=>{if(e.key===' '&&MSPACE){MSPACE=false;if(E&&PAGE==='edit')maskHandles()}});
 // 蒙版预览要和调整用同一张图：只带上降噪这两项（降噪在所有调整之前做）
-function noiseOps(e){const o={};for(const k of ['denoise','denoise_color'])if(e.t&&e.t[k])o[k]=e.t[k];return o}
+function noiseOps(e){const o={};for(const k of ['denoise','denoise_color','fill'])if(e.t&&e.t[k])o[k]=e.t[k];return o}
 
 // ---- 学到的蒙版习惯 ----
 // 新建的天空（或天空反选）蒙版还没调滑块时，提示这个人平时怎么调，点一下套用

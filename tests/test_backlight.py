@@ -64,6 +64,30 @@ def test_automatic_part_can_be_changed_and_switched_off():
     assert App.split(app, 1, dict(ai_denoise=.5)) == split(dict(ai_denoise=.5))
 
 
+def test_missing_or_broken_model_only_skips_the_light():
+    x, hit = _person()
+    app = SimpleNamespace(_fill_cache={})
+
+    def broken(sid):
+        raise OSError("坏了")
+    app.people_in = broken
+    assert App.filled(app, 1, x, 1.0, 1400) is x and not app._fill_cache
+    app.people_in = lambda sid: hit                              # 模型修好以后照常补
+    y = App.filled(app, 1, x, 1.0, 1400)
+    assert y[200, 450].mean() > x[200, 450].mean() * 1.3
+    app.people_in = broken                                       # 拖滑块时人的位置已经记住，不用再认
+    assert np.array_equal(App.filled(app, 1, x, 1.0, 1400), y)
+
+
+def test_silhouettes_and_far_away_people_stay_dark():
+    x, (a, _) = _person()
+    small = np.full((600, 900, 3), .85, np.float32)
+    small[400:550, 400:466] = cv2.resize(x[40:590, 320:580], (66, 150), interpolation=cv2.INTER_AREA)
+    b = np.zeros((600, 900), np.float32)
+    b[400:550, 400:466] = cv2.resize(a.astype(np.float32)[40:590, 320:580], (66, 150), interpolation=cv2.INTER_AREA)
+    assert backlight.auto(small, (b.astype(np.float16), _luma(small).astype(np.float16))) == 0
+
+
 def test_dull_day_gets_a_little_lighter():
     rng = np.random.default_rng(3)
     x = cv2.GaussianBlur(rng.random((400, 600, 3), np.float32), (0, 0), 25)
@@ -80,6 +104,10 @@ def test_bright_photos_are_not_washed_out():
     plain = {k: v for k, v in s.ops.items() if k != "keep_white"}
     washed = (apply_ops(x.copy(), plain).min(-1) > .97).mean()
     assert washed > .4 and (apply_ops(x.copy(), s.ops).min(-1) > .97).mean() < .06
+    sky = np.linspace(.958, 1, 46)[:, None, None]
+    deep = np.concatenate([np.broadcast_to(sky, (46, 400, 3)), np.full((194, 400, 3), .28)]).astype(np.float32)
+    a, b = (apply_ops(v.copy(), s.ops)[150, 200].mean() for v in (deep, np.rint(deep * 255).astype(np.uint8).astype(np.float32) / 255))
+    assert abs(a - b) < .02                                                              # 8 位预览和 16 位导出判得一样
     dark = x * .4
     assert np.allclose(apply_ops(dark.copy(), s.ops), apply_ops(dark.copy(), plain))      # 不会洗白的照片和以前一样
     assert before(s, False).ops == plain and before(builtin("港风"), False).ops == builtin("港风").ops

@@ -718,18 +718,26 @@ def _finish(x, vignette, grain):
 
 
 def _washed(x) -> float:
-    return float((cv2.cvtColor(np.clip(x, 0, 1).astype(np.float32), cv2.COLOR_RGB2LAB)[..., 0] > 97).mean())
+    """多大一片快没有层次了。96–98 之间慢慢算进去：一刀切的话，8 位预览和 16 位导出差一点点就会判得不一样。"""
+    L = cv2.cvtColor(np.clip(x, 0, 1).astype(np.float32), cv2.COLOR_RGB2LAB)[..., 0]
+    return float(np.clip((L - 96) / 2, 0, 1).mean())
 
 
 def _not_washed(whole, o: dict) -> dict:
     """提亮的风格遇到本来就很亮的照片（白天空、江面）：少提一点，提到不洗白为止。颜色和暗部照旧。"""
     o = {k: v for k, v in o.items() if k != "keep_white"}
     x = _thumb(np.ascontiguousarray(whole))
-    top, k, now = _washed(x) + 0.04, 1.0, o
-    while k > 0.05 and _washed(apply_ops(x.copy(), now)) > top:
-        k -= 0.1
-        now = dict(o, exposure=o.get("exposure", 0) * max(k, 0.0), whites=o.get("whites", 0) * max(2 * k - 1, -0.4))
-    return now
+    top = _washed(x) + 0.04
+
+    def at(k):
+        return dict(o, exposure=o.get("exposure", 0) * k, whites=o.get("whites", 0) * max(2 * k - 1, -0.4))
+    if _washed(apply_ops(x.copy(), o)) <= top:
+        return o
+    low, high = 0.0, 1.0
+    for _ in range(7):
+        k = (low + high) / 2
+        low, high = (k, high) if _washed(apply_ops(x.copy(), at(k))) <= top else (low, k)
+    return at(low)
 
 
 def apply_ops(x: np.ndarray, o: dict, whole: np.ndarray | None = None) -> np.ndarray:

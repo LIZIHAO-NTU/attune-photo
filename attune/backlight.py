@@ -1,7 +1,7 @@
 """人物补光：背景很亮、人却是黑的（逆光）时，只把人提亮。
 
 要提多少由照片自己定：量一下人的上半身皮肤有多亮，差得多才补，补到看得清为止，不追求和正面光一样亮。
-没有人、人本来就不暗、人物模型没下载：什么都不做。界面上是「明暗」里的一个滑块，自动给的值可以改。
+没有人、人本来就不暗、远处的小人和剪影、人物模型没下载：什么都不做。界面上是「明暗」里的一个滑块，自动给的值可以改。
 """
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ import cv2
 import numpy as np
 
 GOAL, UNDER = 54, 12        # 皮肤最多提到多亮（L），而且要比背景暗这么多，才像真的逆光
-SHARE = 0.75                # 只补这么多，留一点逆光的气氛
-MOST = 1.7                  # 自动最多补几档；再多就只剩噪点了
+SHARE = 0.7                 # 只补这么多，留一点逆光的气氛
+TALL = 0.3                  # 人至少占画面高度的这么多才算主角；远处的人影本来就该是暗的
+MOST = 1.5                  # 自动最多补几档；再多就只剩噪点了
 CLEAN_FROM = 0.8            # 补得比这个多：暗部的噪点跟着变明显，顺手在人身上降一点噪
 WORK = 700
 
@@ -39,7 +40,8 @@ def _where(a, guide, full):
     g = _luma(full)
     q = _fit_edges(cv2.erode(a, np.ones((k, k), np.uint8)), guide, g)
     q = np.clip((q - 0.08) / 0.84, 0, 1)
-    q *= np.clip((0.75 - cv2.GaussianBlur(g, (0, 0), max(0.6, max(g.shape) / 900))) / 0.16, 0, 1)
+    g = cv2.GaussianBlur(g, (0, 0), max(0.6, max(g.shape) / 900))
+    q *= np.clip((0.75 - g) / 0.16, 0, 1) * (1 - 0.6 * np.clip((g - 0.35) / 0.3, 0, 1))      # 浅色衣服少补，不然会发白
     return q.astype(np.float32)
 
 
@@ -56,14 +58,18 @@ def auto(x, hit) -> float:
     up = np.zeros(L.shape, bool)
     for i in range(1, n):                                  # 每个人只看上面一截：裤子、鞋子的颜色也可能像皮肤
         z = tag == i
+        if st[i, cv2.CC_STAT_HEIGHT] < TALL * len(L):
+            continue
         z[st[i, cv2.CC_STAT_TOP] + int(st[i, cv2.CC_STAT_HEIGHT] * 0.45):] = False
         up |= z
     skin = up & (a > 0.7) & (h > 15) & (h < 85) & (C > 5) & (C < 55)
     around = a < 0.1
-    if skin.mean() < 1.6e-4 or around.mean() < 0.05:
+    r = 2 * round(max(L.shape) * 0.05) + 1
+    behind = around & (cv2.dilate(up.astype(np.uint8), np.ones((r, r), np.uint8)) > 0)      # 头和上身后面的一圈
+    if skin.mean() < 1.6e-4 or around.mean() < 0.05 or behind.mean() < 0.005:
         return 0.0
     now = float(np.median(L[skin]))
-    goal = min(GOAL, float(np.median(L[around])) - UNDER)
+    goal = min(GOAL, float(np.median(L[around])) - UNDER, float(np.median(L[behind])) - UNDER / 2)
     if now >= goal - 4:
         return 0.0
     where, want = _where(a, guide, y), now + (goal - now) * SHARE
