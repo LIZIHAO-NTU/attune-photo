@@ -770,7 +770,7 @@ def test_page_races():
     if node is None:
         print("SKIP test_page_races（需要本机已有的 Node.js 执行网页脚本）")
         return
-    for name in ("retest.js", "retest2.js", "retest3.js", "retest4.js"):
+    for name in ("retest.js", "retest2.js", "retest3.js", "retest4.js", "retest_r7.js"):
         r = subprocess.run([node, str(Path(__file__).with_name(name))], capture_output=True, encoding="utf-8")
         assert r.returncode == 0, r.stderr
 

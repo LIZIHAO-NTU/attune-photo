@@ -1,24 +1,22 @@
 <!-- zh
-- 换了新的 RAW 解码库：索尼 A7 V 和尼康「高效率」压缩（Z8、Z9、Zf、Z6 III 等）现在能打开、能修图了。
-- 佳能 R6 Mark III 和 PowerShot V1 的偏色修好了。
-- 逆光时人太黑，「本色」会自动把人提亮；也可以用「明暗」里新的「人物补光」自己调。
-- 阴天灰蒙蒙的照片会亮一点、鲜活一点。
-- 高感光度的夜景会自动减少彩色噪点。
-- 「日系清新」不再把白天空、水面洗成一片白。
-- 以前调过或导出过的照片，颜色保持原样。
+- 导出时内存不够或原片暂时读不到，会自动重试；还不行可以点「重新导出」，只补没成功的那几张。
+- 修图页点开照片会自动变清楚，不用先放大；前后几张和刚同步过的照片，点开就是调好的颜色。
+- 同步调整时可以勾选「连同降噪」，也包括 AI 降噪。
+- 选片时点照片看大图，点圆圈才是选中；「对比这一组」显示整张照片。
+- 高分屏上，选文件夹的窗口不再发糊。
+- 修好了放大后马上调色，画面可能一直模糊的问题。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
 ### New and improved
 
-- New RAW decoder: files from the Sony A7 V and Nikon High Efficiency files (Z8, Z9, Zf, Z6 III and more) now open and can be edited.
-- Fixed the color cast on RAW files from the Canon EOS R6 Mark III and PowerShot V1.
-- Backlit people who come out too dark are now lifted automatically. You can fine-tune this with the new **Light on people** slider under Light.
-- Flat, gray overcast photos come out a little brighter and livelier.
-- Night photos at high ISO get less color noise automatically.
-- The **Light & Airy** style no longer washes out white skies and water.
-- Photos you already edited or exported keep their look.
+- Exports that run out of memory, or can't read a photo for a moment, are retried automatically. If some still fail, one click exports just those.
+- Photos in Edit sharpen by themselves, without zooming in first. Nearby and just-synced photos open with their final colors.
+- Syncing adjustments can now include noise reduction, including AI denoise.
+- In Cull, click a photo to view it large and click the circle to select it. Comparing a group now shows whole photos.
+- The folder picker is no longer blurry on high-DPI screens.
+- Fixed a photo sometimes staying blurry when you adjusted it right after zooming in.
 
 ### Install
 

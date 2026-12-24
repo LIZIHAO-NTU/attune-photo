@@ -73,6 +73,27 @@ def test_export_retry_button_keeps_numbers_and_skips_finished():
         assert sorted(p.name[-7:] for p in app._dl.iterdir()) == ["001.jpg", "002.jpg", "003.jpg"]
 
 
+def test_missing_original_copy_is_added_later():
+    from attune.imageio import OriginalError
+    with _album() as (app, pid, ids, _):
+        real, away = ExportJob._copy_originals, [True]
+
+        def copy(self, r, *args):
+            if away[0] and r["id"] == ids[1]:
+                raise OriginalError("盘不在")
+            return real(self, r, *args)
+
+        with patch.object(ExportJob, "_copy_originals", copy):
+            jid = app.start_export(pid, str(app._dl), False, ids=ids, originals="raw")
+            st = _end(app.get_job(jid))
+            assert (st["saved"], st["failed_total"], st["left"], st["copied"]) == (3, 1, 1, 2), st
+            away[0] = False
+            st = _end(app.get_job(_api(app, "/api/export/retry", dict(job=jid))["job"]))
+        assert (st["left"], st["failed_total"], st["copied"]) == (0, 0, 1), st
+        files = [p.name for p in app._dl.rglob("*.jpg")]
+        assert len(files) == 6 and not any("（" in n for n in files), files
+
+
 def test_export_disk_error_can_continue_later():
     with _album() as (app, pid, ids, _):
         orig = outfmt.save

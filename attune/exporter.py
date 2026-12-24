@@ -276,7 +276,7 @@ class ExportJob(Job):
         return job
 
     def _set_left(self, sent, bad):
-        done = {*sent, *(i for i, why in bad.items() if why in ("gone", "webp", "original"))}
+        done = {i for i in sent if bad.get(i) != "original"} | {i for i, why in bad.items() if why in ("gone", "webp", "part")}
         self._left = [i for i in self._sel if i not in done and (self.only is None or i in self.only)]
         self.state.update(left=len(self._left))
 
@@ -519,6 +519,8 @@ class ExportJob(Job):
                 else:
                     edit = style_of.get(sid)  # 老项目按调色记录导出
                 jobs.append((sid, ov, edit, geo))
+            counted = set()
+
             def one(k, sid, ov, geo, done):
                 """做好一张：成片、旁车、原片。没成的记在 bad 里。"""
                 nonlocal copied
@@ -577,15 +579,17 @@ class ExportJob(Job):
                         n, miss = 0, True
                     copied += n
                     if miss:
-                        lost = "original"
+                        lost = "part" if n else "original"     # part：RAW 和 JPG 只缺一个，再试会把好的那个又复制一份
                         if not n and self.fmt == "none":
                             bad[sid] = "read"
                             return
                 bad.pop(sid, None)
                 if lost:
                     bad[sid] = lost
-                self.kept += 1
-                sent.append(sid)
+                if k not in counted:             # 只是补上原片的，前面已经算过一张
+                    counted.add(k)
+                    self.kept += 1
+                    sent.append(sid)
 
             def go(todo):
                 nonlocal rendered
@@ -599,7 +603,7 @@ class ExportJob(Job):
             jobs = [(k, j) for k, j in enumerate(jobs) if self.only is None or j[0] in self.only]
             go(jobs)
             # 没成的自己再试：先腾出内存，一张一张来。内存还是不够就等一会儿，再试最后一次
-            for wait_s, kinds in ((3, ("memory", "read")), (25, ("memory",))):
+            for wait_s, kinds in ((3, ("memory", "read", "original")), (25, ("memory",))):
                 again = [(k, j) for k, j in jobs if bad.get(j[0]) in kinds]
                 if not again:
                     break

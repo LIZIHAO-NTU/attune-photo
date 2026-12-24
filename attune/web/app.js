@@ -1026,7 +1026,9 @@ function hiKeep(u,im){const i=HI.findIndex(x=>x[0]===u);if(i>=0)HI.splice(i,1);H
 function hiWarm(){const id=E.id;if(!E.t.ai_denoise)return;clearTimeout(LD.w);LD.w=setTimeout(()=>{if(!E||E.id!==id||!Z.hi||!E.t.ai_denoise||LD.busy||Z.hiBusy)return;const u=noAi();if(hiGet(u))return;const im=new Image();im.onload=()=>{if(E&&E.id===id)hiKeep(u,im)};im.src=u},500)}
 function loadHi(cb){if(Z.hi||!E)return;if(cb)Z.cb=cb;if(Z.hiBusy===E.id)return;const id=Z.hiBusy=E.id,key=snap()+E.tool,gk=geoK(),u=edURL(true),had=hiGet(u),pre=!had&&PRE?.u===u,im=had||(pre?PRE.im:new Image());if(pre)PRE=null;if(!had)$('#busy').classList.add('on');
  const end=()=>{if(Z.hiBusy===id){Z.hiBusy=0;$('#busy')?.classList.remove('on')}};
- im.onload=()=>{end();if(!E||E.id!==id||snap()+E.tool!==key||TURN||gk!==geoK()||!$('#eimg'))return;
+ im.onload=()=>{end();if(!E||E.id!==id||!$('#eimg'))return;
+  // 等的时候又调过：旧的不能用，画面定下来以后按现在的参数再取
+  if(snap()+E.tool!==key||TURN||gk!==geoK()){clearTimeout(Z.t);Z.t=setTimeout(maybeHi,300);return}
   // 等的时候自动补光算好了：这张是旧的，重新取
   if(u!==edURL(true))return loadHi();
   hiKeep(u,im);hiWarm();Z.hi=true;Z.nat=im.naturalWidth;$('#eimg').src=u;$('#oimg').src=origURL(true);const f=Z.cb;Z.cb=null;applyZ();f&&f()};
