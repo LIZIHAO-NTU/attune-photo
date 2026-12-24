@@ -34,6 +34,7 @@ from .exportfiles import atomic_output
 from .exportplan import long_side
 from .jobs import Cancelled, Job
 from .imageio import OriginalError, _raw_thumb, parse_shot_time
+from .projects import in_shot_order
 from .style_pref import choices
 from .xmp import sidecar_path, write_rating
 
@@ -480,7 +481,7 @@ class ExportJob(Job):
         try:
             app = self.app
             rec = app.projects.get(self.pid)
-            sel = self.ids if self.ids is not None else rec.get("selected", [])
+            sel = self.ids if self.ids is not None else in_shot_order(rec, rec.get("selected", []))
             picks = {p["id"]: p for p in rec.get("picks", [])}
             stars = rec.get("stars", {})
             style_of = {}

@@ -1,18 +1,12 @@
 <!-- zh
-- 新增「场景」风格：日照金山、朝霞晚霞、雪境、星河、森林、春樱、海盐、朱墙。
-- 新增「节日」风格：白天用的圣诞红绿，晚上用的圣诞暖灯。
-- 这两组在「修图」的风格列表下面，默认收起，点一下展开。
-- 以前用分享码导入过同名风格的，继续用你自己那份，调好的照片不会变。
+- 导出页和导出文件的序号改为按拍摄时间排列。以前相机文件名从 9999 回到 0001，或者两张卡一起导入时，顺序会乱。
 -->
 
 **Beta for Windows 10 / 11.** Attune Photo helps you cull, edit and export your photos, and learns your own taste as you go. Everything runs on your computer; your originals are never changed.
 
 ### New and improved
 
-- New Scenes styles: Alpenglow, Sunrise & Sunset, Snowfield, Starry Sky, Forest, Cherry Blossom, Sea Salt and Vermilion Walls.
-- New Holidays styles: Christmas Red & Green for daytime, and Christmas Lights for the evening.
-- Both groups sit below the other styles in Edit. They start collapsed; click to open them.
-- If you imported a style with the same name from a share code, yours is still used, and photos you already edited don't change.
+- The Export page and numbered file names now follow the time photos were taken. Before, the order could be wrong when a camera's file names rolled over from 9999 to 0001, or when two cards were imported together.
 
 ### Install
 

@@ -30,7 +30,7 @@ from .catalog import Catalog, file_stamp
 from .cull import Pick, cull
 from .imageio import OriginalMissing, load_preview
 from .prefs import Profile, ReadOnlyProfile
-from .projects import Projects, require_shots
+from .projects import Projects, in_shot_order, require_shots
 
 # 嵌套时依次取目录库、项目、档案锁。任务登记和缓存各自单独加锁，锁内不启动线程或渲染。
 _MAX_JOBS = 200
@@ -667,7 +667,7 @@ class App:
         missing = sum(1 for s in meta.values() if not any(s[k] and os.path.exists(s[k]) for k in ("jpg", "raw")))
         return dict(id=rec["id"], name=rec["name"], created=rec["created"], items=items, missing=missing,
                     auto_cull=rec.get("auto_cull") is not False,
-                    selected=rec.get("selected", []), settings=self.profile.settings,
+                    selected=in_shot_order(rec, rec.get("selected", [])), settings=self.profile.settings,
                     profile=self.profile.name,
                     versions=V.summaries(rec),
                     active_version=rec["active_version"],

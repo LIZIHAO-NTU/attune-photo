@@ -24,6 +24,13 @@ def require_shots(rec: dict, ids):
         raise ValueError(t("有照片不属于这个项目"))
 
 
+def in_shot_order(rec: dict, ids) -> list:
+    """按拍摄先后排（rec["shots"] 就是这个顺序）。编号是按文件名入库的：相机从 9999 数回 0001、
+    或者两张卡一起导入时，编号的先后不是拍摄的先后。"""
+    order = {i: k for k, i in enumerate(rec.get("shots", []))}
+    return sorted(ids, key=lambda i: order.get(i, len(order)))
+
+
 def default_name(existing: set[str], today: date | None = None) -> str:
     d = today or date.today()
     base = _date_range(d, d)

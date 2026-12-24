@@ -754,7 +754,10 @@ function verRen(id,old){const label=versionName(P.versions.find(v=>v.id===id)||{
  askText(t("调色版本名称"),label,t("保存"),name=>{if(name!==label)verAct('rename',{id,name})},{max:20})}
 function verDel(v){askSure(t("删除调色版本「{name}」？",{name:esc(versionName(v))}),t("这一组里每张照片的调整会一起删掉。照片本身和其他版本不受影响。"),t("删除"),()=>verAct('delete',{id:v.id}))}
 // 连点几张时回来的先后不一定，所以只改这一张，不拿整份名单去盖
-function picked(p,id,on){const s=new Set(p.selected);on?s.add(id):s.delete(id);p.selected=[...s].sort((a,b)=>a-b)}
+// 按拍摄先后排，和导出的序号一致
+function picked(p,id,on){const s=new Set(p.selected);on?s.add(id):s.delete(id);
+ const at=new Map(p.items.map((i,k)=>[i.id,k])),tm=i=>p.items[at.get(i)]?.time||'';
+ p.selected=[...s].sort((a,b)=>tm(a)<tm(b)?-1:tm(a)>tm(b)?1:at.get(a)-at.get(b))}
 async function tog(id){const p=P,on=!p.selected.includes(id),r=await api('/api/toggle',{project:p.id,id,on});
  if(P!==p)return;
  if(r.error)return modal('<p>'+esc(r.error)+'</p>');
