@@ -31,7 +31,7 @@ jobs:
 
       - name: Run tests (report only)
         continue-on-error: true
-        run: python tests/run.py 2>&1 | tail -n 60
+        run: python tests/run.py
 
       - name: Build app and disk image
         run: bash packaging/macos/build.sh python
