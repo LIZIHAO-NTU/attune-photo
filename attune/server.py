@@ -16,6 +16,7 @@ import time
 from copy import copy
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import parse_qs, unquote, urlparse
@@ -2368,6 +2369,11 @@ class _Server(ThreadingHTTPServer):
         super().__init__(address, handler or make_handler(app))
         self.app = app
         self._next_cleanup = 0
+
+    def server_bind(self):
+        # 标准库会在这里反查主机名，用不到，在 Mac 上却可能要等很久，窗口迟迟打不开
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def service_actions(self):
         # 没人再轮询时也要释放已过期的九图预览。

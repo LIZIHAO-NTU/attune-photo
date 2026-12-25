@@ -115,7 +115,7 @@ with _server(root), _pause(*target) as reached:
         try:
             deadline = time.monotonic() + 25
             while not (root / task).exists():
-                assert proc.poll() is None and time.monotonic() < deadline
+                assert proc.poll() is None and time.monotonic() < deadline, ("子程序没启动好", proc.poll())
                 time.sleep(.05)
             yield
             assert proc.wait(25) == 71

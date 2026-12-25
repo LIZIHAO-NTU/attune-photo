@@ -36,6 +36,9 @@ def test_relink_after_drive_letter_changed():
     import os
     import sqlite3
     import string
+    import sys
+    if sys.platform != "win32":                                      # 只有 Windows 有盘符
+        return
     with _server() as (request, root):
         src = root / "卡"
         src.mkdir()

@@ -239,6 +239,9 @@ def test_close_asks_then_remembers(tmp):
     c, calls, click = _choice(tmp)
     assert click() is False and calls == ["ask"]
     c.close_choice("min", True)
+    if sys.platform == "darwin":                                      # Mac 上 ⌘Q 也走这里，不能记住最小化
+        assert calls == ["ask", "min"] and c.close_mode() == "ask"
+        return
     assert calls == ["ask", "min"] and c.close_mode() == "min"
     assert click() is False and calls[-1] == "min"                    # 记住了，不再问
     c.minimized = True

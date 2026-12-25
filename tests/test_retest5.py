@@ -256,10 +256,11 @@ def _upgrade(rev, version):
                 assert _request("/api/profile")["current"] == user
                 assert pid in [p["id"] for p in _request("/api/projects")["projects"]]
                 view = _view(pid)
-                for k in ("name", "selected", "active_version", "vedits", "versions"):
+                assert sorted(view["selected"]) == sorted(old["selected"])          # 现在按拍摄时间排
+                for k in ("name", "active_version", "vedits", "versions"):
                     assert view[k] == old[k], (k, view[k], old[k])
-                assert view["items"][0]["stars"] == 5 and not view["missing"]
-                sid = view["items"][0]["id"]
+                assert not view["missing"]
+                sid, = (x["id"] for x in view["items"] if x["stars"] == 5)
                 assert view["edits"][str(sid)] == saved
                 assert _request(f"/look/{sid}?p={pid}&ver=v1&w=440")[:2] == b"\xff\xd8"
                 assert log.read_bytes().startswith(before)
@@ -295,7 +296,7 @@ def test_media_removed_and_returned():
         for other in (shot.with_name("改了名字.jpg"), root / shot.name):
             shot.rename(other)
             assert _view(pid)["missing"] == 1
-            with patch.object(string, "ascii_uppercase", ROOT.drive[0]):
+            with patch.object(string, "ascii_uppercase", ROOT.drive[:1]):
                 result = _request("/api/relink", {"project": pid})
             assert result == {"fixed": 0, "still": 1}, result
             assert other.exists()
