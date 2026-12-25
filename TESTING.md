@@ -8,7 +8,7 @@
 
 ## 安装
 
-1. 下载最新的 `AttunePhoto-…-win-x64-setup.exe`（约 65 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载），双击安装。支持 Windows 10 / 11；苹果电脑看下面的「Mac 测试版」。
+1. 下载最新的 `AttunePhoto-…-win-x64-setup.exe`（约 65 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载；最上面那条如果是 Mac 版，就往下找），双击安装。支持 Windows 10 / 11；苹果电脑看下面的「Mac 测试版」。
 2. 安装包还没有做数字签名，Windows 可能弹出「Windows 已保护你的电脑」：点 **更多信息 → 仍要运行**。个别杀毒软件可能误报，选择允许即可。
 3. 装好后从开始菜单打开「同调 Attune Photo」。第一次打开会让你选界面语言，然后问你要不要下载 **AI 模型**（三个共约 645 MB，可以选存到哪个盘）。请点「下载」，下载一次就好；以后也能在「设置 → 模型」里下载。
 4. 装过旧版的话，先退出同调，再直接安装新版，项目和学到的偏好都会保留。
@@ -19,7 +19,7 @@
 
 开发者没有 Mac，这个版本**还没有在真正的 Mac 上打开过**。能不能打开、能不能读到照片，就是最想知道的；打不开也请截图告诉我。Intel 芯片的 Mac 用不了。
 
-1. 下载最新的 `AttunePhoto-…-mac-arm64.dmg`（约 95 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载；Mac 版更新得慢一些，要往下找），双击打开，把「AttunePhoto」拖进「应用程序」文件夹。
+1. 下载最新的 `AttunePhoto-…-mac-arm64.dmg`（约 95 MB，在 [发布页](https://github.com/LIZIHAO-NTU/attune-photo/releases) 下载，选最新的一个），双击打开，把「AttunePhoto」拖进「应用程序」文件夹。
 2. 还没有苹果的开发者签名，第一次打开会被拦下（提示「无法验证开发者」或「已损坏」）：
    - 先双击打开一次，看到提示点「完成」或「取消」；
    - 打开「系统设置 → 隐私与安全性」，拉到最下面，点「仍要打开」，输入开机密码确认；

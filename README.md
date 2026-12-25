@@ -9,7 +9,7 @@
 它帮你从一次出门拍的几百张里挑出最好的几张，调成「像你当时看到的样子」，并且从你每一次的增删和微调里，慢慢学会**你自己的**口味。它不给照片打统一的「美学分」，也不替你决定什么叫好看。
 
 > **当前版本：测试版**
-> [下载最新版](https://github.com/LIZIHAO-NTU/attune-photo/releases)：Windows 10 / 11 选 `.exe`；Mac（M1 及以后，macOS 14 及以上）选 `.dmg`，Mac 版更新得慢一些，要在发布页往下找，还没有在真正的 Mac 上试过
+> [下载最新版](https://github.com/LIZIHAO-NTU/attune-photo/releases)：Windows 10 / 11 选 `.exe`；Mac（M1 及以后，macOS 14 及以上）选 `.dmg`，还没有在真正的 Mac 上试过。两个系统分开发布，最上面那条不是你的系统就往下找
 > 怎么测、怎么反馈：[测试说明](TESTING.md)
 > 这是一个人搓的早期版本，一定有不完善的地方，欢迎直接告诉我。
 

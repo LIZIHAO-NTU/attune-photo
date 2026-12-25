@@ -9,7 +9,7 @@
 It helps you pick the best few out of the hundreds of shots from one outing, grades them to look the way the scene looked to you, and gradually learns **your own** taste from what you keep, remove and tweak. It never gives photos a universal "beauty score" and never decides for you what looks good.
 
 > **Current version: beta**
-> [Download the latest version](https://github.com/LIZIHAO-NTU/attune-photo/releases): choose the `.exe` for Windows 10 / 11, or the `.dmg` for a Mac (M1 or later, macOS 14 or later). The Mac build is updated less often, so scroll down the releases page to find it; it has not been tried on a real Mac yet
+> [Download the latest version](https://github.com/LIZIHAO-NTU/attune-photo/releases): choose the `.exe` for Windows 10 / 11, or the `.dmg` for a Mac (M1 or later, macOS 14 or later). The Mac build has not been tried on a real Mac yet. Windows and Mac are released separately, so scroll down if the top entry is not for your system
 > How to test and send feedback: [tester guide](TESTING.md) (Chinese)
 > This is an early version built by one person, so rough edges are certain. Please tell me about them.
 
