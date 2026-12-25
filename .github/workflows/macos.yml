@@ -27,6 +27,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # 固定版本：opencv-python 5.1 只支持 macOS 15；这两个版本和 Windows 安装包一样
+          # rawpy 用我们自己编译的（新版 LibRaw，见 rawpy.yml 和 rawpy-mac-1），和 Windows 安装包支持一样多的相机
+          python -m pip install "rawpy @ https://github.com/LIZIHAO-NTU/attune-photo/releases/download/rawpy-mac-1/rawpy-0.28.0%2Blibraw202611-cp311-cp311-macosx_11_0_arm64.whl#sha256=5f59f5e3129d75e4009ed4c418c533993c302f3fdcd49b1a76883131fecb2a78"
           python -m pip install -e . opencv-python==4.14.0.94 onnxruntime==1.24.4 pillow-heif certifi pywebview==6.2.1 "pyinstaller>=6,<7"
 
       - name: Run tests (report only)
